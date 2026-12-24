@@ -8543,15 +8543,20 @@ impl FolderView {
         let name_color = crate::themes::name_colors(cx.global::<crate::settings::Settings>().file_type_colors, p.dark).and_then(|c| c.of(e));
         let rename_input = self.renaming.as_ref().filter(|(i, _)| *i == ei).map(|(_, inp)| inp.clone());
         let renaming_here = rename_input.is_some();
+        // how far the Grid's rename box reaches past the name: its own border and padding (issue 4741)
+        let inset = if matches!(rename_input, Some(RenameInput::Multi(_))) { rf_ui::tokens::input::NAME_PAD_X + rf_ui::tokens::BORDER } else { px(0.) };
         let label: AnyElement = match rename_input {
             // Auto-growing multi-line rename box in Grid Tiles (issue 1700): floats over the bottom of the tile
             // (and any row below) without shifting neighbouring tiles.
             Some(RenameInput::Multi(inp)) => {
+                // centered like the label, and wider than it by the inset, so that the name wraps where the label did and stays where
+                // it was (issue 4741)
                 let box_el = rename_frame(p.card_bg, p.accent)
+                    .text_center()
                     .absolute()
-                    .top(px(-2.))
-                    .left_0()
-                    .right_0()
+                    .top(-rf_ui::tokens::BORDER)
+                    .left(-inset)
+                    .right(-inset)
                     .occlude()
                     .capture_key_down(cx.listener(move |this, ev: &KeyDownEvent, window, cx| {
                         let k = &ev.keystroke;
@@ -8685,13 +8690,14 @@ impl FolderView {
                 return label;
             }
             // (the name's own width, so that the marks and the name are centred together under the picture)
-            // (while renaming the box has no width of its own so the wrapper takes the room the marks leave: issue 7248)
+            // (while renaming the box has no width of its own so the wrapper takes the room the marks leave: issue 7248; the marks
+            // step aside by the inset, or the box covers part of them)
             h_flex()
                 .w_full()
                 .justify_center()
                 .items_start()
-                .children(mark.map(|m| m.mt(px(1.))))
-                .children(sync.map(|m| m.mt(px(1.)).px_0p5()))
+                .children(mark.map(|m| m.mt(px(1.)).relative().right(inset)))
+                .children(sync.map(|m| m.mt(px(1.)).px_0p5().relative().right(inset)))
                 .child(div().flex_shrink_1().min_w_0().when(renaming_here, |d| d.flex_1()).child(label))
                 .into_any_element()
         };
