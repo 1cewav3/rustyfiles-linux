@@ -1292,6 +1292,9 @@ pub struct Settings {
     pub sidebar_rail: bool,
     /// The strip opens into the full sidebar, over the files, while the pointer rests on it.
     pub sidebar_rail_opens_on_hover: bool,
+    /// The sidebar goes from the top of the window to the bottom, with the tabs and the address row beside it instead of over it (off;
+    /// issue 3576). The narrow strip of icons stays under them: its panel opens over the list.
+    pub sidebar_full_height: bool,
     /// Pane widths (drag the pane edge to resize).
     pub sidebar_width: f32,
     /// Width used only while the Windows File Explorer look is enabled.
@@ -3003,6 +3006,7 @@ impl Default for Settings {
             sidebar_open: true,
             sidebar_rail: false,
             sidebar_rail_opens_on_hover: true,
+            sidebar_full_height: false,
             sidebar_width: DEFAULT_SIDEBAR_WIDTH,
             sidebar_text_percent: 0,
             sidebar_icon_px: 16,
