@@ -3648,6 +3648,16 @@ fn general(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         Some(t!("Kapalıyken seyrek kullanılan komutlar (Kısayol oluştur, Yolu kopyala, Disk kullanımı…) Shift+sağ tıkla ya da Shift+F10 ile gelir.")),
         sw("menu-all", p, s.menu_show_all, |s, v| s.menu_show_all = v),
     ));
+    // (issue 3017; on Linux .exe files are opened with a program, and the row stays)
+    if cfg!(windows) {
+        v.push(card(
+            p,
+            L::LayoutGrid,
+            t!("Programlarda \"Şununla aç\" olmasın"),
+            Some(t!("Programların (.exe, .com) sağ tık menüsünde \"Şununla aç\" yalnızca Shift ile gelir. .exe için kendi programlarınızı seçtiyseniz satır kalır.")),
+            sw("menu-programs-open-with", p, s.menu_programs_no_open_with, |s, v| s.menu_programs_no_open_with = v),
+        ));
+    }
     let m = s.menu.clone();
     let pp = *p;
     v.push(expander(

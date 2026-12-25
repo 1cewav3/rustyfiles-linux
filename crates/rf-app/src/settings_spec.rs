@@ -723,6 +723,7 @@ pub(crate) const PLACEMENT: &[Place] = {
     // 1.6 contextmenu
     p("menu", Some(ContextMenu), Top),
     p("menu_show_all", Some(ContextMenu), Top),
+    p("menu_programs_no_open_with", Some(ContextMenu), Top),
     p("show_flatten", Some(ContextMenu), Top),
     p("menu_side_buttons", Some(ContextMenu), Top),
     // 1.7 preview/pane
@@ -1512,6 +1513,7 @@ pub(crate) const LABELS: &[(&str, &str, Shown)] = &[
     ("open_packaged_alone", "Windows'un kendi uygulamaları klasörü değil, yalnızca dosyayı açsın", Shown::Switch),
     ("menu", "Menüdeki komutlar", Shown::Name),
     ("menu_show_all", "Tüm komutları göster", Shown::Switch),
+    ("menu_programs_no_open_with", "Programlarda \"Şununla aç\" olmasın", Shown::Switch),
     ("menu_side_buttons", "Benzer komutlar satırın yanında düğme olarak", Shown::Switch),
     ("menu_windows_icons", "Windows'un simgeleri: menülerde", Shown::Switch),
     ("show_flatten", "Düzleştirme seçeneğini göster", Shown::Switch),

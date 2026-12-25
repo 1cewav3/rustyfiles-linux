@@ -3094,6 +3094,8 @@ pub const EN: &[(&str, &str)] = &[
     ("Benzer komutlar satırın yanında düğme olarak", "Variants as buttons beside their command"),
     ("Tüm komutları göster", "Show every command"),
     ("Kapalıyken seyrek kullanılan komutlar (Kısayol oluştur, Yolu kopyala, Disk kullanımı…) Shift+sağ tıkla ya da Shift+F10 ile gelir.", "Off: rarely used commands (Create shortcut, Copy as path, Disk usage…) come with Shift+right-click or Shift+F10."),
+    ("Programlarda \"Şununla aç\" olmasın", "Programs without \"Open with\""),
+    ("Programların (.exe, .com) sağ tık menüsünde \"Şununla aç\" yalnızca Shift ile gelir. .exe için kendi programlarınızı seçtiyseniz satır kalır.", "The right-click menu of programs (.exe, .com) has \"Open with\" only with Shift. If you chose programs of your own for .exe, it stays."),
     ("Sağ tık menüsünde yönetici olarak çalıştırma, yeni sekmede açma, sola döndürme ve diğer panele taşıma, ana komutun satırının solunda küçük bir düğmedir. Kapalıyken her biri ayrı bir satırdır.", "In the right-click menu, running as administrator, opening in a new tab, turning left and moving to the other pane are small buttons at the left of their main command's row. Off, each is a row of its own."),
     ("Yalnızca kenar çubuğunda gizle", "Hide from the sidebar only"),
     ("Gizli yerler (bulut ve Linux)", "Hidden places (cloud and Linux)"),
