@@ -11493,21 +11493,24 @@ impl Workspace {
                     cx.notify();
                 }
             }));
-        head = head.child(self.sidebar_item(
-            "sb-home".into(),
-            if rf_core::history::HOME_AS_THIS_PC.load(std::sync::atomic::Ordering::Relaxed) { L::Monitor } else { L::House },
-            p.accent,
-            crate::i18n::td(&Location::Home.title()).into(),
-            Location::Home,
-            cur == Location::Home,
-            false,
-            None,
-            p,
-            cx,
-            &["user-home", "folder-home"],
-        ));
-        if !rail_layout && explorer_look {
-            head = head.child(div().mx_2().mt(px(if extra_compact { 4. } else { 8. })).mb(below_divider).h(px(1.)).flex_shrink_0().bg(section_divider));
+        // (the row can be turned off as the sections can: the address bar's house and Alt+Home still go there, issue 3576)
+        if !cx.global::<crate::settings::Settings>().sidebar_hidden.iter().any(|h| h == "home") {
+            head = head.child(self.sidebar_item(
+                "sb-home".into(),
+                if rf_core::history::HOME_AS_THIS_PC.load(std::sync::atomic::Ordering::Relaxed) { L::Monitor } else { L::House },
+                p.accent,
+                crate::i18n::td(&Location::Home.title()).into(),
+                Location::Home,
+                cur == Location::Home,
+                false,
+                None,
+                p,
+                cx,
+                &["user-home", "folder-home"],
+            ));
+            if !rail_layout && explorer_look {
+                head = head.child(div().mx_2().mt(px(if extra_compact { 4. } else { 8. })).mb(below_divider).h(px(1.)).flex_shrink_0().bg(section_divider));
+            }
         }
         // Dropping folders on the header pins them at the end of the list (the way in while nothing is pinned yet); between the pins a
         // line shows where a dropped folder goes (`pin_insert`), so the header no longer turns into a "drop here to pin" row while

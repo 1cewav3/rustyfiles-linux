@@ -1521,6 +1521,7 @@ pub const EN: &[(&str, &str)] = &[
     ("Sabitlenenlerle aynı klasörleri gösterir", "Shows the same folders as pinned items"),
     ("Kullanıcı klasörleri", "User folders"),
     ("Klasör grupları", "Folder groups"),
+    ("En üstteki satır; kapalıyken adres çubuğundaki ev düğmesi yine oraya götürür", "The row at the top; with it off, the house in the address bar still goes there"),
     ("Sabitlenenlerin altında kendi adlarınızla klasör grupları ve bir Yeni grup düğmesi", "Groups of folders under names of your own, under the pinned folders, and a New group button"),
     ("Yeni grup", "New group"),
     ("Yeni grup…", "New group…"),

@@ -1297,7 +1297,7 @@ pub struct Settings {
     /// Width used only while the Windows File Explorer look is enabled.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub explorer_sidebar_width: Option<f32>,
-    /// Sidebar sections the user turned off ("drives", "devices", "cloud", "libraries", "network", "tags").
+    /// Sidebar sections the user turned off ("home", "drives", "devices", "cloud", "libraries", "network", "tags", "recycle").
     pub sidebar_hidden: Vec<String>,
     /// Set once a build where "devices" has a switch of its own has read the file (see `migrate`).
     pub sidebar_devices_split: bool,
