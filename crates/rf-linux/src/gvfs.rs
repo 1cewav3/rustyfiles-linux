@@ -128,9 +128,18 @@ pub fn mount_with_login(uri: &str, user: &str, password: &str, limit: Duration) 
     if crate::kio::applies(uri) {
         return crate::kio::mount_with_login(uri, user, password);
     }
+    match named {
+        Some(_) => mount_with_password(uri, password, limit),
+        None => mount_with_password(&with_user(uri, user), password, limit),
+    }
+}
+
+/// `uri` with the typed user name in it, written so that no character of the name (`/`, `#`, `@`) can end the user part:
+/// `DOMAIN/me` would else connect to a computer named DOMAIN, and give it the password.
+fn with_user(uri: &str, user: &str) -> String {
     match uri.split_once("://") {
-        Some((scheme, rest)) if named.is_none() && !user.is_empty() => mount_with_password(&format!("{scheme}://{user}@{rest}"), password, limit),
-        _ => mount_with_password(uri, password, limit),
+        Some((scheme, rest)) if !user.is_empty() => format!("{scheme}://{}@{rest}", crate::kio::encode(user)),
+        _ => uri.to_string(),
     }
 }
 
@@ -415,6 +424,17 @@ mod tests {
         assert_eq!(login_target("smb://DOM;me@[::1]:445/x"), "DOM;me@::1");
         let user = std::env::var("USER").unwrap_or_default();
         assert_eq!(login_target("smb://nas/docs"), if user.is_empty() { "nas".to_string() } else { format!("{user}@nas") });
+    }
+
+    #[test]
+    fn a_typed_user_name_cannot_change_the_server() {
+        assert_eq!(with_user("smb://nas/docs", "me"), "smb://me@nas/docs");
+        assert_eq!(with_user("smb://nas", "DOM;me"), "smb://DOM;me@nas");
+        assert_eq!(with_user("smb://nas/docs", "DOMAIN/me"), "smb://DOMAIN%2Fme@nas/docs");
+        assert_eq!(with_user("smb://nas", "host#1"), "smb://host%231@nas");
+        assert_eq!(with_user("smb://nas", "a@b%6F?"), "smb://a%40b%256F%3F@nas");
+        assert_eq!(with_user("smb://nas", "DOM\\me"), "smb://DOM%5Cme@nas");
+        assert_eq!(with_user("smb://nas", ""), "smb://nas");
     }
 
     #[test]

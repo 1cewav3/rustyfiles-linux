@@ -59,7 +59,7 @@ pub fn user_of(uri: &str) -> Option<String> {
 }
 
 /// `s` with every byte an address could read as its own written as `%XX`; `;` stays (`DOMAIN;user`).
-fn encode(s: &str) -> String {
+pub(crate) fn encode(s: &str) -> String {
     s.bytes()
         .map(|b| if b.is_ascii_alphanumeric() || b"-._~;".contains(&b) { char::from(b).to_string() } else { format!("%{b:02X}") })
         .collect()
