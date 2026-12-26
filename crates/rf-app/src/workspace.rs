@@ -4229,6 +4229,17 @@ impl Workspace {
             self.active_tab().update(cx, |v, cx| v.rename_step(forward, window, cx));
             return;
         }
+        // Settings → "tab_switches_panes": from the list of a split tab straight to the other list
+        let split = self.tabs[self.active].right.is_some();
+        let in_list = !self.editing_address && !self.tree_focus(cx).is_some_and(|f| f.is_focused(window));
+        let s = cx.global::<crate::settings::Settings>();
+        let on = s.tab_switches_panes && !s.tab_focus_cycle;
+        if tab_to_other_pane(on, split, in_list, self.picker.is_some()) {
+            self.set_active_pane(!self.tabs[self.active].right_active, cx);
+            self.focus_active(window, cx);
+            self.active_tab().clone().update(cx, |v, cx| v.keyboard_entered(cx));
+            return;
+        }
         // Settings → "tab_focus_cycle": the round of the tab bar, the tree and the panes (not in the Open / Save dialog, whose round
         // has its name box)
         if cx.global::<crate::settings::Settings>().tab_focus_cycle && self.picker.is_none() {
@@ -16776,9 +16787,24 @@ fn next_pane(here: Pane, forward: bool, tree: bool, picker: bool) -> Pane {
     order[if forward { (i + 1) % n } else { (i + n - 1) % n }]
 }
 
+/// Settings → "tab_switches_panes" (`on`): whether Tab goes to the other pane of a split tab. Only from a file list: from the address
+/// bar and the tree it goes on as it did, and so it does in the Open / Save dialog (`picker`), which has its name box to go to. Pure.
+fn tab_to_other_pane(on: bool, split: bool, in_list: bool, picker: bool) -> bool {
+    on && split && in_list && !picker
+}
+
 #[cfg(test)]
 mod pane_tests {
-    use super::{Pane, next_pane};
+    use super::{Pane, next_pane, tab_to_other_pane};
+
+    #[test]
+    fn tab_goes_to_the_other_pane_only_from_a_list_of_a_split_tab() {
+        assert!(tab_to_other_pane(true, true, true, false));
+        assert!(!tab_to_other_pane(false, true, true, false), "off: Tab goes round as before");
+        assert!(!tab_to_other_pane(true, false, true, false), "one pane");
+        assert!(!tab_to_other_pane(true, true, false, false), "from the address bar or the tree");
+        assert!(!tab_to_other_pane(true, true, true, true), "the Open / Save dialog has its name box");
+    }
 
     #[test]
     fn tab_goes_round_the_address_bar_the_tree_and_the_list() {

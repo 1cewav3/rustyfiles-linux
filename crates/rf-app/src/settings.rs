@@ -1762,6 +1762,14 @@ dock_own_notifications = 3
         assert!(s.show_hidden);
     }
 
+    /// It changes what Tab does in a split tab: off until the user turns it on.
+    #[test]
+    fn tab_switches_panes_defaults_off_and_round_trips() {
+        assert!(!Settings::default().tab_switches_panes);
+        let custom = Settings { tab_switches_panes: true, ..Default::default() };
+        assert!(Settings::parse_lenient(&toml::to_string_pretty(&custom).unwrap()).unwrap().tab_switches_panes);
+    }
+
     /// The round of Tab over the tab bar, the tree and the panes changes what Tab does: off until the user turns it on.
     #[test]
     fn tab_focus_cycle_defaults_off_and_round_trips() {
