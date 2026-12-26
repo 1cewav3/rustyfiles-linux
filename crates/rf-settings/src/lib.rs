@@ -2303,7 +2303,7 @@ pub struct Settings {
     // ---- Quick search (quick_search.rs)
     /// A global shortcut opens the quick search: apps, files, bookmarks, the web.
     pub quick_search: bool,
-    /// Its shortcut, in GPUI's syntax ("alt-space").
+    /// Its shortcut, in GPUI's syntax ("alt-space"), or "ctrl ctrl": Ctrl pressed twice (`rf_win::hotkey::DOUBLE_CTRL`).
     pub quick_search_keys: String,
     pub web_search: WebSearch,
     /// Chrome's and Edge's bookmarks are searched too (read on this PC only).

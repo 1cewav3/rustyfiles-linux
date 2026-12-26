@@ -739,6 +739,7 @@ pub mod glass {
 }
 
 pub mod hotkey {
+    pub const DOUBLE_CTRL: &str = "ctrl ctrl";
     #[derive(Debug, Clone, PartialEq, Eq)]
     pub enum HotkeyError {
         Invalid,
