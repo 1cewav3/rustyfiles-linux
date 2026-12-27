@@ -342,6 +342,14 @@ impl MiddleIsland {
                 }
             })
             .detach();
+            // (which dock holds a pin of one screen is looked at apart from that read: a read that is slow, or never comes back,
+            // then keeps no pin on the wrong screen)
+            cx.spawn(async move |this, cx| {
+                while this.update(cx, |me, cx| me.sort_pins(cx)).is_ok() {
+                    cx.background_executor().timer(PINS_EVERY).await;
+                }
+            })
+            .detach();
             (Vec::new(), false)
         } else {
             // (a dock opened later starts with the list the home dock has)
@@ -1019,9 +1027,32 @@ impl MiddleIsland {
     /// The set of docks changed: which dock holds a pin given to one screen is worked out again. Nothing is read while there is no
     /// such pin.
     pub(super) fn docks_changed(&mut self, cx: &mut Context<Self>) {
-        if !self.given.is_empty() {
-            self.reload_pins(cx);
+        self.sort_pins(cx);
+    }
+
+    /// Works out again which dock holds each pin given to one screen, from the pins as they were read last and the docks and
+    /// monitors there are now (`own_pins::screen_pins`), off the UI thread: when the docks change, when a read of the pins has
+    /// come, and at each look. The file is not read for it. A monitor that comes on while the dock starts gets its dock after
+    /// the first read began: that read's answer had its pins on the main dock, and they stayed there.
+    fn sort_pins(&mut self, cx: &mut Context<Self>) {
+        if !self.mon.is_home() || self.given.is_empty() {
+            return;
         }
+        let docks = host::secondary_dock_monitors(cx);
+        cx.spawn(async move |_, cx| {
+            let sorted_for = docks.clone();
+            let given = cx.background_executor().spawn(async move { super::own_pins::screen_pins(&docks) }).await;
+            let _ = cx.update(|cx| {
+                // (the docks changed meanwhile: that change has asked again, and this answer is not the one to show)
+                if sorted_for != host::secondary_dock_monitors(cx) {
+                    return;
+                }
+                for (_, island) in host::middle_islands(cx) {
+                    island.update(cx, |o, cx| if o.given != given { o.given.clone_from(&given); o.refresh(cx) });
+                }
+            });
+        })
+        .detach();
     }
 
     /// Reads the pins again now (the dock's own list was just changed from the app menu), off the UI thread. The home dock's island
@@ -1047,6 +1078,8 @@ impl MiddleIsland {
             }
         }
         self.set_pins(pins, left, given, cx);
+        // (the read was told the docks there were when it began)
+        self.sort_pins(cx);
     }
 
     /// A new pin list: the island is rebuilt when it differs from the one it has (or it has none yet).
