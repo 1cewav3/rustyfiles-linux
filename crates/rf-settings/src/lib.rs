@@ -2209,6 +2209,9 @@ pub struct Settings {
     pub address_real_names: bool,
     /// Double-clicking a ZIP/7z/tar opens it like a folder (read-only).
     pub browse_archives: bool,
+    /// Double-clicking a disk image (`.iso`) lets Windows mount it as a drive when Windows has a "mount" verb for it, instead of
+    /// opening it like a folder (issue 6693).
+    pub mount_disk_images_on_open: bool,
     /// Double-clicking an archive extracts it, as a click on "Çıkar" does (`quick_extract`), whatever `browse_archives` says (issue 3055).
     pub extract_on_open: bool,
     /// Keep passwords entered for encrypted archives in memory for the current session (on by default, issue 3484).
@@ -3333,6 +3336,7 @@ impl Default for Settings {
             address_commands: true,
             address_real_names: false,
             browse_archives: true,
+            mount_disk_images_on_open: false,
             extract_on_open: false,
             archive_remember_passwords: true,
             quick_compress: QuickCompress::Zip,

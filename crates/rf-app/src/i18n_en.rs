@@ -4486,6 +4486,9 @@ pub const EN: &[(&str, &str)] = &[
     // A double click extracts an archive (issue 3055)
     ("Arşivleri çift tıklayınca çıkar", "Extract archives on a double click"),
     ("Çift tıklamak ya da Enter arşivi açmak yerine hemen çıkarır, Çıkar'a tıklamak gibi", "A double click or Enter extracts the archive at once instead of opening it, as a click on Extract does"),
+    // A double click mounts a disk image via Windows (issue 6693)
+    ("Disk kalıplarını çift tıklayınca bağla", "Mount disk images on a double click"),
+    ("ISO gibi disk kalıplarına çift tıklandığında klasör gibi açmak yerine Windows'un sürücü olarak bağlamasına izin verir; Windows'ta Bağla komutu yoksa klasör gibi açılır", "Lets Windows mount disk images like ISO files as a drive instead of browsing them like folders; opens as a folder if Windows has no Mount action"),
     // Visual separation between inactive tabs (Settings > Appearance > Tabs)
     ("Etkin olmayan sekmeler", "Inactive tabs"),
     ("Etkin olmayan sekmeler arasında ayırıcı çizgi, ince çerçeve ya da yumuşak dolgu gösterir; açık sekmeler birbirinden ayrılır.", "Show a divider, outline or soft fill on inactive tabs so open tabs stand apart."),
