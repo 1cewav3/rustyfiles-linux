@@ -106,6 +106,8 @@ pub struct Preview {
     #[cfg(windows)]
     warm: Option<Task<()>>,
     #[cfg(windows)]
+    power_watch: Option<rf_win::sysstatus::Subscription>,
+    #[cfg(windows)]
     draft: Option<std::sync::Arc<RenderImage>>,
     #[cfg(windows)]
     draft_task: Option<(u32, Task<()>)>,
@@ -466,6 +468,8 @@ impl Preview {
             #[cfg(windows)]
             warm: None,
             #[cfg(windows)]
+            power_watch: None,
+            #[cfg(windows)]
             draft: None,
             #[cfg(windows)]
             draft_task: None,
@@ -552,15 +556,18 @@ impl Preview {
                 // A selection change drops the timer before it submits more work.
                 #[cfg(windows)]
                 if want <= 1024 && copy_dir.is_none() && let Some(next) = self.adjacent.take() {
+                    self.power_watch.get_or_insert_with(rf_win::sysstatus::power::watch_energy_saver);
                     let directory = dir.to_path_buf();
                     self.warm = Some(cx.spawn(async move |this, cx| {
                         cx.background_executor().timer(std::time::Duration::from_millis(110)).await;
                         let drive = directory.clone();
-                        if !cx.background_executor().spawn(async move { rf_win::organize::on_fixed_drive(&drive) }).await {
+                        if !cx.background_executor().spawn(async move {
+                            rf_win::sysstatus::power::can_prefetch() && rf_win::organize::on_fixed_drive(&drive)
+                        }).await {
                             return;
                         }
                         let _ = this.update(cx, |pv, cx| {
-                            if !pv.images.read(cx).pane_photo_cached(&directory, &next, want) {
+                            if cx.global::<crate::settings::Settings>().preview_prefetch_jpeg && !pv.images.read(cx).pane_photo_cached(&directory, &next, want) {
                                 pv.images.update(cx, |cache, cx| { let _ = cache.pane_picture(&directory, &next, want, cx); });
                             }
                         });
@@ -1413,12 +1420,19 @@ impl Preview {
 
     pub(crate) fn set_browsing_target(&mut self, target: Option<(PathBuf, Entry)>, _folder: &Entity<crate::folder_view::FolderView>, cx: &mut Context<Self>) {
         #[cfg(windows)]
-        let next = if matches!(target_decision(&self.target, &target), TargetDecision::New) {
+        let enabled = cx.global::<crate::settings::Settings>().preview_prefetch_jpeg && std::env::var_os("RUSTYFILES_NO_PREFETCH").is_none();
+        #[cfg(windows)]
+        if !enabled {
+            self.warm = None;
+            self.adjacent = None;
+            self.power_watch = None;
+        }
+        #[cfg(windows)]
+        let next = if enabled && matches!(target_decision(&self.target, &target), TargetDecision::New) {
             target.as_ref().and_then(|(path, entry)| {
                 if !(entry.ext.eq_ignore_ascii_case("jpg") || entry.ext.eq_ignore_ascii_case("jpeg"))
                     || path.starts_with(r"\") || crate::nav_touch::may_hold_archive(path)
-                    || rf_win::ftp::is_remote(path) || rf_win::sftp::is_sftp(path) || entry.is_cloud_placeholder()
-                    || std::env::var_os("RUSTYFILES_NO_PREFETCH").is_some() { return None; }
+                    || rf_win::ftp::is_remote(path) || rf_win::sftp::is_sftp(path) || entry.is_cloud_placeholder() { return None; }
                 let [before, after] = _folder.read(cx).photo_neighbours(path)?;
                 let backward = after.as_ref().is_some_and(|e| self.target.as_ref().is_some_and(|(old, _)| {
                     old.parent() == path.parent() && old.file_name() == Some(std::ffi::OsStr::new(&*e.name))

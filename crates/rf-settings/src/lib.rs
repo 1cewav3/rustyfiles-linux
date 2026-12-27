@@ -2056,6 +2056,8 @@ pub struct Settings {
     /// With two files selected (or one in each pane of a split tab) the preview pane offers to show their diff (issue 1915). Off:
     /// the bar would come up for any two files, most of which are not two versions of one file.
     pub preview_compare: bool,
+    /// While browsing JPEGs in the preview pane, prepare the adjacent photo in the browsing direction (PR 6369).
+    pub preview_prefetch_jpeg: bool,
     /// The preview pane draws PDF files itself, with the pages of DirectLook, instead of through the preview handler of the installed
     /// PDF program (issue 5047: Adobe's takes a while for every file). Off: that handler may have a search and a toolbar of its own.
     /// On by default on Linux, which has no such handler: a PDF would never be shown there otherwise.
@@ -3231,6 +3233,7 @@ impl Default for Settings {
             folder_sizes_button: false,
             preview_folder_size_on_request: false,
             preview_compare: false,
+            preview_prefetch_jpeg: false,
             preview_pdf_own: cfg!(target_os = "linux"),
             folder_sizes_on_network: true,
             folder_sizes_everything: false,
@@ -4394,6 +4397,25 @@ mod inactive_tab_style_tests {
             InactiveTabStyle::Off,
             "an unknown value falls back to off"
         );
+    }
+}
+
+#[cfg(test)]
+mod preview_prefetch_tests {
+    use super::Settings;
+
+    #[test]
+    fn jpeg_prefetch_is_opt_in_and_its_setting_round_trips() {
+        assert!(!Settings::default().preview_prefetch_jpeg);
+        let existing: Settings = toml::from_str("preview_open = true").unwrap();
+        assert!(!existing.preview_prefetch_jpeg);
+
+        for enabled in [true, false] {
+            let settings = Settings { preview_prefetch_jpeg: enabled, ..existing.clone() };
+            let text = toml::to_string(&settings).unwrap();
+            let loaded: Settings = toml::from_str(&text).unwrap();
+            assert_eq!(loaded.preview_prefetch_jpeg, enabled);
+        }
     }
 }
 
