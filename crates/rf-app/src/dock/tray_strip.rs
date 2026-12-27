@@ -136,6 +136,9 @@ pub struct TrayState {
     hover: Option<Source>,
     press: Option<PressState>,
     drag: Option<Drag>,
+    /// The picture under the pointer while an icon is dragged: a window of its own, as the strip and the panel cannot draw outside
+    /// theirs (`rf_win::dock::ghost`).
+    ghost: Option<rf_win::dock::ghost::Ghost>,
     kb: Option<Keyboard>,
     poll: Option<Task<()>>,
     kb_watch: Option<Task<()>>,
@@ -306,6 +309,7 @@ pub fn start(right: Entity<RightIsland>, cx: &mut App) {
         hover: None,
         press: None,
         drag: None,
+        ghost: None,
         kb: None,
         poll: None,
         kb_watch: None,
@@ -1015,11 +1019,16 @@ fn poll_once(cx: &mut App) -> bool {
                 s.press = Some(ps);
                 s.drag = Some(Drag { key, target: DropTarget::Nowhere });
             });
+            let ghost = carried(key, cursor, cx);
+            cx.global_mut::<TrayState>().ghost = ghost;
             super::tray_tip::block(true, cx);
             true
         }
         Step::DragMove => {
             cx.global_mut::<TrayState>().press = Some(ps);
+            if let Some(g) = cx.try_global::<TrayState>().and_then(|s| s.ghost.as_ref()) {
+                g.move_to(cursor);
+            }
             if let Some(target) = drop_target_at(cursor, cx)
                 && cx.try_global::<TrayState>().and_then(|s| s.drag).is_some_and(|d| d.target != target)
             {
@@ -1045,11 +1054,32 @@ fn poll_once(cx: &mut App) -> bool {
     }
 }
 
+/// The dragged icon's picture under the pointer, as big as it is drawn in the Dock. `None` for an icon without a picture: the drag then
+/// shows only where it lands, as before.
+fn carried(key: IconKey, at: (i32, i32), cx: &App) -> Option<rf_win::dock::ghost::Ghost> {
+    let st = cx.try_global::<TrayState>()?;
+    let scale = host::monitor_work(cx).map_or(1.0, |(s, _)| s);
+    let wanted = if st.index_of(key).is_some_and(|i| st.lay.overflow.contains(&i)) { ts::OVF_ICON } else { ts::ICON * host::side_size_on(host::MonId::HOME, cx) };
+    let (_, img, _) = st.images.get(&key)?;
+    let own = img.size(0);
+    let (w, h) = (u32::try_from(own.width.0).ok()?, u32::try_from(own.height.0).ok()?);
+    let side = carried_side(wanted, w, scale);
+    let picture = image::RgbaImage::from_raw(w, h, img.as_bytes(0)?.to_vec())?;
+    let picture = if (w, h) == (side, side) { picture } else { image::imageops::resize(&picture, side, side, image::imageops::FilterType::Triangle) };
+    rf_win::dock::ghost::Ghost::show(&picture, side, side, at)
+}
+
+/// The side (device px) of the carried picture: what `picture_of` draws in a place of `wanted` logical px.
+fn carried_side(wanted: f32, own_px: u32, scale: f32) -> u32 {
+    (ts::picture_size(wanted, own_px, scale) * scale).round().max(1.0) as u32
+}
+
 /// The press is over: nothing is held, dragged or blocking the tips.
 fn end_press(cx: &mut App) {
     cx.update_global::<TrayState, _>(|s, _| {
         s.press = None;
         s.drag = None;
+        s.ghost = None;
         s.poll = None;
     });
     sync_tip_block(cx);
@@ -1349,6 +1379,7 @@ mod tests {
             hover: None,
             press: None,
             drag: None,
+            ghost: None,
             kb: None,
             poll: None,
             kb_watch: None,
@@ -1676,5 +1707,15 @@ mod tests {
             }
         };
         needs(&cb);
+    }
+
+    #[test]
+    fn the_carried_picture_is_as_big_as_the_one_in_the_dock() {
+        use super::carried_side;
+        assert_eq!(carried_side(20.0, 32, 1.0), 20, "a big picture is drawn smaller");
+        assert_eq!(carried_side(16.0, 16, 1.0), 16);
+        assert_eq!(carried_side(14.0, 16, 1.0), 16, "one close to its place keeps its own pixels");
+        assert_eq!(carried_side(20.0, 32, 1.5), 32);
+        assert_eq!(carried_side(20.0, 16, 2.0), 40, "a small one grows with the scale");
     }
 }
