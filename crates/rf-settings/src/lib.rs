@@ -1706,6 +1706,8 @@ pub struct Settings {
     pub folder_animations: FolderAnimPref,
     /// Those transitions also play on a switch to a tab that is already open (on, as it always was; issue 6109).
     pub folder_animations_on_tabs: bool,
+    /// How fast they run, in percent of their usual speed (100: as they always ran), as [`Settings::dock_animation_speed`].
+    pub folder_animation_speed: u8,
     /// Extend the Windows File Explorer look to the navigation, toolbar, and file-list appearance.
     pub windows_file_explorer_theme: bool,
     pub menu_material: MenuMaterial,
@@ -3128,6 +3130,7 @@ impl Default for Settings {
             selection_fade_ms: default_selection_fade_ms(),
             folder_animations: FolderAnimPref::Off,
             folder_animations_on_tabs: true,
+            folder_animation_speed: 100,
             windows_file_explorer_theme: false,
             menu_material: MenuMaterial::default(),
             compact_window: false,
@@ -3628,6 +3631,8 @@ pub static MAIN_ONLY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicB
 
 pub static ANIM: AtomicU8 = AtomicU8::new(0);
 pub static FOLDER_ANIM: AtomicU8 = AtomicU8::new(0);
+/// [`Settings::folder_animation_speed`], read by [`folder_animation_speed`].
+pub static FOLDER_ANIM_SPEED: AtomicU8 = AtomicU8::new(100);
 
 /// [`Settings::dock_hypertask`], read by the Dock's actions (where there is no `App`).
 pub static DOCK_HYPERTASK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -3670,6 +3675,11 @@ pub fn folder_animations() -> FolderAnimPref {
         return FolderAnimPref::Off;
     }
     FolderAnimPref::from_u8(FOLDER_ANIM.load(Ordering::Relaxed))
+}
+
+/// How fast the folder transitions run, in percent ([`Settings::folder_animation_speed`] as written).
+pub fn folder_animation_speed() -> u8 {
+    FOLDER_ANIM_SPEED.load(Ordering::Relaxed)
 }
 
 /// "Solid" background material: the palette paints an opaque window background. Also on a Windows without materials, whatever the
