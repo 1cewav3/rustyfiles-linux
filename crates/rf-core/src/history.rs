@@ -144,6 +144,8 @@ impl Location {
                 _ if p.has_root() && matches!(p.components().next(), Some(std::path::Component::Prefix(prefix)) if matches!(prefix.kind(), std::path::Prefix::Disk(_) | std::path::Prefix::VerbatimDisk(_))) => Some(Self::this_pc()),
                 _ => Some(Location::Home),
             },
+            // (a search with no folder was started on Home: issue 377)
+            Location::Search { root, .. } if root.as_os_str().is_empty() => Some(Location::Home),
             Location::Search { root, .. } => Some(Location::Path(root.clone())),
             Location::DiskUsage(p) => Some(Location::Path(p.clone())),
             Location::RecycleBin | Location::Settings | Location::Tag(_) | Location::Library { .. } | Location::Downloads | Location::WhatsNew => {
@@ -252,7 +254,18 @@ pub fn pin_name(p: &Path) -> String {
         let (server, share) = rest.split_once('\\')?;
         (!server.is_empty() && !share.is_empty() && !share.contains('\\')).then(|| share.to_string())
     });
-    share.unwrap_or_else(|| display_name(p))
+    share.or_else(|| address_name(p)).unwrap_or_else(|| display_name(p))
+}
+
+/// The name in a network address kept as a path (`smb://nas/docs/Relat%C3%B3rios` → "Relatórios", issue 6358); the server's without
+/// the user, and so without a password written there. `None` for anything else.
+pub fn address_name(p: &Path) -> Option<String> {
+    let rest = p.to_str()?.strip_prefix("smb://")?.trim_end_matches('/');
+    match rest.rsplit_once('/') {
+        // (a + in a name is a +, not the space it is in a search)
+        Some((_, name)) => Some(percent_decode(&name.replace('+', "%2B"))),
+        None => rest.rsplit('@').next().filter(|s| !s.is_empty()).map(str::to_string),
+    }
 }
 
 /// "C:\" → "C:", "C:\Users\x" → "x"; on Unix "/" stays "/".
@@ -522,6 +535,13 @@ mod tests {
         assert_eq!(history.current(), &Location::Path("rclone:Work:Photos/İzmir".into()));
         assert!(history.current().path().is_none());
         assert!(Location::Path("rclone:C:foo".into()).path().is_none());
+    }
+
+    #[test]
+    fn a_search_goes_up_to_where_it_was_started() {
+        let search = |root: &str| Location::Search { root: root.into(), query: "a".into() };
+        assert_eq!(search("").parent(), Some(Location::Home));
+        assert_eq!(search("/docs").parent(), Some(Location::Path("/docs".into())));
     }
 
     #[test]
@@ -857,5 +877,14 @@ mod unix_tests {
         assert_eq!(display_name(Path::new("/")), "/");
         assert_eq!(display_name(Path::new("/Users/ali/Öğrenci")), "Öğrenci");
         assert_eq!(display_name(Path::new("/Volumes/Yedek/")), "Yedek");
+    }
+
+    #[test]
+    fn a_pinned_network_address_reads_as_a_name() {
+        assert_eq!(pin_name(Path::new("smb://ana@nas:4450/docs/Relat%C3%B3rios%20%231")), "Relatórios #1");
+        assert_eq!(pin_name(Path::new("smb://nas/docs/a+b%2525")), "a+b%25");
+        assert_eq!(pin_name(Path::new("smb://nas/docs/")), "docs");
+        assert_eq!(pin_name(Path::new("smb://ana:secret@nas/")), "nas");
+        assert_eq!(pin_name(Path::new("/home/ana/50%25")), "50%25");
     }
 }

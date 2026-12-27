@@ -1,6 +1,6 @@
 //! Editing archives: [`add`] files / folders under an inner directory and [`delete`] entries.
 //!
-//! Every edit rewrites the archive into `<archive>.part` next to it and atomically renames that
+//! Every edit rewrites the archive into `<archive>.rustyfiles.part` next to it and atomically renames that
 //! over the original on success. Errors and cancellation remove the `.part` file and leave the
 //! original untouched.
 //!
@@ -128,6 +128,98 @@ pub fn add_with(
 ) -> Result<EditStats> {
     ensure_editable(archive)?;
     let _editing = Editing::wait(archive, cancelled)?;
+    add_waited(archive, sources, inner_dir, opts, taken_as, progress, cancelled)
+}
+
+/// A file in an archive, as a copy of it was taken out: its place, and what tells this version of it from another.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Member {
+    /// `/` separated, as stored.
+    path: String,
+    size: u64,
+    modified_ms: i64,
+}
+
+impl Member {
+    pub fn size(&self) -> u64 {
+        self.size
+    }
+}
+
+/// The one file at `inner` (letter case ignored, as everywhere here). `None` when nothing is there, when it is no plain file, and
+/// when the name is not its alone (two members of one name, "a.txt" beside "A.TXT", a file and a folder): a replace takes out every
+/// member of the name, so with more than one of them it would take the others along.
+fn member_among(entries: &[crate::ArchiveEntry], inner: &str) -> Option<Member> {
+    let at = norm(inner).to_lowercase();
+    let below = format!("{at}/");
+    let mut found = None;
+    for e in entries {
+        let n = norm(&e.path).to_lowercase();
+        if n.starts_with(&below) {
+            return None;
+        }
+        if n == at {
+            if found.is_some() || e.is_dir || e.is_link {
+                return None;
+            }
+            found = Some(Member { path: norm(&e.path), size: e.size, modified_ms: e.modified_ms });
+        }
+    }
+    found
+}
+
+/// [`Member`] of the file `inner` of `archive`, for [`put_back`].
+pub fn member(archive: &Path, inner: &str, opts: &Options) -> Result<Option<Member>> {
+    Ok(member_among(&super::list_with(archive, opts)?, inner))
+}
+
+/// The archive no longer holds the file a copy was taken from (see [`put_back`]). Nothing was written.
+#[derive(Debug)]
+pub struct MemberChanged;
+
+impl std::fmt::Display for MemberChanged {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the member is no longer the one the copy was taken from")
+    }
+}
+impl std::error::Error for MemberChanged {}
+
+/// Puts the changed `copy` of a member in its place. `was` is the member as it was taken out: when the archive holds another one
+/// there by now (another archive put at the same path, the member replaced or gone, a second one of its name) nothing is written and
+/// the error is [`MemberChanged`]. After a success `was` is the member just written, for the next save.
+pub fn put_back(
+    archive: &Path,
+    copy: &Path,
+    was: &std::sync::Mutex<Member>,
+    opts: &Options,
+    progress: &mut dyn FnMut(Progress),
+    cancelled: &dyn Fn() -> bool,
+) -> Result<EditStats> {
+    ensure_editable(archive)?;
+    // (looked at while no other edit of ours runs: the edit before this one may be the last save of the same copy)
+    let _editing = Editing::wait(archive, cancelled)?;
+    let mut was = was.lock().unwrap_or_else(|e| e.into_inner());
+    if member_among(&super::list_with(archive, opts)?, &was.path).as_ref() != Some(&*was) {
+        return Err(MemberChanged.into());
+    }
+    let dir = was.path.rsplit_once('/').map_or("", |(dir, _)| dir).to_string();
+    let stats = add_waited(archive, &[copy.to_path_buf()], &dir, opts, &|_| crate::Taken::Replace, progress, cancelled)?;
+    if let Some(now) = super::list_with(archive, opts).ok().and_then(|entries| member_among(&entries, &was.path)) {
+        *was = now;
+    }
+    Ok(stats)
+}
+
+/// [`add_with`], with the archive already waited for.
+fn add_waited(
+    archive: &Path,
+    sources: &[PathBuf],
+    inner_dir: &str,
+    opts: &Options,
+    taken_as: &dyn Fn(&str) -> crate::Taken,
+    progress: &mut dyn FnMut(Progress),
+    cancelled: &dyn Fn() -> bool,
+) -> Result<EditStats> {
     if sources.is_empty() {
         bail!(crate::tr::tr("Eklenecek öğe yok"));
     }
@@ -135,7 +227,7 @@ pub fn add_with(
     if !inner.is_empty() {
         sanitize(&inner)?;
     }
-    let part = part_path(archive);
+    let part = crate::part_path(archive);
     let mut items = collect(sources, &[archive.to_path_buf(), part])?;
 
     // Names that already exist in the archive (files, folders and the folders they imply).
@@ -409,12 +501,6 @@ impl Drop for Editing {
     }
 }
 
-fn part_path(archive: &Path) -> PathBuf {
-    let mut s = archive.to_path_buf().into_os_string();
-    s.push(".part");
-    PathBuf::from(s)
-}
-
 struct Info {
     removed: u64,
     mapped: u64,
@@ -440,7 +526,13 @@ fn rewrite(
     cancelled: &dyn Fn() -> bool,
 ) -> Result<Info> {
     let kind = kind_of(archive).context(crate::tr::tr("Desteklenmeyen arşiv türü"))?;
-    let part = part_path(archive);
+    // An archive opened through a link: the file the link leads to is the one to change. A rename over the link itself put a new
+    // archive in the link's place and left the real one as it was.
+    let real = match fs::symlink_metadata(archive) {
+        Ok(m) if m.is_symlink() => fs::canonicalize(archive)?,
+        _ => archive.to_path_buf(),
+    };
+    let part = crate::part_path(&real);
     let _ = fs::remove_file(&part); // stale leftover of a crashed edit
     let new_total: u64 = items.iter().map(|i| i.size).sum();
     let mut ctx = CompressCtx {
@@ -466,12 +558,18 @@ fn rewrite(
         Kind::SevenZ => rewrite_7z(archive, &part, opts, removed, &map, &items, &mut ctx),
         _ => rewrite_tar(kind, archive, &part, removed, &map, &items, &mut ctx),
     };
+    let archive = real.as_path();
     match res {
         Ok(n) if n == 0 && items.is_empty() && mapped.get() == 0 => {
             let _ = fs::remove_file(&part);
             Ok(Info { removed: 0, mapped: 0, archive_bytes: fs::metadata(archive).map(|m| m.len()).unwrap_or(0) })
         }
         Ok(n) => {
+            // the changed archive takes the place of the old one, so who may read it stays as it was: a private one was open to all
+            #[cfg(not(windows))]
+            if let Ok(m) = fs::metadata(archive) {
+                let _ = fs::set_permissions(&part, m.permissions());
+            }
             // (a changed download is still one: what is extracted from it is marked by it)
             super::quarantine::path(&super::quarantine::of(archive), &part);
             if let Err(e) = fs::rename(&part, archive) {
@@ -515,7 +613,8 @@ fn rewrite_zip(
     if encrypted && items.iter().any(|i| !i.is_dir) {
         super::check_password(archive, opts)?;
     }
-    let pw = if encrypted { opts.pw() } else { None };
+    // (the same bytes as the files that are there: a second reading of the password would be a second password)
+    let pw = if encrypted { super::zip_password(&mut za, opts) } else { None };
     let mut zw = zip::ZipWriter::new(BufWriter::with_capacity(CHUNK, crate::create_part(part)?));
     let mut n_removed = 0u64;
     for i in 0..za.len() {
@@ -540,8 +639,10 @@ fn rewrite_zip(
         ctx.emit(false);
     }
     for item in items {
-        zip_put(&mut zw, item, 5, pw, ctx)?;
+        zip_put(&mut zw, item, 5, pw.as_ref().map(|p| p.as_slice()), ctx)?;
     }
+    // (the text a ZIP can carry for the whole archive)
+    zw.set_raw_comment(za.comment().into())?;
     zw.finish()?.flush()?;
     Ok(n_removed)
 }
@@ -931,7 +1032,7 @@ fn tar_copy<W: Write, R: Read>(
         check(ctx)?;
         let mut e = e.context(crate::tr::tr("Tar girdisi okunamadı"))?;
         let t = e.header().entry_type();
-        if !(t.is_file() || t.is_dir() || t.is_contiguous() || t.is_symlink() || t.is_hard_link()) {
+        if !(t.is_file() || t.is_dir() || t.is_contiguous() || t.is_gnu_sparse() || t.is_symlink() || t.is_hard_link()) {
             continue; // pax / GNU metadata records are regenerated by the builder
         }
         let name = String::from_utf8_lossy(&e.path_bytes()).into_owned();
@@ -948,6 +1049,16 @@ fn tar_copy<W: Write, R: Read>(
                 None => continue,
             }
         } else {
+            // the data is read whole, holes filled in, so the header has to say that size: the old one may hold another, or none
+            // (a file over 8 GB has it in a record beside the header)
+            if t.is_gnu_sparse() {
+                h.set_entry_type(tar::EntryType::Regular);
+                if let Some(g) = h.as_gnu_mut() {
+                    g.sparse.iter_mut().for_each(|s| (s.offset, s.numbytes) = ([0; 12], [0; 12]));
+                    (g.isextended, g.realsize) = ([0], [0; 12]);
+                }
+            }
+            h.set_size(if t.is_dir() { 0 } else { e.size() });
             tb.append_data(&mut h, &new_name, &mut e).with_context(|| crate::tr::tr("Kopyalanamadı: {name}").replace("{name}", &name.to_string()))?;
         }
         ctx.current = name;
@@ -965,7 +1076,7 @@ fn tar_copy<W: Write, R: Read>(
 mod tests {
     use super::*;
     use std::fs::File;
-    use crate::{CompressOptions, Format, compress_with, extract_with, list_with};
+    use crate::{CompressOptions, Format, compress_with, extract_with, list_with, part_path};
     use std::sync::atomic::{AtomicU32, Ordering};
 
     static N: AtomicU32 = AtomicU32::new(0);
@@ -978,7 +1089,7 @@ mod tests {
     }
 
     fn opts(p: Option<&str>) -> Options {
-        Options { password: p.map(String::from), ..Default::default() }
+        Options { password: p.map(|s| s.to_owned().into()), ..Default::default() }
     }
 
     /// proje/{a.txt, sub/b.txt, sub/deep/c.txt, empty/}
@@ -1005,6 +1116,58 @@ mod tests {
             }
         }
         (out, arch)
+    }
+
+    /// A saved copy takes the place of the member it was taken from, again and again, and of nothing else: not of a member of
+    /// another archive at the same path, and not where two members share the name (both would be taken out for the one).
+    #[test]
+    fn a_copy_goes_back_only_to_its_own_member() {
+        let (out, arch) = build(Some(Format::Zip), "a.zip", None);
+        let copy = out.join("b.txt");
+        fs::write(&copy, b"first save, longer").unwrap();
+        let was = std::sync::Mutex::new(member(&arch, "proje/sub/b.txt", &opts(None)).unwrap().expect("one file is there"));
+        let put = |was: &std::sync::Mutex<Member>| put_back(&arch, &copy, was, &opts(None), &mut |_| {}, &|| false);
+        let before = names(&arch, &opts(None));
+        put(&was).unwrap();
+        assert_eq!(names(&arch, &opts(None)).len(), before.len());
+        assert_eq!(member(&arch, "proje/sub/b.txt", &opts(None)).unwrap().unwrap().size(), 18);
+        fs::write(&copy, b"second").unwrap();
+        put(&was).expect("the member it wrote itself is known");
+        // another archive takes the path
+        let (out2, other) = build(Some(Format::Zip), "a.zip", None);
+        fs::write(out2.join("proje/sub/b.txt"), b"someone else's report").unwrap();
+        fs::remove_file(&other).unwrap();
+        compress_with(&[out2.join("proje")], &other, Format::Zip, 5, &CompressOptions::default(), &mut |_| {}, &|| false).unwrap();
+        fs::copy(&other, &arch).unwrap();
+        let bytes = fs::read(&arch).unwrap();
+        let e = put(&was).unwrap_err();
+        assert!(e.downcast_ref::<MemberChanged>().is_some(), "{e:#}");
+        assert_eq!(fs::read(&arch).unwrap(), bytes, "nothing was written");
+        // names that are not one file's alone
+        let entry = |path: &str, is_dir| crate::ArchiveEntry { path: path.into(), size: 1, packed: 1, is_dir, modified_ms: 0, encrypted: false, is_link: false };
+        assert!(member_among(&[entry("note.txt", false), entry("x", false)], "note.txt").is_some());
+        assert!(member_among(&[entry("note.txt", false), entry("NOTE.TXT", false)], "note.txt").is_none());
+        assert!(member_among(&[entry("note.txt", false), entry("note.txt/a", false)], "note.txt").is_none());
+        assert!(member_among(&[entry("note.txt", true)], "note.txt").is_none());
+        assert!(member_among(&[], "note.txt").is_none());
+        let _ = fs::remove_dir_all(&out);
+        let _ = fs::remove_dir_all(&out2);
+    }
+
+    /// `work.zip.part` beside `work.zip` is somebody's (a browser names an unfinished download so): an edit that works and one that
+    /// fails both leave it.
+    #[test]
+    fn a_part_file_of_someone_else_stays() {
+        let (out, arch) = build(Some(Format::Zip), "work.zip", None);
+        let theirs = out.join("work.zip.part");
+        fs::write(&theirs, b"a download").unwrap();
+        delete(&arch, &["proje/a.txt".to_string()], &opts(None), &mut |_| {}, &|| false).unwrap();
+        assert_eq!(fs::read(&theirs).unwrap(), b"a download");
+        fs::write(&arch, b"not an archive").unwrap();
+        assert!(delete(&arch, &["proje/sub/b.txt".to_string()], &opts(None), &mut |_| {}, &|| false).is_err());
+        assert_eq!(fs::read(&theirs).unwrap(), b"a download");
+        assert_eq!(fs::read_dir(&out).unwrap().count(), 3, "nothing of ours is left");
+        let _ = fs::remove_dir_all(&out);
     }
 
     fn names(arch: &Path, o: &Options) -> Vec<String> {
@@ -1171,14 +1334,68 @@ mod tests {
         let _ = fs::remove_dir_all(&out);
     }
 
+    /// The comment of a ZIP is not part of any entry: every edit dropped it.
+    #[test]
+    fn an_edit_keeps_the_comment_of_a_zip() {
+        let (out, arch) = build(None, "c.tar.gz", None);
+        fs::remove_file(&arch).unwrap();
+        let arch = out.join("c.zip");
+        let mut zw = zip::ZipWriter::new(File::create(&arch).unwrap());
+        for name in ["a.txt", "b.txt"] {
+            zw.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+            zw.write_all(b"x").unwrap();
+        }
+        zw.set_comment("Licence: see a.txt").unwrap();
+        zw.finish().unwrap();
+        let comment = || zip::ZipArchive::new(File::open(&arch).unwrap()).unwrap().comment().to_vec();
+        run_rename(&arch, "a.txt", "c.txt", &opts(None)).unwrap();
+        assert_eq!(comment(), b"Licence: see a.txt");
+        delete(&arch, &["b.txt".to_string()], &opts(None), &mut |_| {}, &|| false).unwrap();
+        assert_eq!(comment(), b"Licence: see a.txt");
+        assert_eq!(names(&arch, &opts(None)), ["c.txt"]);
+        let _ = fs::remove_dir_all(&out);
+    }
+
     #[test]
     fn edit_zip() {
         check_format(Some(Format::Zip), "t.zip");
     }
+    /// The archive is written anew by every edit: one only its owner could read was readable by everyone after the first.
+    #[cfg(unix)]
+    #[test]
+    fn an_edit_keeps_who_may_read_the_archive() {
+        use std::os::unix::fs::PermissionsExt;
+        for (format, name) in [(Format::Zip, "p.zip"), (Format::SevenZ, "p.7z"), (Format::TarZst, "p.tar.zst")] {
+            let (out, arch) = build(Some(format), name, None);
+            for mode in [0o600, 0o640] {
+                fs::set_permissions(&arch, fs::Permissions::from_mode(mode)).unwrap();
+                create_dir(&arch, "", &format!("new{mode}"), &opts(None), &mut |_| {}, &|| false).unwrap();
+                assert_eq!(fs::metadata(&arch).unwrap().permissions().mode() & 0o777, mode, "{name}");
+            }
+            let _ = fs::remove_dir_all(&out);
+        }
+    }
+
     #[test]
     fn edit_7z() {
         check_format(Some(Format::SevenZ), "t.7z");
     }
+    /// `link.zip` on the desktop leads to an archive elsewhere: the edit changes that archive, and the link stays one.
+    #[cfg(unix)]
+    #[test]
+    fn an_edit_through_a_link_changes_the_real_archive() {
+        let (out, arch) = build(Some(Format::Zip), "real.zip", None);
+        fs::create_dir(out.join("desk")).unwrap();
+        let link = out.join("desk/link.zip");
+        std::os::unix::fs::symlink("../real.zip", &link).unwrap();
+        run_rename(&link, "proje/a.txt", "z.txt", &opts(None)).unwrap();
+        assert!(fs::symlink_metadata(&link).unwrap().is_symlink());
+        assert!(names(&arch, &opts(None)).contains(&"proje/z.txt".to_string()));
+        assert_eq!(names(&link, &opts(None)), names(&arch, &opts(None)));
+        assert!(!part_path(&arch).exists() && !part_path(&link).exists());
+        let _ = fs::remove_dir_all(&out);
+    }
+
     #[test]
     fn edit_tar_zst() {
         check_format(Some(Format::TarZst), "t.tar.zst");
@@ -1230,6 +1447,28 @@ mod tests {
         }
         for ok in ["a", ".git", "..a", "a b"] {
             assert!(valid_name(ok).is_ok(), "{ok:?}");
+        }
+    }
+
+    /// Issue 6454: the saved copy of a file opened from a protected archive takes its place there, still protected.
+    #[test]
+    fn a_saved_file_takes_its_place_in_a_protected_archive() {
+        for (format, name) in [(Format::Zip, "p.zip"), (Format::SevenZ, "p.7z")] {
+            let (out, arch) = build(Some(format), name, Some("gizli"));
+            let o = opts(Some("gizli"));
+            let before = names(&arch, &o);
+            let copy = out.join("copy").join("b.txt");
+            fs::create_dir_all(copy.parent().unwrap()).unwrap();
+            fs::write(&copy, b"degisti").unwrap();
+            add_with(&arch, &[copy], "proje/sub", &o, &|_| crate::Taken::Replace, &mut |_| {}, &|| false).unwrap();
+            let sorted = |mut v: Vec<String>| { v.sort(); v };
+            assert_eq!(sorted(names(&arch, &o)), sorted(before), "{name}");
+            let to = out.join("to");
+            extract_with(&arch, &to, &o, &mut |_| {}, &|| false).unwrap();
+            assert_eq!(fs::read(to.join("proje/sub/b.txt")).unwrap(), b"degisti");
+            assert_eq!(fs::read(to.join("proje/a.txt")).unwrap(), b"merhaba");
+            assert!(extract_with(&arch, &out.join("no"), &opts(None), &mut |_| {}, &|| false).is_err(), "{name} is still protected");
+            let _ = fs::remove_dir_all(&out);
         }
     }
 

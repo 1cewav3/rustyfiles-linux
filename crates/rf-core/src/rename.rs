@@ -346,7 +346,11 @@ pub fn compute(items: &[RenameItem], spec: &RenameSpec) -> Vec<Result<String, Re
         .enumerate()
         .map(|(i, it)| {
             let n = transform(it, i, spec, re.as_ref())?;
-            validate(&n)?;
+            // (a name that stays needs no permission: "2026-12-27 12:30.png" is an ordinary one on Linux, and one such file among the
+            // selected ones stopped the whole rename)
+            if n != it.name {
+                validate(&n)?;
+            }
             Ok(n)
         })
         .collect();
@@ -356,9 +360,14 @@ pub fn compute(items: &[RenameItem], spec: &RenameSpec) -> Vec<Result<String, Re
         *count.entry(n.to_lowercase()).or_default() += 1;
     }
     let existing: HashSet<String> = spec.existing.iter().map(|s| s.to_lowercase()).collect();
+    // (names that only stay are side by side already: "Makefile" and "makefile" on Linux, where they stopped the whole rename)
+    let moving: HashSet<String> = items.iter().zip(&out).filter_map(|(it, r)| r.as_ref().ok().filter(|n| **n != it.name)).map(|n| n.to_lowercase()).collect();
     for r in out.iter_mut() {
         if let Ok(n) = r {
             let k = n.to_lowercase();
+            if !moving.contains(&k) {
+                continue;
+            }
             if count.get(&k).copied().unwrap_or(0) > 1 {
                 *r = Err(RenameError::Duplicate);
             } else if existing.contains(&k) {
@@ -402,14 +411,21 @@ pub fn plan(pairs: &[(String, String)], tmp: impl Fn(usize) -> String) -> Vec<St
 /// A name typed or pasted with characters Windows does not allow, made into one it does, the way a person would have written it:
 /// a colon becomes " - " ("Episode 1: The Beginning" is "Episode 1 - The Beginning"), a slash, a backslash and a bar become "-" (so
 /// "1/2" stays readable as "1-2" instead of turning into "12"), a double quote becomes a single one, and `* ? < >` and control
-/// characters go. Runs of spaces are made one, and the spaces and dots Windows takes off a name's end go too, as do the spaces in
-/// front of the extension ("doc2   .docx" is "doc2.docx", as File Explorer makes it: a name pasted from a page or a mail often brings
-/// them). A name that is fine is given back as it is.
+/// characters go, with the second of two spaces that only meet because of it. Spaces typed one after another stay, as in File
+/// Explorer (issue 6318). The spaces and dots Windows takes off a name's end go too, as do the spaces in front of the extension
+/// ("doc2   .docx" is "doc2.docx", as File Explorer makes it: a name pasted from a page or a mail often brings them). A name that
+/// is fine is given back as it is.
 ///
 /// Issue 370: a single such character made the rename fail, and what had been typed was lost. Explorer only says the name is wrong.
 pub fn tidy_name(name: &str) -> String {
     let mut out = String::with_capacity(name.len() + 8);
+    // a character was just taken out or a colon spelled out: a space now would stand beside one it was not typed beside
+    let mut joined = false;
     for c in name.chars() {
+        if c == ' ' && joined && out.ends_with(' ') {
+            continue;
+        }
+        joined = matches!(c, ':' | '*' | '?' | '<' | '>') || (c as u32) < 0x20;
         match c {
             ':' => out.push_str(if out.ends_with(' ') { "- " } else { " - " }),
             '/' | '\\' | '|' => out.push('-'),
@@ -419,13 +435,7 @@ pub fn tidy_name(name: &str) -> String {
             c => out.push(c),
         }
     }
-    let mut single = String::with_capacity(out.len());
-    for c in out.chars() {
-        if !(c == ' ' && single.ends_with(' ')) {
-            single.push(c);
-        }
-    }
-    let name = single.trim_start().trim_end_matches([' ', '.']);
+    let name = out.trim_start().trim_end_matches([' ', '.']);
     // (only before the last dot, and not when nothing else is in front of it: " .gitignore" lost its space above already)
     match name.rfind('.') {
         Some(dot) if name[..dot].ends_with(' ') && !name[..dot].trim_end().is_empty() => format!("{}{}", name[..dot].trim_end(), &name[dot..]),
@@ -579,10 +589,38 @@ mod tests {
         assert_eq!(tidy_name("doc2   .docx"), "doc2.docx", "spaces before the extension go, as in File Explorer");
         assert_eq!(tidy_name("a .b.txt"), "a .b.txt", "only before the last dot");
         assert_eq!(tidy_name("photo 1 . jpg"), "photo 1. jpg");
+        assert_eq!(tidy_name("Beethoven  Symphony No. 5"), "Beethoven  Symphony No. 5", "typed spaces stay (issue 6318)");
+        assert_eq!(tidy_name("Beethoven  Symphony: No. 5"), "Beethoven  Symphony - No. 5", "also where something else is tidied");
+        assert_eq!(tidy_name("this * that"), "this that", "no double space where a character went");
         assert_eq!(tidy_name("???"), "", "nothing left: the caller says so");
     }
 
     use super::*;
+
+    #[test]
+    fn names_that_differ_only_in_case_and_stay_do_not_stop_the_rest() {
+        let items: Vec<RenameItem> = ["Makefile", "makefile", "readme", "IMG_1.png"].iter().map(|s| RenameItem::new(*s, false, 0)).collect();
+        let find = |find: &str, replace: &str| {
+            let mode = Mode::FindReplace { find: find.into(), replace: replace.into(), case_insensitive: false, regex: false };
+            compute(&items, &RenameSpec { existing: vec!["README".into()], ..RenameSpec::new(mode) })
+        };
+        assert_eq!(find("IMG_", "Photo "), [Ok("Makefile".into()), Ok("makefile".into()), Ok("readme".into()), Ok("Photo 1.png".into())]);
+        // a name that changes into one of them is still refused, and so is the one it would meet
+        assert_eq!(find("IMG_1.png", "x")[3], Ok("IMG_1.png".into()));
+        let r = find("Make", "make");
+        assert_eq!(r[..3], [Err(RenameError::Duplicate), Err(RenameError::Duplicate), Ok("readme".into())]);
+        assert_eq!(find("readme", "Readme")[2], Err(RenameError::Exists));
+    }
+
+    #[test]
+    fn a_name_that_stays_is_no_mistake_of_the_rename() {
+        let items: Vec<RenameItem> = ["shot 12:30.png", "IMG_1.png", "NUL"].iter().map(|s| RenameItem::new(*s, false, 0)).collect();
+        let find = |find: &str| RenameSpec::new(Mode::FindReplace { find: find.into(), replace: "Photo ".into(), case_insensitive: false, regex: false });
+        let names = |spec: &RenameSpec| compute(&items, spec);
+        assert_eq!(names(&find("IMG_")), [Ok("shot 12:30.png".into()), Ok("Photo 1.png".into()), Ok("NUL".into())]);
+        // one that does change has to be right
+        assert_eq!(names(&find("shot "))[0], Err(RenameError::InvalidChars));
+    }
 
     #[test]
     fn an_edit_in_one_name_happens_in_all_of_them() {

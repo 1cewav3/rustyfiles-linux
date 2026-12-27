@@ -70,6 +70,8 @@ pub struct Event {
     pub start: When,
     /// For a whole-day event: the day after its last (as DTEND says it); `None`: one day, or a timed event's own day.
     pub end_day: Option<NaiveDate>,
+    /// When an event with a time ends, where the calendar says so: one over several days is on each of them.
+    pub end: Option<When>,
     pub rule: Option<Rule>,
     /// Occurrences left out (EXDATE, and the ones a RECURRENCE-ID moved away).
     pub except: Vec<When>,
@@ -122,6 +124,7 @@ pub fn parse(text: &str) -> Vec<Event> {
                         location: d.location,
                         start,
                         end_day: d.end_day,
+                        end: d.end,
                         // (an override is one occurrence, never a series of its own)
                         rule: if d.recurrence_id.is_some() { None } else { d.rule },
                         except: d.except,
@@ -153,6 +156,7 @@ struct Draft {
     location: String,
     start: Option<When>,
     end_day: Option<NaiveDate>,
+    end: Option<When>,
     duration_days: Option<i64>,
     rule: Option<Rule>,
     except: Vec<When>,
@@ -171,11 +175,10 @@ impl Draft {
                 self.start = when(params, value);
                 self.apply_duration();
             }
-            "DTEND" => {
-                if let Some(When::Day(d)) = when(params, value) {
-                    self.end_day = Some(d);
-                }
-            }
+            "DTEND" => match when(params, value) {
+                Some(When::Day(d)) => self.end_day = Some(d),
+                end => self.end = end,
+            },
             "DURATION" => {
                 self.duration_days = whole_days(value);
                 self.apply_duration();
@@ -210,13 +213,21 @@ pub fn occurrences(events: &[Event], from: NaiveDate, to: NaiveDate, offset_minu
         // how many days one occurrence covers (a whole-day event over several days)
         let span = match (e.start, e.end_day) {
             (When::Day(s), Some(end)) => (end - s).num_days().clamp(1, MAX_SPAN_DAYS),
-            _ => 1,
+            _ => match e.end.map(|end| end.local(offset_minutes)) {
+                // (one shorter than a day is on the day it begins only: a party until 02:00 is not "all day" tomorrow; and one that ends at
+                // midnight is not on the day that begins then)
+                Some((end, at)) if end.and_time(at.unwrap_or(NaiveTime::MIN)) - first_day.and_time(time.unwrap_or(NaiveTime::MIN)) >= Duration::days(1) => {
+                    ((end - first_day).num_days() + i64::from(at != Some(NaiveTime::MIN))).clamp(1, MAX_SPAN_DAYS)
+                }
+                _ => 1,
+            },
         };
         let mut push = |start: NaiveDate| {
             for k in 0..span {
                 let day = start + Duration::days(k);
                 if day >= from && day <= to {
-                    out.push(Occurrence { day, time, summary: e.summary.clone(), location: e.location.clone() });
+                    // (the time it starts belongs to its first day)
+                    out.push(Occurrence { day, time: time.filter(|_| k == 0), summary: e.summary.clone(), location: e.location.clone() });
                 }
             }
         };
@@ -419,7 +430,8 @@ fn rule(v: &str) -> Option<Rule> {
     let (mut by_day, mut by_month_day, mut by_month, mut by_set_pos) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     let mut unread = false;
     for part in v.split(';') {
-        let (k, val) = part.split_once('=')?;
+        // (some calendars close a rule with a ";", and a part that can't be read is no reason to lose the series)
+        let Some((k, val)) = part.split_once('=') else { continue };
         match k.trim().to_ascii_uppercase().as_str() {
             "FREQ" => {
                 freq = match val.trim().to_ascii_uppercase().as_str() {
@@ -546,6 +558,29 @@ BEGIN:VEVENT\nSUMMARY:monthly on the 31st\nDTSTART;VALUE=DATE:20260131\nRRULE:FR
     }
 
     #[test]
+    fn an_event_with_a_time_is_on_every_day_it_lasts() {
+        let text = "BEGIN:VEVENT\nSUMMARY:fair\nDTSTART:20261204T090000\nDTEND:20261206T170000\nEND:VEVENT\n\
+BEGIN:VEVENT\nSUMMARY:party\nDTSTART:20261210T200000\nDTEND:20261211T000000\nEND:VEVENT\n\
+BEGIN:VEVENT\nSUMMARY:flight\nDTSTART:20261220T200000Z\nDTEND:20261220T223000Z\nEND:VEVENT\n\
+BEGIN:VEVENT\nSUMMARY:night\nDTSTART:20261212T220000\nDTEND:20261213T020000\nEND:VEVENT\n\
+BEGIN:VEVENT\nSUMMARY:camp\nDTSTART:20261201T180000\nDTEND:20261202T180000\nRRULE:FREQ=WEEKLY;COUNT=2\nEND:VEVENT\n\
+BEGIN:VEVENT\nSUMMARY:broken\nDTSTART:20261225T180000\nDTEND:20261224T100000\nEND:VEVENT\n";
+        let events = parse(text);
+        let of = |name: &str, offset: i32| {
+            let all = occurrences(&events, d(2026, 12, 1), d(2026, 12, 31), offset);
+            all.into_iter().filter(|o| o.summary == name).map(|o| (o.day.day(), o.time.map(|t| t.format("%H:%M").to_string()))).collect::<Vec<_>>()
+        };
+        let at = |t: &str| Some(t.to_string());
+        assert_eq!(of("fair", 0), [(4, at("09:00")), (5, None), (6, None)]);
+        assert_eq!(of("party", 0), [(10, at("20:00"))], "it ends as the next day begins");
+        assert_eq!(of("flight", 0), [(20, at("20:00"))]);
+        assert_eq!(of("flight", 180), [(20, at("23:00"))], "past midnight on this PC, and still one evening");
+        assert_eq!(of("night", 0), [(12, at("22:00"))]);
+        assert_eq!(of("camp", 0), [(1, at("18:00")), (2, None), (8, at("18:00")), (9, None)]);
+        assert_eq!(of("broken", 0), [(25, at("18:00"))]);
+    }
+
+    #[test]
     fn a_series_in_utc_skips_and_ends_on_the_pcs_own_days() {
         // daily at 21:00 on the PC's clock; at UTC-5 that is 02:00 UTC the next day, so its UTC limits name the day after
         let text = "BEGIN:VEVENT\nUID:w\nSUMMARY:Choir\nDTSTART;TZID=America/New_York:20261201T210000\n\
@@ -609,6 +644,14 @@ BEGIN:VEVENT\nUID:g\nSUMMARY:Dentist (moved)\nRECURRENCE-ID;VALUE=DATE:20261208\
         assert_eq!(days_of("20261206", "FREQ=WEEKLY;WKST=SU;INTERVAL=2;BYDAY=SU,MO", d(2026, 12, 31)), [d(2026, 12, 6), d(2026, 12, 7), d(2026, 12, 20), d(2026, 12, 21)]);
         // a part that is not read: the start's own date each year, not every Monday
         assert_eq!(days_of("20260511", "FREQ=YEARLY;BYWEEKNO=20;BYDAY=MO", d(2027, 12, 31)), [d(2026, 5, 11), d(2027, 5, 11)]);
+    }
+
+    #[test]
+    fn a_rule_that_ends_with_a_semicolon_is_still_a_series() {
+        let closed = rule("FREQ=WEEKLY;BYDAY=MO,WE;").expect("a rule");
+        assert_eq!(Some(closed), rule("FREQ=WEEKLY;BYDAY=MO,WE"));
+        assert_eq!(rule(";FREQ=DAILY;;X;COUNT=3").map(|r| (r.freq, r.count)), Some((Freq::Daily, Some(3))));
+        assert_eq!(rule("nonsense;"), None);
     }
 
     #[test]
