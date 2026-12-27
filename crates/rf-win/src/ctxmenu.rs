@@ -15,8 +15,9 @@ use windows::Win32::UI::Shell::{
     SHCreateShellItemArrayFromShellItem, SHParseDisplayName, SORTCOLUMN, SORTDIRECTION, SORT_ASCENDING, SORT_DESCENDING, SVGIO_SELECTION, SVGIO_TYPE_MASK, _SVGIO,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreatePopupMenu, DestroyMenu, InsertMenuW, MF_BYPOSITION, MF_GRAYED, MF_SEPARATOR, MF_STRING, PostMessageW, SW_SHOWNORMAL, SetForegroundWindow, TPM_RETURNCMD, TPM_RIGHTBUTTON,
-    TrackPopupMenuEx, WM_DRAWITEM, WM_INITMENUPOPUP, WM_MEASUREITEM, WM_MENUCHAR, WM_NULL,
+    CreatePopupMenu, DestroyMenu, GetForegroundWindow, GetWindowThreadProcessId, HMENU, InsertMenuW, IsWindowVisible,
+    MF_BYPOSITION, MF_GRAYED, MF_SEPARATOR, MF_STRING, PostMessageW, SW_SHOWNORMAL, SendNotifyMessageW, SetForegroundWindow, TPM_RETURNCMD, TPM_RIGHTBUTTON,
+    TrackPopupMenuEx, WM_DRAWITEM, WM_INITMENUPOPUP, WM_MEASUREITEM, WM_MENUCHAR, WM_NCACTIVATE, WM_NULL,
 };
 use windows::core::{BOOL, GUID, IUnknownImpl, Interface, PCSTR, PCWSTR, PSTR, implement};
 
@@ -1105,6 +1106,14 @@ fn made_file(before: &std::collections::HashSet<std::ffi::OsString>, after: std:
     new.next().is_none().then_some(one)
 }
 
+/// The one picture that Windows' "Set as desktop background" was chosen for. Several pictures make a slide show, which stays Windows'.
+fn wallpaper_is_ours<'a>(verb: &str, items: &'a [PathBuf]) -> Option<&'a Path> {
+    match items {
+        [one] if verb.eq_ignore_ascii_case("setdesktopwallpaper") => Some(one),
+        _ => None,
+    }
+}
+
 fn invoke_offset(owner: HWND, cm: &IContextMenu, dir: Option<&Path>, items: &[PathBuf], offset: u32, (x, y): (i32, i32), own_rows: bool) -> anyhow::Result<MenuOutcome> {
     let verb = verb_of(cm, offset as usize);
     if verb.eq_ignore_ascii_case("rename") {
@@ -1118,6 +1127,14 @@ fn invoke_offset(owner: HWND, cm: &IContextMenu, dir: Option<&Path>, items: &[Pa
         && let Some(target) = shortcut_location(items)
     {
         return Ok(MenuOutcome::OpenLocation(target));
+    }
+    // Windows' "Set as desktop background" asks Explorer's desktop to take the picture: with rustyfiles as the shell nobody does, and
+    // the old picture stayed (Discord, 1.3.5-beta.2). Ours is set directly.
+    if let Some(picture) = wallpaper_is_ours(&verb, items)
+        && !crate::desktop::showdesktop::explorer_running()
+    {
+        crate::fileactions::set_wallpaper(picture)?;
+        return Ok(MenuOutcome::Invoked(verb));
     }
     // (the ANSI copy only for an ASCII path: other text would reach an ANSI handler as UTF-8 bytes; Unicode handlers read the W one)
     let dir_a = dir.filter(|d| d.to_string_lossy().is_ascii()).and_then(|d| std::ffi::CString::new(d.to_string_lossy().as_bytes()).ok());
@@ -1402,6 +1419,73 @@ unsafe fn bitmap_bgra(hbm: windows::Win32::Graphics::Gdi::HBITMAP) -> Option<She
     Some(ShellIcon { width: w as u32, height: h as u32, bgra: buf, monochrome })
 }
 
+/// Told `true` before one of Windows' menus takes the front from the app's window and `false` when it is gone: the app's window keeps
+/// its active look meanwhile, as Explorer's does under its menus.
+static ACTIVE_LOOK: std::sync::OnceLock<fn(bool)> = std::sync::OnceLock::new();
+
+/// Sets what is told when one of Windows' menus opens and closes (see [`ACTIVE_LOOK`]). Once, at start.
+pub fn on_active_look(tell: fn(bool)) {
+    let _ = ACTIVE_LOOK.set(tell);
+}
+
+/// Takes the mouse buttons for up on this thread. The right click that asked for the menu belongs to the app's window: this thread took
+/// over the state with the button down and never hears of its release, and a menu that takes a button for down passes over every
+/// key, Escape too.
+fn forget_buttons() {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyboardState, SetKeyboardState, VK_LBUTTON, VK_RBUTTON};
+    let mut keys = [0u8; 256];
+    unsafe {
+        if GetKeyboardState(&mut keys).is_ok() {
+            keys[VK_LBUTTON.0 as usize] &= 0x7f;
+            keys[VK_RBUTTON.0 as usize] &= 0x7f;
+            let _ = SetKeyboardState(&keys);
+        }
+    }
+}
+
+/// Shows `hmenu` and waits for the choice. `owner`, the thread's hidden window, has to be in front for that. The app's window that was
+/// in front looks active under the menu and is in front again after it (issue 3609: its Mica or Acrylic went flat under the menu and
+/// stayed flat after it, and the keyboard stayed with the hidden window until the next click).
+unsafe fn track(owner: HWND, hmenu: HMENU, (x, y): (i32, i32)) -> BOOL {
+    unsafe {
+        let front = GetForegroundWindow();
+        let mut process = 0;
+        GetWindowThreadProcessId(front, Some(&mut process));
+        let ours = front != owner && process == std::process::id();
+        let tell = ACTIVE_LOOK.get().filter(|_| ours);
+        if let Some(tell) = tell {
+            tell(true);
+        }
+        let _ = SetForegroundWindow(owner);
+        crate::menu_theme::apply();
+        forget_buttons();
+        let cmd = TrackPopupMenuEx(hmenu, (TPM_RETURNCMD | TPM_RIGHTBUTTON).0, x, y, owner, None);
+        let _ = PostMessageW(Some(owner), WM_NULL, WPARAM(0), LPARAM(0));
+        if let Some(tell) = tell {
+            tell(false);
+        }
+        if ours && IsWindowVisible(front).as_bool() {
+            // (none is in front for a moment while a click that closed the menu brings its window there)
+            let mut now = GetForegroundWindow();
+            for _ in 0..20 {
+                if !now.is_invalid() {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+                now = GetForegroundWindow();
+            }
+            if now == owner {
+                let _ = SetForegroundWindow(front);
+            } else if now != front {
+                // (a click on another program closed the menu: the window was told to look active and is not. Sent, not posted: a
+                // posted message would come after the window's own activation, when that follows)
+                let _ = SendNotifyMessageW(front, WM_NCACTIVATE, WPARAM(0), LPARAM(0));
+            }
+        }
+        cmd
+    }
+}
+
 fn run_menu(
     owner: HWND,
     cm: &IContextMenu,
@@ -1455,10 +1539,7 @@ fn run_menu(
             }));
         });
 
-        let _ = SetForegroundWindow(owner);
-        crate::menu_theme::apply();
-        let cmd = TrackPopupMenuEx(hmenu, (TPM_RETURNCMD | TPM_RIGHTBUTTON).0, x, y, owner, None);
-        let _ = PostMessageW(Some(owner), WM_NULL, WPARAM(0), LPARAM(0));
+        let cmd = track(owner, hmenu, (x, y));
         MENU_HOOK.with(|h| *h.borrow_mut() = None);
 
         let id = cmd.0 as u32;
@@ -1630,10 +1711,7 @@ pub fn show_simple(owner: HWND, screen: (i32, i32), items: &[ExtraItem]) -> Opti
             }
             let _ = InsertMenuW(hmenu, i as u32, f, (EXTRA_BASE + it.id) as usize, PCWSTR(label.as_ptr()));
         }
-        let _ = SetForegroundWindow(owner);
-        crate::menu_theme::apply();
-        let cmd = TrackPopupMenuEx(hmenu, (TPM_RETURNCMD | TPM_RIGHTBUTTON).0, screen.0, screen.1, owner, None);
-        let _ = PostMessageW(Some(owner), WM_NULL, WPARAM(0), LPARAM(0));
+        let cmd = track(owner, hmenu, (screen.0, screen.1));
         let _ = DestroyMenu(hmenu);
         let id = cmd.0 as u32;
         (id >= EXTRA_BASE).then(|| id - EXTRA_BASE)
@@ -2134,6 +2212,15 @@ mod background_cascading_menus {
         fn drop(&mut self) {
             let _ = windows_registry::CURRENT_USER.remove_tree(&self.0);
         }
+    }
+
+    #[test]
+    fn only_one_picture_is_made_the_background_by_us() {
+        let one = [PathBuf::from(r"C:\x\a.jpg")];
+        let two = [PathBuf::from(r"C:\x\a.jpg"), PathBuf::from(r"C:\x\b.jpg")];
+        assert_eq!(super::wallpaper_is_ours("SetDesktopWallpaper", &one), Some(one[0].as_path()));
+        assert_eq!(super::wallpaper_is_ours("setdesktopwallpaper", &two), None);
+        assert_eq!(super::wallpaper_is_ours("open", &one), None);
     }
 
     struct SessionGuard(Option<u64>);
