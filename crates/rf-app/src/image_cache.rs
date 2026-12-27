@@ -615,7 +615,7 @@ impl ImageCache {
         let drawn = self.type_icons.get(&first).copied();
         if made.is_none() {
             return match self.map.get(&drawn?) {
-                Some(Slot::Ready(before)) => Some(before.clone()),
+                Some(Slot::Ready(before, _)) => Some(before.clone()),
                 _ => None,
             };
         }
@@ -623,7 +623,7 @@ impl ImageCache {
             self.type_icons.insert(first, key);
             if let Some(before) = drawn {
                 forget_shared_icon(before);
-                if let Some(Slot::Ready(img)) = self.map.remove(&before) {
+                if let Some(Slot::Ready(img, _)) = self.map.remove(&before) {
                     self.evicted.push(img);
                 }
             }
