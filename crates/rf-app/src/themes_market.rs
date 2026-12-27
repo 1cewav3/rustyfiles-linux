@@ -59,13 +59,37 @@ pub struct ThemeLocaleText {
 }
 
 impl ThemeInfo {
-    /// Prefer an exact locale, then a language-only entry, with the unchanged English as fallback.
-    pub fn description_for(&self, lang: &str) -> &str {
+    /// Prefer a curated locale (exact, then language-only), then translate the generated Zed description.
+    pub fn description_for(&self, lang: &str, zed_template: &str) -> String {
         let tag = lang.trim().replace('_', "-");
-        let language = tag.split('-').next().unwrap_or("");
+        let lower = tag.to_ascii_lowercase();
+        let language = lower.split('-').next().unwrap_or("");
         let pick = |code: &str| self.locales.iter().find(|(key, _)| key.eq_ignore_ascii_case(code))
             .and_then(|(_, entry)| entry.description.as_deref()).filter(|text| !text.trim().is_empty());
-        pick(&tag).or_else(|| pick(language)).unwrap_or(&self.description)
+        let localized = pick(&tag).or_else(|| {
+            if language == "zh" {
+                let hant = ["-tw", "-hk", "-mo", "-hant"].iter().any(|s| lower.contains(s));
+                return pick(if hant { "zh-Hant" } else { "zh-Hans" });
+            }
+            if language.is_empty() {
+                return None;
+            }
+            pick(language).or_else(|| self.locales.iter().find_map(|(key, entry)| {
+                key.split(['-', '_']).next().filter(|p| p.eq_ignore_ascii_case(language))
+                    .and_then(|_| entry.description.as_deref()).filter(|text| !text.trim().is_empty())
+            }))
+        });
+        if let Some(text) = localized {
+            return text.to_string();
+        }
+        // The generated sentence needs just one translation (PR 6712), not a copy for each theme.
+        // Match the whole source description and preserve the author exactly; other descriptions remain untouched.
+        if let Some(author) = self.author.as_deref().filter(|author| !author.trim().is_empty()) {
+            if self.description.strip_prefix("Zed theme by ") == Some(author) && zed_template.matches("{author}").count() == 1 {
+                return zed_template.replace("{author}", author);
+            }
+        }
+        self.description.clone()
     }
 
     pub fn maker(&self) -> Maker {
@@ -178,15 +202,65 @@ mod tests {
                          {"id":"b","name":"B","version":"1","description":"Legacy English","file":{"url":"u","sha256":"s"}}]}"#,
         ).unwrap();
         let theme = &list.themes[0];
-        assert_eq!(theme.description_for("ko-KR"), "한국어 설명");
-        assert_eq!(theme.description_for("KO_kr"), "한국어 설명");
-        assert_eq!(theme.description_for("fr-FR"), "Description française");
+        assert_eq!(theme.description_for("ko-KR", "Zed theme by {author}"), "한국어 설명");
+        assert_eq!(theme.description_for("KO_kr", "Zed theme by {author}"), "한국어 설명");
+        assert_eq!(theme.description_for("fr-FR", "Zed theme by {author}"), "Description française");
         for lang in ["en-US", "es", "de", "ja-JP", ""] {
-            assert_eq!(theme.description_for(lang), "English description");
+            assert_eq!(theme.description_for(lang, "Zed theme by {author}"), "English description");
         }
-        assert_eq!(list.themes[1].description_for("ko-KR"), "Legacy English");
+        assert_eq!(list.themes[1].description_for("ko-KR", "Zed theme by {author}"), "Legacy English");
         assert_eq!(theme.name, "A");
         assert_eq!(theme.author.as_deref(), Some("Lee"));
+    }
+
+    #[test]
+    fn a_generated_zed_description_is_translated_once_without_changing_the_author() {
+        let list: ThemeList = serde_json::from_str(
+            r#"{"themes":[{"id":"a","name":"A","author":"Lee {author} / 김","version":"1","description":"Zed theme by Lee {author} / 김","file":{"url":"u","sha256":"s"}},
+                         {"id":"b","name":"B","author":"Lee","version":"1","description":"Zed theme by Lee with brighter colors","file":{"url":"u","sha256":"s"}},
+                         {"id":"c","name":"C","version":"1","description":"Zed theme by Lee","file":{"url":"u","sha256":"s"}},
+                         {"id":"d","name":"D","author":"  ","version":"1","description":"Zed theme by   ","file":{"url":"u","sha256":"s"}},
+                         {"id":"e","name":"E","author":"Lee","version":"1","description":"Zed theme by Lee","file":{"url":"u","sha256":"s"},"locales":{"ko-KR":{"description":"직접 작성한 설명"}}},
+                         {"id":"f","name":"F","author":"Lee","version":"1","description":"Zed theme by Kim","file":{"url":"u","sha256":"s"}}]}"#,
+        ).unwrap();
+        let t = "{author} 님이 만든 Zed 테마";
+        let themes = &list.themes;
+        assert_eq!(themes[0].description_for("ko-KR", t), "Lee {author} / 김 님이 만든 Zed 테마");
+        assert_eq!(themes[0].description_for("en-GB", "Zed theme by {author}"), themes[0].description);
+        assert_eq!(themes[0].description_for("ko-KR", "bad template"), themes[0].description);
+        assert_eq!(themes[0].description_for("ko-KR", "{author} {author}"), themes[0].description);
+        assert_eq!(themes[1].description_for("ko-KR", t), themes[1].description);
+        assert_eq!(themes[2].description_for("ko-KR", t), themes[2].description);
+        assert_eq!(themes[3].description_for("ko-KR", t), themes[3].description);
+        assert_eq!(themes[4].description_for("ko-KR", t), "직접 작성한 설명");
+        assert_eq!(themes[5].description_for("ko-KR", t), themes[5].description);
+        let mut variant = themes[0].clone();
+        variant.locales.insert("ko-KR".into(), ThemeLocaleText { description: Some("한국어 설명".into()) });
+        variant.locales.insert("zh-Hans".into(), ThemeLocaleText { description: Some("简体".into()) });
+        variant.locales.insert("zh-Hant".into(), ThemeLocaleText { description: Some("繁體".into()) });
+        assert_eq!(variant.description_for("ko", t), "한국어 설명");
+        assert_eq!(variant.description_for("zh-CN", t), "简体");
+        assert_eq!(variant.description_for("zh_TW", t), "繁體");
+        variant.locales.remove("zh-Hant");
+        assert_eq!(variant.description_for("zh-TW", "Zed theme by {author}"), variant.description);
+    }
+
+    #[test]
+    fn all_generated_zed_catalog_entries_keep_their_author_when_translated() {
+        let list: ThemeList = serde_json::from_slice(&std::fs::read(repo_root().join("themes.json")).unwrap()).unwrap();
+        let mut count = 0;
+        for theme in &list.themes {
+            if let Some(author) = theme.author.as_deref() {
+                if theme.description.strip_prefix("Zed theme by ") == Some(author) {
+                    let mut generated = theme.clone();
+                    generated.locales.clear();
+                    assert_eq!(generated.description_for("en-GB", "Zed theme by {author}"), theme.description);
+                    assert_eq!(generated.description_for("ko-KR", "{author} 님이 만든 Zed 테마"), format!("{author} 님이 만든 Zed 테마"));
+                    count += 1;
+                }
+            }
+        }
+        assert!(count > 0);
     }
 
     /// Every theme the list names is in the repository, and the SHA-256 in the list is that file's. A bundle is a `.zip`
