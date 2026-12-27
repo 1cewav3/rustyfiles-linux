@@ -1719,6 +1719,8 @@ pub struct Settings {
     /// Menus at the size of Windows' own: rows 24 px apart (Windows' classic menu: 22), 12 px text, narrower (issue 693, 6489).
     /// Works on its own, including for the desktop context menu.
     pub compact_menus: bool,
+    /// Close open context menu submenus shortly after the pointer leaves every open menu panel (issue 6491). Off by default.
+    pub menu_close_submenu_on_leave: bool,
     /// With the Windows File Explorer look, the command bar stands over the list only, as without that look, instead of across the
     /// window over the sidebar too (issue 693).
     pub commandbar_over_list: bool,
@@ -3127,6 +3129,7 @@ impl Default for Settings {
             compact_window: false,
             explorer_metrics: false,
             compact_menus: false,
+            menu_close_submenu_on_leave: false,
             commandbar_over_list: false,
             commandbar_on_home: false,
             commandbar_on_home_explorer_look: true,
@@ -3699,6 +3702,16 @@ pub fn list_text_px(window: &Window) -> Pixels {
 /// Settings › "Compact menus": read by the menus' measures, where there is no `App` at hand.
 pub fn compact_menus() -> bool {
     COMPACT_MENUS.load(Ordering::Relaxed)
+}
+
+static MENU_CLOSE_SUBMENU_ON_LEAVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn menu_close_submenu_on_leave() -> bool {
+    MENU_CLOSE_SUBMENU_ON_LEAVE.load(Ordering::Relaxed)
+}
+
+pub fn set_menu_close_submenu_on_leave(on: bool) {
+    MENU_CLOSE_SUBMENU_ON_LEAVE.store(on, Ordering::Relaxed);
 }
 
 /// Settings › Appearance › "Text size" as the base size (rem) of a window: the popup menus and lists open windows of their own, which
