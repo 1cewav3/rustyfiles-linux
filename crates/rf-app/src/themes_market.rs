@@ -75,7 +75,7 @@ pub fn installed_in(root: &Path, id: &str) -> bool {
 /// holds no colour is not one) and only then written. Blocking.
 pub fn install_in(root: &Path, info: &ThemeInfo, cancelled: &dyn Fn() -> bool) -> Result<PathBuf, String> {
     if !valid_id(&info.id) {
-        return Err(format!("the list names a theme id that is no plain name: {:?}", info.id));
+        return Err(crate::i18n::tx("the list names a theme id that is no plain name: {detail}", "the list names a theme id that is no plain name: {detail}").replace("{detail}", &format!("{:?}", info.id)));
     }
     std::fs::create_dir_all(root).map_err(|e| format!("{}: {e}", root.display()))?;
     let tmp = root.join(format!(".{}.download", info.id));
@@ -85,18 +85,18 @@ pub fn install_in(root: &Path, info: &ThemeInfo, cancelled: &dyn Fn() -> bool) -
     let got = crate::addons::download(&info.file.url, &tmp, 0, &|n| seen.set(n), &|| cancelled() || seen.get() > limit);
     let result = got.and_then(|sha| {
         if seen.get() > limit {
-            return Err("the file is far larger than a theme file: it was not installed".to_string());
+            return Err(crate::i18n::tx("the file is far larger than a theme file: it was not installed", "the file is far larger than a theme file: it was not installed").to_string());
         }
         if !sha.eq_ignore_ascii_case(info.file.sha256.trim()) {
-            return Err("the download is not the file the list names (its SHA-256 differs): it was not installed".to_string());
+            return Err(crate::i18n::tx("the download is not the file the list names (its SHA-256 differs): it was not installed", "the download is not the file the list names (its SHA-256 differs): it was not installed").to_string());
         }
         if bundle {
             return crate::theme_bundle::install(&tmp, root, &info.id, cancelled).map_err(|e| e.to_string());
         }
         let bytes = std::fs::read(&tmp).map_err(|e| e.to_string())?;
-        let text = crate::themes::toml_text(&bytes).ok_or("theme.toml is not text")?;
+        let text = crate::themes::toml_text(&bytes).ok_or(crate::i18n::tx("theme.toml is not text", "theme.toml is not text"))?;
         if !crate::themes::parse(&text)?.has_overrides() {
-            return Err("theme.toml has no valid colour or font setting".to_string());
+            return Err(crate::i18n::tx("theme.toml has no valid colour or font setting", "theme.toml has no valid colour or font setting").to_string());
         }
         let folder = root.join(&info.id);
         std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
@@ -104,13 +104,13 @@ pub fn install_in(root: &Path, info: &ThemeInfo, cancelled: &dyn Fn() -> bool) -
         Ok(folder)
     });
     let _ = std::fs::remove_file(&tmp);
-    result.map_err(|e| if e == "cancelled" && seen.get() > limit { "the file is far larger than a theme file: it was not installed".to_string() } else { e })
+    result.map_err(|e| if e == "cancelled" && seen.get() > limit { crate::i18n::tx("the file is far larger than a theme file: it was not installed", "the file is far larger than a theme file: it was not installed").to_string() } else { e })
 }
 
 /// Removes the theme folder `id` from `root`. Blocking.
 pub fn remove_in(root: &Path, id: &str) -> Result<(), String> {
     if !valid_id(id) {
-        return Err("no such theme".into());
+        return Err(crate::i18n::tx("no such theme", "no such theme").into());
     }
     let folder = root.join(id);
     if !folder.exists() {
@@ -204,6 +204,24 @@ mod tests {
             assert!(dir.join("SOURCE.txt").is_file(), "{}: no SOURCE.txt", t.id);
             assert!(t.author.as_deref().is_some_and(|a| !a.trim().is_empty()), "{}: no author", t.id);
         }
+    }
+
+    #[test]
+    fn theme_download_distinguishes_a_cancel_from_an_oversized_file() {
+        let base = scratch("cancel-or-size");
+        let src = base.join("src.toml");
+        std::fs::write(&src, vec![b'x'; MAX_FILE as usize + 1]).unwrap();
+        let root = base.join("themes");
+        let info: ThemeInfo = serde_json::from_value(serde_json::json!({
+            "id": "demo", "name": "Demo", "version": "1",
+            "file": {"url": src.display().to_string(), "sha256": "00".repeat(32), "size": 0}
+        })).unwrap();
+        assert_eq!(install_in(&root, &info, &|| true).unwrap_err(), "cancelled");
+        let error = install_in(&root, &info, &|| false).unwrap_err();
+        assert_eq!(error, crate::i18n::tx("the file is far larger than a theme file: it was not installed", "the file is far larger than a theme file: it was not installed"));
+        assert!(!installed_in(&root, "demo"));
+        assert!(!root.join(".demo.download").exists());
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]
