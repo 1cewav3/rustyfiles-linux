@@ -2432,6 +2432,10 @@ pub struct FolderView {
     place_back: Option<(PathBuf, Pixels)>,
     /// Folder activated in Column view by clicking its empty space: skip the automatic selection of item 0 once it loads (issue 857).
     col_no_autoselect: Option<PathBuf>,
+    /// Last rendered next column, as (parent folder, child folder). Clicking a column's empty space clears
+    /// the selection on purpose (issue 857), which would otherwise leave the right-hand column with nothing
+    /// to show; keep that column when the parent folder is unchanged.
+    col_blank_next: Option<(PathBuf, PathBuf)>,
     /// Where the list stood in the folders left lately (a Discord report, 2026-11-28: "When you navigate back up from a subfolder ...
     /// the window does not return to the folder; instead, it jumps to the bottom or to the top"). Back and Up give it back to the
     /// folder they return to (`col_carry`), so the list is where it was, with the folder one came out of selected in it.
@@ -2986,6 +2990,7 @@ impl FolderView {
             col_carry: None,
             place_back: None,
             col_no_autoselect: None,
+            col_blank_next: None,
             scroll_memory: Vec::new(),
             fold_memory: Default::default(),
             fold_back: None,
@@ -3796,7 +3801,19 @@ impl FolderView {
                 Some((d.clone(), rf_core::history::display_name(child)))
             })
             .collect();
-        let next_dir = self.cursor_entry().filter(|&ei| self.entries[ei as usize].is_dir()).and_then(|ei| self.path_of(ei));
+        let cursor_next = self.cursor_entry().filter(|&ei| self.entries[ei as usize].is_dir()).and_then(|ei| self.path_of(ei));
+        // Clicking a column's empty space deliberately leaves nothing selected (issue 857), so
+        // `cursor_next` alone would make the right-hand column vanish. Keep the last shown child
+        // folder while the current folder is unchanged.
+        let next_dir = cursor_next.clone().or_else(|| {
+            self.col_blank_next
+                .as_ref()
+                .filter(|(parent, _)| Some(parent.as_path()) == cur.as_deref())
+                .map(|(_, child)| child.clone())
+        });
+        if let (Some(c), Some(n)) = (cur.as_ref(), cursor_next.as_ref()) {
+            self.col_blank_next = Some((c.clone(), n.clone()));
+        }
         for (d, _) in &ancestors {
             self.ensure_column(d.clone(), cx);
         }
@@ -9194,6 +9211,13 @@ impl FolderView {
             self.clear_reselect();
             self.place_back = self.col_scrolls.get(&dir).map(|h| (dir.clone(), h.0.borrow().base_handle.offset().y));
             self.col_no_autoselect = Some(dir.clone());
+            // Activating an ancestor column by clicking its empty space clears the selection;
+            // keep the folder that was shown to its right (the previous current folder).
+            if let Some(c) = self.current_dir()
+                && c.parent() == Some(dir.as_path())
+            {
+                self.col_blank_next = Some((dir.clone(), c));
+            }
             self.navigate(Location::Path(dir), cx);
         } else if !double {
             self.finish_col_pick(cx);
@@ -10387,6 +10411,11 @@ impl FolderView {
         self.clear_reselect();
         self.place_back = self.col_scrolls.get(&dir).map(|h| (dir.clone(), h.0.borrow().base_handle.offset().y));
         self.col_no_autoselect = Some(dir.clone());
+        if let Some(c) = self.current_dir()
+            && c.parent() == Some(dir.as_path())
+        {
+            self.col_blank_next = Some((dir.clone(), c));
+        }
         self.bg_menu_after_load = Some((dir.clone(), window.window_handle()));
         self.navigate(Location::Path(dir), cx);
     }
