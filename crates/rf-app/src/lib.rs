@@ -903,7 +903,12 @@ fn open_main_window_handle(
         app_id: Some(installer::window_app_id().into()),
         ..rf_ui::title_bar::window_options()
     };
-    match rf_ui::root::open(options, cx, move |window, cx| cx.new(|cx| Workspace::new(start, ipc, window, cx))) {
+    match rf_ui::root::open(options, cx, move |window, cx| {
+        // Pickers also create a Workspace, but only a main window can answer the Dock's File Explorer button (6700).
+        #[cfg(windows)]
+        rf_win::window::mark_file_manager(look::window::hwnd_of(window));
+        cx.new(|cx| Workspace::new(start, ipc, window, cx))
+    }) {
         Ok((handle, ws)) => {
             // (the first main window after an update opens the "What's new" tab; a window of a picker or a side process never comes here)
             whats_new::offer(cx);

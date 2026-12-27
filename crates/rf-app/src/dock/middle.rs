@@ -333,7 +333,11 @@ impl MiddleIsland {
             cx.spawn(async move |this, cx| {
                 loop {
                     let Ok(docks) = this.update(cx, |_, cx| host::secondary_dock_monitors(cx)) else { break };
-                    let (pins, left, given) = cx.background_executor().spawn(async move { (super::own_pins::effective_pins(), super::own_pins::left_launchers(), super::own_pins::screen_pins(&docks)) }).await;
+                    let (pins, left, given) = cx.background_executor().spawn(async move {
+                        // The default folder handler can change in the main process while this Dock is running (6700).
+                        crate::DEFAULT_FM.store(rf_win::default_fm::is_enabled(rf_win::default_fm::CLASSES), std::sync::atomic::Ordering::Relaxed);
+                        (super::own_pins::effective_pins(), super::own_pins::left_launchers(), super::own_pins::screen_pins(&docks))
+                    }).await;
                     let alive = this.update(cx, |me, cx| me.take_pins(pins, left, given, cx));
                     if alive.is_err() {
                         break;
@@ -1533,8 +1537,19 @@ impl MiddleIsland {
         }
     }
 
+    /// Only the click borrows the window. Its previews and its menu still belong to rustyfiles' own icon (6700).
+    pub(super) fn target_for_click(&self, app: &mut rf_win::dock::DockApp) {
+        let default_fm = crate::DEFAULT_FM.load(std::sync::atomic::Ordering::Relaxed);
+        if let Some(hwnd) = explorer_restore(app, default_fm, || self.pin_of(app), &self.last_groups, |h| {
+            rf_win::window::is_file_manager(h) && rf_win::window::is_minimized(h)
+        }) {
+            app.windows.push(hwnd);
+        }
+    }
+
     /// A click on an app: what it does is `model::click_action`'s, how the icon answers is `feedback::answer`'s.
-    fn click_app(&mut self, ix: usize, app: rf_win::dock::DockApp, cx: &mut Context<Self>) {
+    fn click_app(&mut self, ix: usize, mut app: rf_win::dock::DockApp, cx: &mut Context<Self>) {
+        self.target_for_click(&mut app);
         let foreground = rf_win::dock::foreground_root();
         let action = model::click_action(&rf_win::switcher::mru::last_used_first(&app.windows), foreground, rf_win::window::is_minimized(foreground));
         // (an app that is not running and cannot be started: nothing to do, as before)
@@ -2481,7 +2496,8 @@ impl Render for MiddleIsland {
                             d.child(div().absolute().bottom(u(2.0)).left(u(left)).w(u(dw)).h(u(dh)).rounded_full().bg(color))
                         })
                         .on_mouse_down(MouseButton::Left, cx.listener(move |me, ev: &MouseDownEvent, _, cx| me.item_pressed(ix, ev.position, cx)))
-                        .on_click(cx.listener(move |me, _, _, cx| {
+                        .on_click(cx.listener(move |me, ev, _, cx| {
+                            if !super::left::is_left_click(ev) { return; }
                             // (the click is the icon's: `released_at`, which comes next, does not make another of the same press)
                             me.press_at = None;
                             me.click(ix, cx)
@@ -2667,7 +2683,8 @@ impl Render for MiddleIsland {
                             d.child(stand(div().absolute(), edge, u((w - dw) / 2.0), u(-DOT_DROP - if labels { LABEL_H } else { 0.0 })).when(!vertical, |d| d.w(u(dw)).h(u(dh))).when(vertical, |d| d.w(u(dh)).h(u(dw))).rounded_full().bg(color))
                         })
                         .on_mouse_down(MouseButton::Left, cx.listener(move |me, ev: &MouseDownEvent, _, cx| me.item_pressed(ix, ev.position, cx)))
-                        .on_click(cx.listener(move |me, _, _, cx| {
+                        .on_click(cx.listener(move |me, ev, _, cx| {
+                            if !super::left::is_left_click(ev) { return; }
                             // (the click is the icon's: `released_at`, which comes next, does not make another of the same press)
                             me.press_at = None;
                             me.click(ix, cx)
@@ -2909,6 +2926,32 @@ fn left_pin_order(pins: &[PinnedApp], left_apps: &[rf_win::dock::DockApp], from:
         order[slot] = picked;
     }
     Some(order)
+}
+
+/// The Windows File Explorer pin and the file manager it opens have different app ids. With no Explorer window the pin
+/// would start again and add a Home tab (6700). Ask the window now: a quick click can beat the next task list.
+fn explorer_restore(
+    app: &rf_win::dock::DockApp,
+    default_fm: bool,
+    pin: impl FnOnce() -> Option<PinnedApp>,
+    groups: &[(String, Vec<Task>)],
+    minimized_browser: impl Fn(isize) -> bool,
+) -> Option<isize> {
+    if !default_fm || !app.pinned || app.running() || app.key != "microsoft.windows.explorer" {
+        return None;
+    }
+    // The shell pin has no file target. Never take over a shortcut to a particular folder or command.
+    if pin()?.exe.is_some() {
+        return None;
+    }
+    // The Store can group the same windows by package id. Match the Dock's own executable then, so an
+    // installed copy and a portable one running beside it do not restore each other's windows.
+    let (_, tasks) = groups.iter().find(|(id, _)| id == crate::installer::window_app_id()).or_else(|| {
+        let exe = std::env::current_exe().ok()?;
+        groups.iter().find(|(_, tasks)| tasks.iter().any(|t| t.exe.as_ref() == Some(&exe)))
+    })?;
+    let windows: Vec<_> = tasks.iter().map(|t| t.hwnd).filter(|&h| minimized_browser(h)).collect();
+    rf_win::switcher::mru::last_used_first(&windows).first().copied()
 }
 
 /// Takes the first `n` items of a merged list out: the left island's own launchers, which were merged in front of the pins. What is
@@ -3509,6 +3552,43 @@ mod tests {
 
     fn task(hwnd: isize, title: &str, app: &str) -> Task {
         Task { hwnd, title: title.into(), pid: hwnd as u32, exe: Some(std::path::PathBuf::from(app)), app_id: None, minimized: false, relaunch: None }
+    }
+
+    #[test]
+    fn file_explorer_restores_a_minimized_browser_without_launching_home_again() {
+        use rf_win::dock::{ClickAction, IconSource, Launch, PinnedApp};
+        let pin = PinnedApp {
+            name: "File Explorer".into(), aumid: Some("microsoft.windows.explorer".into()), exe: None,
+            launch: Launch::Link("File Explorer.lnk".into()), icon: IconSource::File("explorer.exe".into()),
+        };
+        let id = crate::installer::window_app_id();
+        let mut browser = task(7, "Home", "rustyfiles.exe");
+        browser.app_id = Some(id.into());
+        // The last snapshot still shows it up. The picker belongs to the same program and is not a restore target.
+        let groups = vec![(id.to_string(), vec![task(6, "Open", "rustyfiles.exe"), browser])];
+        let items = model::merge(std::slice::from_ref(&pin), groups.clone(), 0);
+        let DockItem::App(app) = &items[0] else { panic!() };
+        assert_eq!(model::click_action(&app.windows, 0, false), ClickAction::Start);
+        let restore = |app, enabled, pin: &PinnedApp| super::explorer_restore(app, enabled, || Some(pin.clone()), &groups, |h| h == 7);
+        let mut click = app.clone();
+        click.windows.extend(restore(app, true, &pin));
+        assert_eq!(model::click_action(&click.windows, 0, false), ClickAction::Raise(7));
+        assert_eq!(model::click_action(&click.windows, 7, true), ClickAction::Raise(7));
+        assert_eq!(model::middle_click_action(), ClickAction::Start);
+        assert_eq!(restore(app, false, &pin), None);
+        assert_eq!(super::explorer_restore(app, true, || Some(pin.clone()), &groups, |_| false), None);
+        let mut store = vec![("files_publisher!rustyfiles".into(), vec![task(7, "Home", "other/rustyfiles.exe")])];
+        assert_eq!(super::explorer_restore(app, true, || Some(pin.clone()), &store, |_| true), None);
+        store[0].1[0].exe = Some(std::env::current_exe().unwrap());
+        assert_eq!(super::explorer_restore(app, true, || Some(pin.clone()), &store, |_| true), Some(7));
+        let targeted = PinnedApp { exe: Some("explorer.exe".into()), ..pin.clone() };
+        assert_eq!(restore(app, true, &targeted), None);
+        let mut other = app.clone();
+        other.key = "microsoft.windows.controlpanel".into();
+        assert_eq!(restore(&other, true, &pin), None);
+        let mut running = app.clone();
+        running.windows.push(9);
+        assert_eq!(restore(&running, true, &pin), None);
     }
 
     /// `MiddleIsland::apply` repaints only when the items differ. What the island does not draw (a window's title, whether it is
