@@ -979,6 +979,8 @@ pub struct MenuPrefs {
     pub refresh: bool,
     /// Show the "Show hidden items" item in the context menu.
     pub show_hidden: bool,
+    /// Show "Layout" in the empty space's menu (issue 1465); the toolbar's layout button stays.
+    pub layout: bool,
     /// Show "Sort" in the empty space's menu (issue 5203); the toolbar's sort button and the column headers stay.
     pub sort: bool,
     /// Show "Group by" there.
@@ -1025,6 +1027,7 @@ impl Default for MenuPrefs {
             properties: true,
             refresh: true,
             show_hidden: true,
+            layout: true,
             sort: true,
             group_by: true,
             disk_usage: true,
