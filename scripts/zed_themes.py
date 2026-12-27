@@ -424,6 +424,27 @@ def process(e, skipped):
 
 # ------------------------------------------------------------------ main
 
+def keep_localized_descriptions(entries, previous_themes):
+    """Keep curated translations while their English source remains unchanged."""
+    previous = {t["id"]: t for t in previous_themes if t.get("by") == "community"}
+    for entry in entries:
+        old = previous.get(entry["id"])
+        if not old or old.get("description") != entry["description"]:
+            continue  # The author has changed; old descriptions could be stale.
+        locales = old.get("locales")
+        if not isinstance(locales, dict):
+            continue
+        for code, fields in locales.items():
+            if not isinstance(fields, dict):
+                continue
+            fresh = entry["locales"].get(code, {})
+            merged = {**fresh, **fields}
+            text = merged.get("description")
+            if code in entry["locales"] and (not isinstance(text, str) or not text.strip()):
+                merged["description"] = fresh["description"]
+            entry["locales"][code] = merged
+
+
 def main():
     global CACHE
     ap = argparse.ArgumentParser()
@@ -477,6 +498,7 @@ def main():
             "id": t["id"], "name": t["name"], "author": t["author"], "by": "community", "version": "1.0.0",
             "appearance": t["appearance"],
             "description": f"Zed theme by {t['author']}",
+            "locales": {"ko-KR": {"description": f"{t['author']} 님이 만든 Zed 테마"}},
             "colors": [fmt(c["window_bg"], False), fmt(second, False), fmt(c["accent"], False)],
             "file": {"url": f"{RAW}/{t['id']}/theme.toml", "sha256": sha},
         })
@@ -486,6 +508,7 @@ def main():
     ours = [x for x in manifest["themes"] if x.get("by") != "community"]
     for x in ours:  # the two of ours say which side they lead with, for the store's Dark / Light filter
         x.setdefault("appearance", "light" if x["id"] == "glacier" else "dark")
+    keep_localized_descriptions(entries, manifest["themes"])
     manifest["themes"] = ours + entries
     with open(mp, "w", encoding="utf-8", newline="\n") as f:
         json.dump(manifest, f, indent=2, ensure_ascii=False)
