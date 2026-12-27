@@ -155,6 +155,30 @@ fn mpeg_video_in_mkv_and_mov() {
     }
 }
 
+/// A picture of ProRes comes out of an MKV as it does out of a MOV, with the size and the name in front of it.
+#[test]
+fn prores_in_mkv_reads_as_in_mov() {
+    if !have_ffmpeg() {
+        eprintln!("skipped: ffmpeg not found");
+        return;
+    }
+    let mov = make_mkv("prores.mov", &["-c:v", "prores_ks", "-profile:v", "3", "-pix_fmt", "yuv422p10le"], &["-c:a", "pcm_s16le"], &[]);
+    let mkv = temp_dir().join("prores_copy.mkv");
+    assert!(std::process::Command::new("ffmpeg").args(["-y", "-v", "error", "-i"]).arg(&mov).args(["-c", "copy"]).arg(&mkv).status().unwrap().success());
+    let pictures = |p: &std::path::Path| {
+        let mut f = File::open(p).unwrap();
+        let m = rustdecoder::container::read(&mut f).unwrap();
+        let v = m.tracks.iter().find(|t| t.kind == Kind::Video).unwrap();
+        let mut buf = Vec::new();
+        let all: Vec<Vec<u8>> = (0..v.samples.len()).step_by(10).map(|i| v.read_sample(&mut f, i, &mut buf).map(|_| buf.clone()).unwrap()).collect();
+        (v.fourcc, all)
+    };
+    let (want, got) = (pictures(&mov), pictures(&mkv));
+    assert_eq!(got.0, *b"apch");
+    assert!(got == want, "the pictures differ");
+    rustdecoder::prores::parse_header(&got.1[0]).unwrap();
+}
+
 #[test]
 fn small_clusters_and_reserved_index() {
     check_clip("mkv_h264_clusters.mkv", H264, &["-c:a", "aac"], &["-cluster_size_limit", "30000", "-cluster_time_limit", "300", "-reserve_index_space", "4000"], is_aac);

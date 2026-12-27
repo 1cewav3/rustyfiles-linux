@@ -320,6 +320,11 @@ impl Track {
                 let raw = std::mem::take(buf);
                 crate::mxf::aes3_to_pcm(&raw, self.channels as usize, bits, buf);
             }
+            // Matroska leaves out the size and the name in front of a ProRes picture, which the decoder looks for
+            Codec::Other if crate::prores::is_prores_fourcc(&self.fourcc) && buf.get(4..8) != Some(b"icpf") => {
+                let size = (buf.len() as u32).saturating_add(8);
+                buf.splice(0..0, size.to_be_bytes().into_iter().chain(*b"icpf"));
+            }
             _ => {}
         }
         Ok(())
