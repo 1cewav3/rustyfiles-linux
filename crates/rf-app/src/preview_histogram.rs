@@ -22,6 +22,16 @@ fn count(bgra: &[u8]) -> Bins {
     bins
 }
 
+// GPUI snaps both edges to device pixels. In a narrow pane a whole peak can
+// disappear, so draw the tallest bin sharing each column (#5042).
+fn columns(values: &[u32; 256], device_width: usize) -> impl ExactSizeIterator<Item = u32> + '_ {
+    let n = device_width.min(256);
+    (0..n).map(move |i| {
+        let group = &values[i * 256 / n..(i + 1) * 256 / n];
+        group.iter().copied().max().unwrap_or_default()
+    })
+}
+
 pub(super) struct Histogram {
     image: Weak<RenderImage>,
     source: PictureSource,
@@ -59,11 +69,17 @@ impl Histogram {
         let plot = canvas(
             |_, _, _| (),
             move |bounds, _, window, _| {
-                let step = f32::from(bounds.size.width) / 256.;
+                let width = f32::from(bounds.size.width);
+                let device_width = (width * window.scale_factor()) as usize;
+                if device_width == 0 {
+                    return;
+                }
                 let scale = f32::from(bounds.size.height) / peak as f32;
                 let bottom = bounds.origin.y + bounds.size.height;
                 for (values, color) in bins.iter().zip([0xfa5151a0, 0x39df75a0, 0x5199ffa0]) {
-                    for (i, &n) in values.iter().enumerate() {
+                    let bars = columns(values, device_width);
+                    let step = width / bars.len() as f32;
+                    for (i, n) in bars.enumerate() {
                         if n == 0 {
                             continue;
                         }
@@ -89,6 +105,22 @@ impl Histogram {
 #[cfg(test)]
 mod tests {
     use super::count;
+
+    #[test]
+    fn narrow_histogram_keeps_every_single_colour_peak() {
+        for i in 0..256 {
+            let mut values = [0; 256];
+            values[i] = 7;
+            let bars = super::columns(&values, 192);
+            assert_eq!(bars.len(), 192);
+            assert_eq!(bars.sum::<u32>(), 7);
+            assert!(super::columns(&values, 320).eq(values));
+        }
+        let mut values = [0; 256];
+        values[124..126].copy_from_slice(&[3, 7]);
+        assert!(super::columns(&values, 1).eq([7]));
+        assert_eq!(super::columns(&values, 0).count(), 0);
+    }
 
     #[test]
     fn preview_histogram_reads_bgra_and_ignores_hidden_colours() {
