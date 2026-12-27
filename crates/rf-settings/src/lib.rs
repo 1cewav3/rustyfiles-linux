@@ -1453,6 +1453,10 @@ pub struct Settings {
     /// The drives that are not listed (the sidebar, the Home page, the address bar's list of drives), as letters ("V"). A drive
     /// Explorer hides by its own policy is hidden too, without being named here (`rf_win::drives::visible_drives`).
     pub hidden_drives: Vec<String>,
+    /// The sidebar's drives in the order the user dragged them into, by their roots (`D:\`; issue 2779). Empty: by letter, as Windows
+    /// lists them. A drive that is away keeps its place in it.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub drive_order: Vec<PathBuf>,
     /// Cloud and WSL places taken off the sidebar one by one (their paths). Issue 141: "a way to hide a single entry in that section
     /// (right click > Hide), like "Hidden drives"".
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -3025,6 +3029,7 @@ impl Default for Settings {
             pinned_names: Vec::new(),
             folder_aliases: Default::default(),
             hidden_drives: Vec::new(),
+            drive_order: Vec::new(),
             hidden_places: Vec::new(),
             accent_color: String::new(),
             accent_active_tab: false,

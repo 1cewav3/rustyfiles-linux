@@ -337,6 +337,7 @@ pub(crate) const PLACEMENT: &[Place] = {
     p("sidebar_eject_button", Some(AppearanceSidebar), Child),
     p("hidden_drives", Some(AppearanceSidebar), Child),
     p("hidden_places", Some(AppearanceSidebar), Child),
+    p("drive_order", Some(AppearanceSidebar), State),
     p("drive_places", Some(AppearanceSidebar), State),
     p("drive_place_icons", Some(AppearanceSidebar), State),
     p("show_libraries", Some(AppearanceSidebar), Top),

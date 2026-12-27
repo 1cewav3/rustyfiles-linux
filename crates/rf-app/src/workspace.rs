@@ -103,6 +103,15 @@ impl Render for RecyclePinDrag {
     }
 }
 
+/// Payload while a drive of the sidebar is dragged (issue 2779). Its own type, so that a drive cannot be dropped among the pinned
+/// folders or the bookmarks; under the pointer it is drawn as a dragged pin.
+#[derive(Clone)]
+struct DriveDrag {
+    pin: PinDrag,
+    /// Listed under Network (`sidebar_network_drives_apart`): it moves among the drives there, not to the other section.
+    apart: bool,
+}
+
 /// Payload while a tab is dragged (reordering or detaching).
 #[derive(Clone)]
 struct TabDrag {
@@ -8414,6 +8423,13 @@ impl Workspace {
         self.places.update(cx, |p, cx| p.refresh(cx));
     }
 
+    /// Reorders the sidebar's drives (drag & drop, issue 2779), in every window: the order is a setting.
+    fn move_sidebar_drive(&mut self, from: &Path, to: &Path, cx: &mut Context<Self>) {
+        let roots: Vec<PathBuf> = self.places.read(cx).drives.iter().map(|d| d.root.clone()).collect();
+        let Some(order) = places::moved_drive_order(&cx.global::<crate::settings::Settings>().drive_order, &roots, from, to) else { return };
+        crate::settings::update(cx, |s| s.drive_order = order);
+    }
+
     fn confirm_unpin(
         &mut self,
         path: PathBuf,
@@ -11638,7 +11654,7 @@ impl Workspace {
         // (not in the sidebar that comes out of the rail: a click meant for the drive under the pointer would land on another row,
         // issue 5330, so there the drives stay in their places and the tree comes after everything else)
         let drives_section = shown("drives") && (!self.shows_tree(rail) || rail_peek);
-        let drives = if drives_section { drives } else { Vec::new() };
+        let drives = if drives_section { places::in_drive_order(&cx.global::<crate::settings::Settings>().drive_order, drives) } else { Vec::new() };
         let drives_folded = folded("drives");
         // force-stopped USB drives (#3065): greyed rows with a Reconnect button, under the active drives
         let stopped: Vec<crate::stopped_drives::StoppedDrive> =
@@ -11699,11 +11715,15 @@ impl Workspace {
             let loc = Location::Path(d.root.clone());
             let active = cur == loc;
             let bar = space.lines(&d, p);
+            let apart = is_net(&d);
+            let name = crate::places::drive_name(&d);
+            let drag = DriveDrag { pin: PinDrag { ix: i, path: d.root.clone(), title: name.clone().into() }, apart };
+            let target_root = d.root.clone();
             let row = self.sidebar_item(
                 ("sb-drive", i).into(),
                 places::drive_icon(&d),
                 if d.no_media { p.text_tertiary } else { p.text_secondary },
-                crate::places::drive_name(&d),
+                name,
                 loc,
                 active,
                 false,
@@ -11712,7 +11732,27 @@ impl Workspace {
                 cx,
                 places::drive_icon_names(d.kind),
             );
-            if is_net(&d) {
+            // drag a drive onto another to reorder, as the pinned folders (issue 2779)
+            let row = div()
+                .id(("sb-drive-wrap", i))
+                .flex_shrink_0()
+                .on_drag(drag, |d: &DriveDrag, _, _, cx| cx.new(|_| d.pin.clone()))
+                .drag_over::<DriveDrag>(move |s, d: &DriveDrag, _, _| {
+                    if d.apart != apart {
+                        s
+                    } else if d.pin.ix < i {
+                        s.border_b_2().border_color(accent)
+                    } else {
+                        s.border_t_2().border_color(accent)
+                    }
+                })
+                .on_drop(cx.listener(move |this, d: &DriveDrag, _, cx| {
+                    if d.apart == apart {
+                        this.move_sidebar_drive(&d.pin.path, &target_root, cx);
+                    }
+                }))
+                .child(row);
+            if apart {
                 net_drive_rows.push(row.into_any_element());
             } else {
                 col = col.child(row);
