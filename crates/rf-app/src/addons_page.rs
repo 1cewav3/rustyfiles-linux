@@ -2044,7 +2044,7 @@ fn theme_card(info: &ThemeInfo, p: &Palette, cx: &mut App) -> AnyElement {
                 .child(div().text_base().font_weight(FontWeight::SEMIBOLD).text_color(p.text).child(info.name.clone()))
                 .child(pills),
         )
-        .child(div().flex_1().text_xs().text_color(p.text_secondary).child(info.description.clone()))
+        .child(div().flex_1().text_xs().text_color(p.text_secondary).child(info.description_for(crate::i18n::active().code()).to_string()))
         .child(div().text_xs().text_color(p.text_tertiary).child(format!("v{}", info.version)))
         .children(error.map(|e| div().text_xs().text_color(p.danger).child(e)))
         .child(footer)

@@ -39,6 +39,9 @@ pub struct ThemeInfo {
     pub version: String,
     #[serde(default)]
     pub description: String,
+    /// Optional per-locale store descriptions; old manifests continue to show their English description.
+    #[serde(default)]
+    pub locales: std::collections::BTreeMap<String, ThemeLocaleText>,
     /// Two or three `#RRGGBB` colours of the theme, drawn as its preview strip.
     #[serde(default)]
     pub colors: Vec<String>,
@@ -49,7 +52,22 @@ pub struct ThemeInfo {
     pub file: FileRef,
 }
 
+#[derive(Clone, Debug, Default, Deserialize)]
+pub struct ThemeLocaleText {
+    #[serde(default)]
+    pub description: Option<String>,
+}
+
 impl ThemeInfo {
+    /// Prefer an exact locale, then a language-only entry, with the unchanged English as fallback.
+    pub fn description_for(&self, lang: &str) -> &str {
+        let tag = lang.trim().replace('_', "-");
+        let language = tag.split('-').next().unwrap_or("");
+        let pick = |code: &str| self.locales.iter().find(|(key, _)| key.eq_ignore_ascii_case(code))
+            .and_then(|(_, entry)| entry.description.as_deref()).filter(|text| !text.trim().is_empty());
+        pick(&tag).or_else(|| pick(language)).unwrap_or(&self.description)
+    }
+
     pub fn maker(&self) -> Maker {
         Maker::parse(self.by.as_deref())
     }
@@ -152,6 +170,25 @@ mod tests {
         assert_eq!(list.themes[1].colors.len(), 2);
     }
 
+    #[test]
+    fn a_theme_description_uses_the_active_locale_and_falls_back_to_english() {
+        let list: ThemeList = serde_json::from_str(
+            r#"{"themes":[{"id":"a","name":"A","author":"Lee","version":"1","description":"English description","file":{"url":"u","sha256":"s"},
+                          "locales":{"ko-KR":{"description":"한국어 설명"},"fr":{"description":"Description française"},"es":{"description":"   "},"de":{}}},
+                         {"id":"b","name":"B","version":"1","description":"Legacy English","file":{"url":"u","sha256":"s"}}]}"#,
+        ).unwrap();
+        let theme = &list.themes[0];
+        assert_eq!(theme.description_for("ko-KR"), "한국어 설명");
+        assert_eq!(theme.description_for("KO_kr"), "한국어 설명");
+        assert_eq!(theme.description_for("fr-FR"), "Description française");
+        for lang in ["en-US", "es", "de", "ja-JP", ""] {
+            assert_eq!(theme.description_for(lang), "English description");
+        }
+        assert_eq!(list.themes[1].description_for("ko-KR"), "Legacy English");
+        assert_eq!(theme.name, "A");
+        assert_eq!(theme.author.as_deref(), Some("Lee"));
+    }
+
     /// Every theme the list names is in the repository, and the SHA-256 in the list is that file's. A bundle is a `.zip`
     /// in the theme's folder; it must install and carry both palettes. The hashes must be written again whenever a theme
     /// file changes (`Get-FileHash -Algorithm SHA256 themes\<id>\theme.toml` or the bundle's `.zip`).
@@ -221,6 +258,7 @@ mod tests {
             appearance: None,
             version: "1".into(),
             description: String::new(),
+            locales: Default::default(),
             colors: vec![],
             preview: None,
             file: FileRef { url: src.display().to_string(), sha256: "00".repeat(32), size: 0 },
