@@ -1070,7 +1070,7 @@ fn extension_card(info: &AddonInfo, p: &Palette, cx: &mut App) -> Option<AnyElem
     info.extension.as_ref()?;
     let key = extension_key(&info.id);
     let busy = state(cx).busy.contains_key(&key);
-    let error = state(cx).errors.get(&key).cloned();
+    let error = state(cx).errors.get(&key).map(|e| store_diagnostic(e));
     let mut desc = t!("Tarayıcının indirmelerini hyperdownload'a verir. Henüz mağazalarda değil, elle yüklenir: tarayıcınızın düğmesine basın (klasör hazırlanır, yolu panoya kopyalanır, tarayıcı açılır). Tarayıcıda adres çubuğuna chrome://extensions yazın (Edge: edge://extensions, Brave: brave://extensions), Geliştirici modunu açın, \"Paketlenmemiş öğe yükle\"ye basın ve klasör kutusuna yolu yapıştırın.").to_string();
     if let Some((v, dir)) = extension_info_on_page(&info.id, cx) {
         desc.push('\n');
@@ -1634,6 +1634,52 @@ pub(crate) fn heading(p: &Palette, title: &str, note: Option<String>) -> AnyElem
         .into_any_element()
 }
 
+/// Translate our own store diagnostics at the display boundary. Unknown system or library errors keep their details.
+fn store_diagnostic(error: &str) -> String {
+    let fixed = match error {
+        "the download is not the file the list names (its SHA-256 differs): it was not unpacked" => Some(crate::i18n::tx("the download is not the file the list names (its SHA-256 differs): it was not unpacked", "the download is not the file the list names (its SHA-256 differs): it was not unpacked")),
+        "the download is not the file the list names (its SHA-256 differs): it was not installed" => Some(crate::i18n::tx("the download is not the file the list names (its SHA-256 differs): it was not installed", "the download is not the file the list names (its SHA-256 differs): it was not installed")),
+        "manifest.json is not at the top of the extension's zip" => Some(crate::i18n::tx("manifest.json is not at the top of the extension's zip", "manifest.json is not at the top of the extension's zip")),
+        "the file is too large" => Some(crate::i18n::tx("the file is too large", "the file is too large")),
+        "the file is far larger than a theme file: it was not installed" => Some(crate::i18n::tx("the file is far larger than a theme file: it was not installed", "the file is far larger than a theme file: it was not installed")),
+        "theme.toml has no valid colour or font setting" => Some(crate::i18n::tx("theme.toml has no valid colour or font setting", "theme.toml has no valid colour or font setting")),
+        "no such theme" => Some(crate::i18n::tx("no such theme", "no such theme")),
+        _ => None,
+    };
+    if let Some(text) = fixed {
+        return text.to_string();
+    }
+    if let Some(n) = error.strip_prefix("the list is larger than ").and_then(|s| s.strip_suffix(" MB"))
+        && !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())
+    {
+        return crate::i18n::tx("the list is larger than {n} MB", "the list is larger than {n} MB").replace("{n}", n);
+    }
+    if let Some(detail) = error.strip_prefix("the list names a theme id that is no plain name: ") {
+        return crate::i18n::tx("the list names a theme id that is no plain name: {detail}", "the list names a theme id that is no plain name: {detail}").replace("{detail}", detail);
+    }
+    if let Some(detail) = error.strip_prefix("the list names a version that is no plain version: ") {
+        return crate::i18n::tx("the list names a version that is no plain version: {detail}", "the list names a version that is no plain version: {detail}").replace("{detail}", detail);
+    }
+    if let Some((arch, name)) = error.strip_prefix("no ").and_then(|s| s.split_once(" build of "))
+        && matches!(arch, "x64" | "arm64")
+    {
+        return crate::i18n::tx("no {arch} build of {name}", "no {arch} build of {name}").replace("{arch}", arch).replace("{name}", name);
+    }
+    if let Some(name) = error.strip_suffix(" is not in the zip") {
+        return crate::i18n::tx("{name} is not in the zip", "{name} is not in the zip").replace("{name}", name);
+    }
+    if let Some(name) = error.strip_suffix(" has no browser extension in the list") {
+        return crate::i18n::tx("{name} has no browser extension in the list", "{name} has no browser extension in the list").replace("{name}", name);
+    }
+    if let Some(path) = error.strip_suffix(" already exists; refusing to replace the current extension") {
+        return crate::i18n::tx("{path} already exists; refusing to replace the current extension", "{path} already exists; refusing to replace the current extension").replace("{path}", path);
+    }
+    if let Some(detail) = error.strip_prefix("could not restore ") {
+        return crate::i18n::tx("could not restore {detail}", "could not restore {detail}").replace("{detail}", detail);
+    }
+    error.to_string()
+}
+
 /// A page's empty, loading or failed state: a symbol, what is the matter, what to do.
 pub(crate) fn notice(p: &Palette, icon: L, title: &str, body: Option<&str>, control: Option<AnyElement>) -> AnyElement {
     v_flex()
@@ -1674,7 +1720,7 @@ fn addon_row(info: &AddonInfo, p: &Palette, cx: &mut App) -> AnyElement {
         return div().into_any_element();
     }
     let busy = state(cx).busy.get(&id).map(|b| (b.done.load(Ordering::Relaxed), b.total, b.cancel.clone()));
-    let error = state(cx).errors.get(&id).cloned();
+    let error = state(cx).errors.get(&id).map(|e| store_diagnostic(e));
     let available = info.file().is_some();
     let update = available && newer_than_installed(info, have.as_ref());
     let open = state(cx).open.as_deref() == Some(id.as_str());
@@ -1992,7 +2038,7 @@ fn theme_card(info: &ThemeInfo, p: &Palette, cx: &mut App) -> AnyElement {
     let have = state(cx).theme_installed.contains(&info.id);
     let applied = have && cx.global::<crate::settings::Settings>().theme_folder == info.id;
     let busy = state(cx).busy.contains_key(&key);
-    let error = state(cx).errors.get(&key).cloned();
+    let error = state(cx).errors.get(&key).map(|e| store_diagnostic(e));
 
     let colors: Vec<gpui::Hsla> = info.colors.iter().filter_map(|c| crate::themes::parse_hex(c)).collect();
     let strip = h_flex()
@@ -2216,7 +2262,7 @@ fn themes_section(p: &Palette, cols: usize, cx: &mut App) -> Vec<AnyElement> {
                 p,
                 L::CircleAlert,
                 t!("Tema listesi okunamadı"),
-                Some(&e),
+                Some(&store_diagnostic(&e)),
                 Some(action("themes-retry", p, t!("Yeniden dene"), true, |_, cx| {
                     state(cx).themes = None;
                     load_themes(cx);
@@ -2358,7 +2404,7 @@ fn store(p: &Palette, cx: &mut App) -> Vec<AnyElement> {
                 p,
                 L::CircleAlert,
                 t!("Eklenti listesi okunamadı"),
-                Some(&e),
+                Some(&store_diagnostic(&e)),
                 Some(action("addons-retry", p, t!("Yeniden dene"), true, |_, cx| {
                     state(cx).manifest = None;
                     load(cx);
@@ -2392,7 +2438,7 @@ fn store(p: &Palette, cx: &mut App) -> Vec<AnyElement> {
         buttons.into_any_element(),
     ));
     if let Some(e) = refresh_error {
-        out.push(notice(p, L::CircleAlert, t!("Eklenti listesi okunamadı"), Some(&e), None));
+        out.push(notice(p, L::CircleAlert, t!("Eklenti listesi okunamadı"), Some(&store_diagnostic(&e)), None));
     }
     out.push(heading(p, t!("Eklentiler"), (!manifest.addons.is_empty()).then(|| manifest.addons.len().to_string())));
     if manifest.addons.is_empty() {
@@ -2569,6 +2615,16 @@ mod tests {
         assert_eq!(matching_addons(&list.addons, "点击复制", words), vec![0]);
         assert_eq!(matching_addons(&list.addons, "arrows GIF", words), vec![0]);
         assert!(matching_addons(&list.addons, "不存在的词", words).is_empty());
+    }
+
+    #[test]
+    fn store_diagnostics_keep_numbers_names_and_unknown_error_details() {
+        assert!(store_diagnostic("the list is larger than 12 MB").contains("12"));
+        assert!(store_diagnostic("no x64 build of Example {arch}").contains("Example {arch}"));
+        assert!(store_diagnostic("the download is not the file the list names (its SHA-256 differs): it was not installed").contains("SHA-256"));
+        assert_eq!(store_diagnostic("HTTP 503"), "HTTP 503");
+        assert_eq!(store_diagnostic("C:\\unknown: system I/O error"), "C:\\unknown: system I/O error");
+        assert_eq!(store_diagnostic("cancelled"), "cancelled");
     }
 
     fn theme(name: &str, author: &str, appearance: Option<&str>) -> ThemeInfo {
