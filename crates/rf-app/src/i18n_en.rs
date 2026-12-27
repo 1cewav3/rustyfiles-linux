@@ -2867,6 +2867,7 @@ pub const EN: &[(&str, &str)] = &[
     ("Değiştiricinin arkasında cam", "Glass behind the switcher"),
     ("Açıkken Alt+Tab paneli sıvı camla açılır. Kapalıyken panel düz ve opak bir zeminle açılır: cam da yok, saydamlık da yok.", "While on, the Alt+Tab panel opens on liquid glass. Off, it opens on a solid opaque panel instead: no glass and no transparency."),
     ("Dock'tan kaldır", "Remove from the dock"),
+    ("Son uygulamalardan kaldır", "Remove from recent apps"),
     ("Yalnızca bu ekrana sabitle", "Pin to this screen only"),
     ("Her ekrana sabitle", "Pin to every screen"),
     ("Pencereyi kapat", "Close window"),
