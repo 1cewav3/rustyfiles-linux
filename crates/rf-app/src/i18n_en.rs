@@ -2371,6 +2371,7 @@ pub const EN: &[(&str, &str)] = &[
     ("Üç ada ya da ekran boyunca tek bir çubuk; çubuğun görünüşü aşağıda seçilir. Tek çubuk tarzı “Dock için ekranda yer ayır”ı da açar; otomatik gizleme açık kalabilir.", "Three islands, or one bar across the screen; the bar's look is chosen below. A one-bar style also turns on “Reserve room for the Dock”; auto-hide may stay on."),
     ("Tek ada", "One island"),
     ("Bu ayar yalnızca ayrı adalar düzeninde geçerlidir; Tek ada veya Her zaman tek çubuk seçiliyken kullanılamaz.", "This setting only applies to the separate islands layout; it cannot be used while One island or Always one bar is selected."),
+    ("Bu ayar yalnızca normal pil simgesini değiştirir; dolu blok görünümü sayıyı her zaman gösterir.", "This setting only changes the normal battery icon; the filled block look always shows the number."),
     ("Tek çubukta üç ada, ekranın tüm genişliğinde tek bir çubukta birleşir; çubuğun görünüşü \"Büyütülmüş pencerede dock arka planı\" seçiminden gelir. \"Pencereler dock'un altına girmesin\" açıkken çalışır; tam ekranda ve otomatik gizlenince yine gizlenir.", "With One bar, the three islands join into one bar across the whole screen; how the bar looks comes from \"Dock backdrop when maximized\". It works while \"Keep windows from going under the dock\" is on, and still hides in full screen and when auto-hidden."),
     ("Bulanık (Akrilik)", "Blurred (Acrylic)"),
     ("Hava durumu şehri", "Weather city"),
