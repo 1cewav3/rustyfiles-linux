@@ -1353,7 +1353,7 @@ impl ImageCache {
                 req
             });
             self.release_evicted(cx);
-            return r;
+            return (r, None);
         }
         let key = if per_file && e.is_dir() && !wants_thumb {
             let generation = FOLDER_ICON_GEN.load(std::sync::atomic::Ordering::Relaxed);
