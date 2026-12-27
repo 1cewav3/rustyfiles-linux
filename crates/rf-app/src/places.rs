@@ -1446,13 +1446,6 @@ fn pin_names_after(names: &[(PathBuf, String)], from: &std::path::Path, to: Opti
     })
 }
 
-/// The names given to pins follow a folder renamed, moved or deleted in rustyfiles.
-pub fn pin_names_follow(cx: &mut App, from: &std::path::Path, to: Option<&std::path::Path>) {
-    if let Some(next) = pin_names_after(&cx.global::<crate::settings::Settings>().pinned_names, from, to) {
-        crate::settings::update(cx, move |s| s.pinned_names = next);
-    }
-}
-
 /// Whether a pinned folder with these Windows attributes is listed: the same rule a folder listing
 /// applies (`rf_core::Filter`), so a hidden pin follows "Show hidden items" and a hidden system pin
 /// also follows "Show protected operating system files" (issue 5075). Pure.
@@ -1511,6 +1504,23 @@ pub fn pins_follow(cx: &mut App, from: &std::path::Path, to: Option<&std::path::
     if let Some(to) = to {
         crate::organizer::follow(cx, &[(from.to_path_buf(), to.to_path_buf())]);
     }
+}
+
+/// [`pins_follow`] for a folder renamed in the sidebar, where `shown` are the pins that stand there.
+///
+/// WHY not a list of its own there: what was added to `pins_follow` later (the layout, the bookmarks, the rules) did not follow a
+/// rename made in the sidebar.
+pub fn shown_pins_follow(cx: &mut App, shown: Vec<PathBuf>, from: &std::path::Path, to: &std::path::Path) {
+    if default_pin_goes(cx.global::<crate::settings::Settings>(), &shown, from) {
+        crate::settings::update(cx, move |s| s.pinned = Some(shown));
+    }
+    pins_follow(cx, from, Some(to));
+}
+
+/// Whether a rename of `from` touches one of the default pins. They are in no setting, so they have to become the user's own list
+/// before the renamed one can follow.
+fn default_pin_goes(s: &crate::settings::Settings, shown: &[PathBuf], from: &std::path::Path) -> bool {
+    s.pinned.is_none() && shown.iter().any(|p| p.starts_with(from))
 }
 
 /// What is pinned by an address follows a folder of a connected share, which is renamed or deleted by its path (issue 6358).
@@ -1937,6 +1947,19 @@ mod pins_follow_tests {
         assert!(super::follow_together(&mut s, &[(p("a"), p("b")), (p("b"), p("a"))]));
         assert_eq!(s.dialog_folders, folders([("a.exe", p("b")), ("b.exe", p("ab"))]));
         assert_eq!(s.dialog_last_folders, folders([("a.exe", p("b").join("inner")), ("b.exe", p("a"))]));
+    }
+
+    #[test]
+    fn a_default_pin_renamed_in_the_sidebar_makes_the_pins_the_users_own() {
+        let p = |name: &str| Path::new("top").join(name);
+        let shown = vec![p("a"), p("b")];
+        let mut s = crate::settings::Settings { pinned: None, ..Default::default() };
+        assert!(!super::default_pin_goes(&s, &shown, &p("x")), "a folder of the tree that is no pin: they stay the defaults");
+        assert!(super::default_pin_goes(&s, &shown, &p("a")));
+        s.pinned = Some(shown.clone());
+        assert!(super::follow_in(&mut s, &p("a"), Some(&p("c"))));
+        assert_eq!(s.pinned, Some(vec![p("c"), p("b")]));
+        assert!(!super::default_pin_goes(&s, &shown, &p("b")), "the user's own list is not replaced by what is shown");
     }
 
     #[test]
