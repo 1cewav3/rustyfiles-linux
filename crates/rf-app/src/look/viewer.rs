@@ -224,7 +224,8 @@ mod tests {
         assert_eq!(pick(&probe("dilekce.udf", b"PK\x03\x04")).name(), "document");
         assert_eq!(pick(&probe("tablo.xlsx", b"PK\x03\x04")).name(), "document");
         assert_eq!(pick(&probe("veri.db", b"SQLite format 3\0")).name(), "document");
-        assert_eq!(pick(&probe("sayfa.html", b"<!doctype html>")).name(), "document");
+        // "html" when a system HTML preview handler is registered, "document" otherwise
+        assert!(matches!(pick(&probe("sayfa.html", b"<!doctype html>")).name(), "document" | "html"));
         assert_eq!(pick(&probe("cokme.dmp", b"MDMP\x93\xa7")).name(), "document");
         assert_eq!(pick(&probe("a.unknownext", b"\0\0\x01")).name(), "hex");
         assert_eq!(pick(&probe("setup.exe", b"MZ\x90\0\x03\0\0\0")).name(), "info");
