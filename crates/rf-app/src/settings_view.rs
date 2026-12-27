@@ -5146,6 +5146,13 @@ fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
             Some(t!("Açıkken kenar çubuğu dar bir simge şeridine dönüşür ve üstüne gelince açılır. Kenarını sürükleyerek de değiştirebilirsiniz.")),
             sw("sidebar-rail", p, s.sidebar_rail, |s, v| s.sidebar_rail = v),
         )),
+        (ag(AppearanceGroup::Sidebar), card(
+            p,
+            L::PanelLeftOpen,
+            t!("Dar kenar çubuğu üzerine gelince açılsın"),
+            Some(t!("Kapalıyken simge şeridi dar kalır ve üzerine gelinen simgenin adı gösterilir. Aç / Kaydet penceresinde de geçerlidir.")),
+            sw("sidebar-rail-hover", p, s.sidebar_rail_opens_on_hover, |s, v| s.sidebar_rail_opens_on_hover = v),
+        )),
         (ag(AppearanceGroup::Files), card(
             p,
             L::Rows2,
