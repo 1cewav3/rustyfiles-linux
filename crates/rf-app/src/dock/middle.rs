@@ -1538,9 +1538,11 @@ impl MiddleIsland {
     }
 
     /// Only the click borrows the window. Its previews and its menu still belong to rustyfiles' own icon (6700).
-    pub(super) fn target_for_click(&self, app: &mut rf_win::dock::DockApp) {
+    pub(super) fn target_for_click(&self, app: &mut rf_win::dock::DockApp, cx: &gpui::App) {
         let default_fm = crate::DEFAULT_FM.load(std::sync::atomic::Ordering::Relaxed);
-        if let Some(hwnd) = explorer_restore(app, default_fm, || self.pin_of(app), &self.last_groups, |h| {
+        // Catching Explorer also sends the pin to Home, even when Windows still opens folders (6392, 6700).
+        let catch = cx.try_global::<Settings>().is_some_and(|s| s.catch_explorer_windows);
+        if let Some(hwnd) = explorer_restore(app, default_fm, catch, || self.pin_of(app), &self.last_groups, |h| {
             rf_win::window::is_file_manager(h) && rf_win::window::is_minimized(h)
         }) {
             app.windows.push(hwnd);
@@ -1549,7 +1551,7 @@ impl MiddleIsland {
 
     /// A click on an app: what it does is `model::click_action`'s, how the icon answers is `feedback::answer`'s.
     fn click_app(&mut self, ix: usize, mut app: rf_win::dock::DockApp, cx: &mut Context<Self>) {
-        self.target_for_click(&mut app);
+        self.target_for_click(&mut app, cx);
         let foreground = rf_win::dock::foreground_root();
         let action = model::click_action(&rf_win::switcher::mru::last_used_first(&app.windows), foreground, rf_win::window::is_minimized(foreground));
         // (an app that is not running and cannot be started: nothing to do, as before)
@@ -2933,11 +2935,12 @@ fn left_pin_order(pins: &[PinnedApp], left_apps: &[rf_win::dock::DockApp], from:
 fn explorer_restore(
     app: &rf_win::dock::DockApp,
     default_fm: bool,
+    catch: bool,
     pin: impl FnOnce() -> Option<PinnedApp>,
     groups: &[(String, Vec<Task>)],
     minimized_browser: impl Fn(isize) -> bool,
 ) -> Option<isize> {
-    if !default_fm || !app.pinned || app.running() || app.key != "microsoft.windows.explorer" {
+    if !(default_fm || catch) || !app.pinned || app.running() || app.key != "microsoft.windows.explorer" {
         return None;
     }
     // The shell pin has no file target. Never take over a shortcut to a particular folder or command.
@@ -3569,18 +3572,19 @@ mod tests {
         let items = model::merge(std::slice::from_ref(&pin), groups.clone(), 0);
         let DockItem::App(app) = &items[0] else { panic!() };
         assert_eq!(model::click_action(&app.windows, 0, false), ClickAction::Start);
-        let restore = |app, enabled, pin: &PinnedApp| super::explorer_restore(app, enabled, || Some(pin.clone()), &groups, |h| h == 7);
+        let restore = |app, enabled, pin: &PinnedApp| super::explorer_restore(app, enabled, false, || Some(pin.clone()), &groups, |h| h == 7);
         let mut click = app.clone();
         click.windows.extend(restore(app, true, &pin));
         assert_eq!(model::click_action(&click.windows, 0, false), ClickAction::Raise(7));
         assert_eq!(model::click_action(&click.windows, 7, true), ClickAction::Raise(7));
         assert_eq!(model::middle_click_action(), ClickAction::Start);
         assert_eq!(restore(app, false, &pin), None);
-        assert_eq!(super::explorer_restore(app, true, || Some(pin.clone()), &groups, |_| false), None);
+        assert_eq!(super::explorer_restore(app, false, true, || Some(pin.clone()), &groups, |h| h == 7), Some(7));
+        assert_eq!(super::explorer_restore(app, true, true, || Some(pin.clone()), &groups, |_| false), None);
         let mut store = vec![("files_publisher!rustyfiles".into(), vec![task(7, "Home", "other/rustyfiles.exe")])];
-        assert_eq!(super::explorer_restore(app, true, || Some(pin.clone()), &store, |_| true), None);
+        assert_eq!(super::explorer_restore(app, true, false, || Some(pin.clone()), &store, |_| true), None);
         store[0].1[0].exe = Some(std::env::current_exe().unwrap());
-        assert_eq!(super::explorer_restore(app, true, || Some(pin.clone()), &store, |_| true), Some(7));
+        assert_eq!(super::explorer_restore(app, true, false, || Some(pin.clone()), &store, |_| true), Some(7));
         let targeted = PinnedApp { exe: Some("explorer.exe".into()), ..pin.clone() };
         assert_eq!(restore(app, true, &targeted), None);
         let mut other = app.clone();

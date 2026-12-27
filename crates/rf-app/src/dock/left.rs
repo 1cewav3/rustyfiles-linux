@@ -1255,7 +1255,7 @@ impl Render for LeftIsland {
                                 super::hover_preview::clicked(cx);
                                 let mut app = for_click.clone();
                                 if let Some(mid) = super::host::middle_island_on(me.mon, cx) {
-                                    mid.read(cx).target_for_click(&mut app);
+                                    mid.read(cx).target_for_click(&mut app, cx);
                                 }
                                 super::actions::click_app_reporting(&app, rf_win::dock::foreground_root(), super::open_here::wish(me.mon, &app, cx), |_| {})
                             }))
