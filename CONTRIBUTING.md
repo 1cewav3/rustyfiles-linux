@@ -80,6 +80,9 @@ The interface is written in Turkish and shown in 49 languages. A new text goes t
 don't know Turkish, write the English and say so in the PR: the maintainer words the Turkish and
 runs the translations for the other languages (`scripts/i18n_*.py`).
 
+[docs/wording.md](docs/wording.md) shows how to word texts so they are easy to understand, with examples
+from the app. It covers test names, commits and pull requests too.
+
 ## License
 
 rustyfiles is MIT licensed. By sending a pull request you agree that your contribution is released
