@@ -263,6 +263,58 @@ fn pending_expired(since: Option<Instant>, now: Instant) -> bool {
 fn menu_w() -> f32 {
     sized(if crate::settings::compact_menus() { 280. } else { 300. })
 }
+/// Estimated rendered width of a menu label at `12 px * scale` (used to size compact menus before the first frame).
+fn estimate_text_width(text: &str, scale: f32) -> f32 {
+    let w: f32 = text
+        .chars()
+        .map(|c| {
+            if c.is_ascii() {
+                match c {
+                    'i' | 'l' | 'I' | 't' | 'f' | 'j' | 'r' | '.' | ',' | ':' | ';' | '!' | '|' | '\'' | ' ' => 4.2,
+                    'm' | 'w' | 'M' | 'W' => 9.8,
+                    'A'..='Z' => 7.8,
+                    _ => 6.6,
+                }
+            } else {
+                // Wide scripts (CJK, full-width symbols) take roughly a full em.
+                12.0
+            }
+        })
+        .sum();
+    w * scale
+}
+/// Width needed for a compact menu level so short menus hug their longest label instead of spanning the full `max_w` (#6489).
+fn compact_width_for_items(items: &[Item], quick_count: usize, max_w: f32, scale: f32) -> f32 {
+    let min_w = (176.0 * scale).round();
+    let quick_w = if quick_count > 0 { (quick_count as f32 * 36.0 + 16.0) * scale } else { 0.0 };
+    let has_checked = items.iter().any(|it| matches!(it, Item::Action { checked: true, .. }));
+    let tick_w = if has_checked { liquid::TICK_COL } else { 0.0 };
+    let panel_pad = 8.0 * scale;
+    let row_chrome = (8.0 + 16.0 + 8.0 + 12.0) * scale + tick_w + panel_pad;
+    let mut best = min_w.max(quick_w);
+    for it in items {
+        let w = match it {
+            Item::Action { label, hint, side, .. } => {
+                let side_w = if side.is_some() { 22.0 * scale } else { 0.0 };
+                let hint_w = hint.as_ref().map_or(0.0, |h| 16.0 * scale + estimate_text_width(h, scale));
+                row_chrome + side_w + estimate_text_width(label, scale) + hint_w
+            }
+            Item::Sub { label, hint, .. } => {
+                let hint_w = hint.as_ref().map_or(0.0, |h| 14.0 * scale + estimate_text_width(h, scale));
+                row_chrome + estimate_text_width(label, scale) + hint_w + 22.0 * scale
+            }
+            Item::Pair { left, right } => {
+                let half = |label: &str| (16.0 + 16.0 + 8.0) * scale + estimate_text_width(label, scale);
+                panel_pad + (8.0 + 1.0 + 8.0) * scale + tick_w + half(&left.label) + half(&right.label)
+            }
+            Item::Separator => 0.0,
+        };
+        if w > best {
+            best = w;
+        }
+    }
+    best.ceil().clamp(min_w, max_w)
+}
 /// The quick bar's button row height: lower with compact menus.
 fn quick_row_h() -> f32 {
     sized(if crate::settings::compact_menus() { 36. } else { 44. })
@@ -2082,9 +2134,22 @@ fn lucide_menu_icon(icon: L, explorer_context: bool, original_icons: bool, tint:
 }
 
 impl MenuView {
-    /// The width of every level: the usual one, or more for a menu opened with [`show_wide`].
+    /// The width of every level: the usual one, or fitted to the longest visible label when compact menus are on (#6489),
+    /// or more for a menu opened with [`show_wide`].
     fn width(&self) -> f32 {
-        menu_w().max(self.min_w)
+        let base = menu_w();
+        let fitted = if crate::settings::compact_menus() {
+            let levels = self.levels();
+            levels
+                .iter()
+                .enumerate()
+                .map(|(lv, items)| compact_width_for_items(items, if lv == 0 { self.quick.len() } else { 0 }, base, crate::settings::text_scale()))
+                .fold(sized(176.), f32::max)
+                .min(base)
+        } else {
+            base
+        };
+        fitted.max(self.min_w)
     }
 
     /// Whether the panels are drawn with the opaque `border_1` panel (the in-window fallback and the Solid popups), as
@@ -2684,5 +2749,24 @@ mod tests {
         assert!(!level_scrolls(482.0, Some(478.0), Some(true)));
         // one the screen cut short still does
         assert!(level_scrolls(700.0, Some(480.0), Some(false)));
+    }
+
+    #[test]
+    fn compact_menu_fits_width_to_longest_label_within_bounds() {
+        let short = vec![
+            super::Item::action("View", super::MenuIcon::None, |_, _| {}),
+            super::Item::action("Copy", super::MenuIcon::None, |_, _| {}),
+        ];
+        let with_hint = vec![
+            super::Item::action("Refresh", super::MenuIcon::None, |_, _| {}).hint("Ctrl+Shift+R"),
+        ];
+        let very_long = vec![
+            super::Item::action("Open this command in a brand new elevated terminal window", super::MenuIcon::None, |_, _| {}),
+        ];
+        assert_eq!(super::compact_width_for_items(&short, 0, 280.0, 1.0), 176.0);
+        assert!(super::compact_width_for_items(&with_hint, 0, 280.0, 1.0) > 176.0);
+        assert!(super::compact_width_for_items(&with_hint, 0, 280.0, 1.0) < 280.0);
+        assert_eq!(super::compact_width_for_items(&very_long, 0, 280.0, 1.0), 280.0);
+        assert!(super::compact_width_for_items(&short, 6, 280.0, 1.0) >= 6.0 * 36.0 + 16.0);
     }
 }
