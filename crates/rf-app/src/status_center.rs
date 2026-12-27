@@ -1392,6 +1392,9 @@ fn transfer_now(
     let pinned = if kind == Transfer::Move { crate::places::pins_to_move(cx, &sources) } else { Vec::new() };
     let pin_moves = Arc::new(std::sync::Mutex::new(Vec::<(std::path::PathBuf, std::path::PathBuf)>::new()));
     let pins_went = pin_moves.clone();
+    // whether Home's recent list got something from this transfer: an open Home shows it when it is done
+    let recent_noted = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let noted_recent = recent_noted.clone();
     let on_done: OnDone = Box::new(move |_, cx: &mut App| {
         crate::tags::follow(cx, &std::mem::take(&mut *tag_moves.lock().unwrap()));
         crate::places::pins_follow_batch(cx, &std::mem::take(&mut *pin_moves.lock().unwrap()));
@@ -1399,6 +1402,9 @@ fn transfer_now(
             f(std::mem::take(&mut *arrived.lock().unwrap()), cx);
         }
         reread(cx);
+        if recent_noted.load(Ordering::Relaxed) {
+            crate::workspace::read_recent_again(cx);
+        }
         // (the lists drop their "still arriving" marks: see `arriving_names_in`)
         cx.refresh_windows();
     });
@@ -1458,10 +1464,12 @@ fn transfer_now(
         // what came onto this PC from elsewhere (another drive, a phone, a share) is noted for Home's recent list (issue 421)
         if comes_from_elsewhere(&sources, &top) {
             crate::places::note_arrivals(&tops);
+            noted_recent.store(!tops.is_empty(), Ordering::Relaxed);
         } else if !recent.is_empty() {
             // a download put away in another folder of the same drive left the list, which looks for downloads in Downloads only
             let paths: Vec<std::path::PathBuf> = recent.iter().map(|(p, _)| p.clone()).collect();
             crate::places::follow_moves(&recent, &rf_core::tags::moved_to(&paths, &pairs));
+            noted_recent.store(!pairs.is_empty(), Ordering::Relaxed);
         }
         *landed.lock().unwrap() = tops;
         if record && !pairs.is_empty() {
