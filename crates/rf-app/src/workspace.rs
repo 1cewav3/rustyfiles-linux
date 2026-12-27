@@ -8979,7 +8979,7 @@ impl Workspace {
             None,
             Some((old.clone(), String::new())),
             vec![
-                crate::prompt::Button::new(t!("Yeniden adlandır"), crate::prompt::Kind::Primary, move |text, _, cx| {
+                crate::prompt::Button::new(t!("Yeniden adlandır"), crate::prompt::Kind::Primary, move |text, window, cx| {
                     let name = text.unwrap_or_default().trim().to_string();
                     // (as in the list's own rename: tidied when the setting is on, issue 370)
                     let name = if cx.global::<crate::settings::Settings>().fix_name_characters { rf_core::rename::tidy_name(&name) } else { name };
@@ -8996,29 +8996,56 @@ impl Workspace {
                         return Err(t!("Bu adda bir öğe zaten var. Başka bir ad deneyin.").to_string());
                     }
                     let (from, me) = (path.clone(), me.clone());
-                    let done = cx.background_spawn({
-                        let (from, name) = (from.clone(), name.clone());
-                        async move {
-                            if remote {
-                                rf_win::remote::rename(&from.to_string_lossy(), &name).map(|()| true).map_err(Into::into)
-                            } else {
-                                rf_win::fileops::rename(&from, &name)
+                    let handle = window.window_handle();
+                    cx.spawn(async move |cx| {
+                        // the tabs that let go of the folder below, with where they were
+                        let mut away: Option<Vec<(Entity<FolderView>, PathBuf)>> = None;
+                        let done = loop {
+                            let (item, name) = (from.clone(), name.clone());
+                            let done = cx
+                                .background_spawn(async move {
+                                    if remote {
+                                        rf_win::remote::rename(&item.to_string_lossy(), &name).map(|()| true).map_err(Into::into)
+                                    } else {
+                                        rf_win::fileops::rename(&item, &name)
+                                    }
+                                })
+                                .await;
+                            if !matches!(&done, Err(e) if e.is::<rf_win::fileops::InUse>()) {
+                                break done;
                             }
+                            // held: by us perhaps (a tab or the tree open in a folder inside it, issue 1236), so ours let go first; then
+                            // it is another program, and the window that names it asks, as for F2 in the list
+                            if away.is_none() {
+                                away = Some(me.update(cx, |ws, cx| ws.tabs_in(&from, cx)).unwrap_or_default());
+                                let _ = cx.update(|cx| release_paths(std::slice::from_ref(&from), cx));
+                            } else if !crate::ops::settle_in_use(vec![from.clone()], t!("Başka bir programda açık olduğu için yeniden adlandırılamıyor."), false, handle, cx).await {
+                                break done;
+                            }
+                        };
+                        let renamed = matches!(done, Ok(true));
+                        if let Err(e) = done {
+                            log::warn!("rename: {e:#}");
                         }
-                    });
-                    cx.spawn(async move |cx| match done.await {
-                        Ok(true) => {
-                            let _ = cx.update(|cx| {
+                        let _ = cx.update(|cx| {
+                            if renamed {
                                 // (Ctrl+Z renames on this PC: a server's rename is not undone, as F2 in its list)
                                 if !remote {
                                     crate::undo::push(crate::undo::UndoOp::Renamed { from: from.clone(), to: to.clone() });
                                 }
                                 crate::tags::update(cx, |t| t.moved(&from, &to));
                                 let _ = me.update(cx, |ws, cx| ws.place_renamed(&from, &to, cx));
-                            });
-                        }
-                        Ok(false) => {}
-                        Err(e) => log::warn!("rename: {e:#}"),
+                            }
+                            for (tab, was) in away.into_iter().flatten() {
+                                // (only from where `release_paths` sent it: the window that asks can stand for long, and a tab taken
+                                // elsewhere meanwhile stays there)
+                                if tab.read(cx).location().path() != from.parent() {
+                                    continue;
+                                }
+                                let now = if renamed { moved_along(&was, &from, &to) } else { was };
+                                tab.update(cx, |v, cx| v.navigate(Location::Path(now), cx));
+                            }
+                        });
                     })
                     .detach();
                     Ok(())
@@ -9028,6 +9055,12 @@ impl Workspace {
             window,
             cx,
         );
+    }
+
+    /// The panes of this window that show `dir` or a folder inside it, with the folder each one shows.
+    fn tabs_in(&self, dir: &Path, cx: &App) -> Vec<(Entity<FolderView>, PathBuf)> {
+        let views = self.tabs.iter().flat_map(|t| std::iter::once(&t.left).chain(t.right.as_ref()));
+        views.filter_map(|v| v.read(cx).location().path().filter(|p| goes_with(p, dir)).map(|p| (v.clone(), p.to_path_buf()))).collect()
     }
 
     /// After a sidebar folder was renamed: its pin and what is remembered of it follow it, and so does every tab that showed it or a
@@ -13410,8 +13443,22 @@ fn goes_with(here: &Path, gone: &Path) -> bool {
     !gone.is_empty() && (here == gone || (here.starts_with(&gone) && here.as_bytes().get(gone.len()) == Some(&b'\\')))
 }
 
+/// Where a pane that showed `was`, `from` itself or a folder inside it (`goes_with`), stands once `from` is called `to`.
+fn moved_along(was: &Path, from: &Path, to: &Path) -> PathBuf {
+    // (counted, not compared: a tab opened as `d:\docs\2026` is inside `D:\Docs` too)
+    was.components().skip(from.components().count()).fold(to.to_path_buf(), |p, c| p.join(c))
+}
+
 #[cfg(test)]
 mod goes_with_tests {
+    #[test]
+    fn a_pane_inside_a_renamed_folder_stays_in_the_same_place_under_its_new_name() {
+        let now = |was: &str| super::moved_along(std::path::Path::new(was), std::path::Path::new("/d/Docs"), std::path::Path::new("/d/Papers"));
+        assert_eq!(now("/d/Docs/2026/May"), std::path::Path::new("/d/Papers/2026/May"));
+        assert_eq!(now("/d/docs/2026"), std::path::Path::new("/d/Papers/2026"));
+        assert_eq!(now("/d/Docs"), std::path::Path::new("/d/Papers"));
+    }
+
     #[test]
     fn a_pane_goes_with_the_folder_it_is_in() {
         let goes = |here: &str, gone: &str| super::goes_with(std::path::Path::new(here), std::path::Path::new(gone));
