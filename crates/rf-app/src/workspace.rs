@@ -12213,7 +12213,7 @@ impl Workspace {
             .into_any_element()
     }
 
-    fn render_statusbar(&mut self, p: &Palette, strip_bar_w: Option<f32>, window: AnyWindowHandle, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn render_statusbar(&mut self, p: &Palette, strip_bar_w: Option<f32>, each_pane: Option<PaneCounts>, window: AnyWindowHandle, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let in_folder = {
             let loc = self.active_tab().read(cx).location();
             // (a search started on Home has no folder, and its results had no count, issue 5208)
@@ -12257,8 +12257,9 @@ impl Workspace {
         let mut left = h_flex().gap_3();
         let mut busy = false;
         let mut has_dur = false;
+        let mut comparing = false;
         if in_folder {
-            left = left.child(crate::i18n::items(count));
+            left = left.child(if each_pane.is_some() { kinds_text(tab.kind_counts()) } else { crate::i18n::items(count) });
             if sel > 0 {
                 let (s, dur_shown) = format_selection_status(sel, sel_size, has_dir, sel_dur);
                 has_dur = dur_shown;
@@ -12266,6 +12267,7 @@ impl Workspace {
             }
             // a compared split tab (Shift+F2): what this pane's marks count, and the way to end the comparison
             if let Some(marks) = tab.compare_marks(cx) {
+                comparing = true;
                 left = left.child(
                     h_flex()
                         .gap_2()
@@ -12311,6 +12313,31 @@ impl Workspace {
             };
             crate::transfer_view::strip(&self.ops, p, rf_core::transfer::strip_room(bar_w, held), window, cx)
         });
+        // Settings → `dual_pane_status`: each pane's counts stand under it. While a running operation's strip or a comparison's marks
+        // (with the button that ends it) are in the bar they need that room, and the bar is the active pane's.
+        let each_pane = each_pane.filter(|_| strip.is_none() && !comparing);
+        let halves = matches!(each_pane, Some(PaneCounts::SideBySide(_)));
+        let left = match each_pane {
+            // (the bar's left padding, 12 px, is taken off the first one's room)
+            Some(PaneCounts::SideBySide(x)) => {
+                let t = &self.tabs[self.active];
+                let right_active = t.right_active;
+                let other = if right_active { Some(&t.left) } else { t.right.as_ref() }.map(|v| pane_counts(v.read(cx), p, dur_enabled));
+                let (first, second) = if right_active { (other, Some(left)) } else { (Some(left), other) };
+                h_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .child(div().flex_none().w(px((x - 12.).max(0.))).pr_2().overflow_hidden().whitespace_nowrap().children(first))
+                    // (cut before it pushes the buttons at the bar's end out)
+                    .child(div().flex_1().min_w_0().pl_3().overflow_hidden().whitespace_nowrap().children(second))
+            }
+            // the bar is under the lower pane, so it is that one's; the upper pane has a line of its own
+            Some(PaneCounts::Stacked) => match self.tabs[self.active].right.as_ref().filter(|_| !self.tabs[self.active].right_active) {
+                Some(lower) => pane_counts(lower.read(cx), p, dur_enabled),
+                None => left,
+            },
+            None => left,
+        };
         let perf = cx.global::<crate::settings::Settings>().show_perf_info;
         let drop_dest = self.active_tab().read(cx).drop_dest();
         let drop_bg = p.selection;
@@ -12340,6 +12367,7 @@ impl Workspace {
             .children(strip)
             .child(
                 h_flex()
+                    .when(halves, |d| d.flex_none())
                     .gap_3()
                     .items_center()
                     .children(git.map(|g| {
@@ -12423,6 +12451,43 @@ impl Workspace {
                     .children(perf.then(|| render_backend_badge(p))),
             )
     }
+}
+
+/// The places whose items the status bar counts.
+fn has_counts(loc: &Location) -> bool {
+    loc.path().is_some() || loc.cloud_address().is_some() || matches!(loc, Location::Tag(_) | Location::Library { .. } | Location::Search { .. })
+}
+
+/// Settings → `dual_pane_status`: where the counts of each pane stand.
+#[derive(Clone, Copy)]
+enum PaneCounts {
+    /// In the status bar, the second pane's from this x on.
+    SideBySide(f32),
+    /// The lower pane's in the status bar, the upper one's in a line at its own foot.
+    Stacked,
+}
+
+/// "4 folders · 24 files", with only the one there is, and "0 items" for an empty folder.
+fn kinds_text((folders, files): (usize, usize)) -> String {
+    match (folders, files) {
+        (0, 0) => crate::i18n::items(0),
+        (n, 0) => crate::i18n::folders(n),
+        (0, n) => crate::i18n::files(n),
+        (d, f) => format!("{} · {}", crate::i18n::folders(d), crate::i18n::files(f)),
+    }
+}
+
+/// What is said of a pane that is not the status bar's own: how many items it has and how many are selected. Nothing for a page
+/// without a list.
+fn pane_counts(view: &FolderView, p: &Palette, durations: bool) -> Div {
+    let has_list = has_counts(view.location());
+    let (sel, size, has_dir) = view.selection_summary();
+    h_flex()
+        .gap_3()
+        .text_color(p.text_secondary)
+        .when(has_list, |d| d.child(kinds_text(view.kind_counts())))
+        .when(has_list && view.loading, |d| d.child(t!("Yükleniyor…")))
+        .when(has_list && sel > 0, |d| d.child(format_selection_status(sel, size, has_dir, if durations { view.selection_duration() } else { None }).0))
 }
 
 /// Formats the status bar's selection summary (`"50 items selected · 4.20 GB · Total duration 1:24:15"`),
@@ -12579,6 +12644,26 @@ mod bar_menu_tests {
         // (a button further right, and the bar's other look: still its own left edge, under the bar)
         let new = Bounds::new(point(px(96.), px(100.)), size(px(84.), px(32.)));
         assert_eq!(f32::from(bar_menu_pos(new, true).x), 96., "each button opens its own menu on its own edge");
+    }
+
+    /// The pane that is not in front has counts for a list, a search from Home too, and none for a page.
+    #[test]
+    fn a_page_without_a_list_has_no_counts() {
+        use super::{Location, has_counts};
+        assert!(has_counts(&Location::Path("C:\\x".into())));
+        assert!(has_counts(&Location::Search { root: Default::default(), query: "a".into() }));
+        for page in [Location::Home, Location::Settings, Location::Downloads, Location::DiskUsage("C:\\x".into())] {
+            assert!(!has_counts(&page));
+        }
+    }
+
+    #[test]
+    fn a_count_names_only_the_kinds_there_are() {
+        use super::kinds_text;
+        assert_eq!(kinds_text((0, 0)), crate::i18n::items(0));
+        assert_eq!(kinds_text((3, 0)), crate::i18n::folders(3));
+        assert_eq!(kinds_text((0, 1)), crate::i18n::files(1));
+        assert_eq!(kinds_text((4, 24)), format!("{} · {}", crate::i18n::folders(4), crate::i18n::files(24)));
     }
 
     /// Issue 895: a folder name is measured as drawn, so a name of wide letters takes its real room in the address bar.
@@ -14537,7 +14622,10 @@ impl Render for Workspace {
         let surface = crate::transfer_view::surface(cx.global::<crate::settings::Settings>().transfer_progress, show_statusbar, self.picker.is_some());
         let handle = window.window_handle();
         let strip_due = surface == crate::transfer_view::Surface::Strip && crate::transfer_view::strip_due(&self.ops, handle, cx);
-        let show_statusbar = show_statusbar && (strip_due || !matches!(self.active_tab().read(cx).location(), Location::Home | Location::Settings | Location::WhatsNew));
+        let bare = |v: &Entity<FolderView>| matches!(v.read(cx).location(), Location::Home | Location::Settings | Location::WhatsNew);
+        // (with each pane's counts in it, the bar is there while either pane has a list: it must not come and go with the pane in front)
+        let other_has_list = cx.global::<crate::settings::Settings>().dual_pane_status && self.other_pane(self.active_tab()).is_some_and(|v| !bare(&v));
+        let show_statusbar = show_statusbar && (strip_due || other_has_list || !bare(self.active_tab()));
         use crate::settings::BackdropPref;
         // RUSTYFILES_GLASS=1 forces Glass for this run (nothing is saved); a window whose glass failed is on Mica until the setting changes
         if self.backdrop_pref_seen != Some(backdrop) {
@@ -14861,7 +14949,6 @@ impl Render for Workspace {
         let cards = (surface == crate::transfer_view::Surface::Card)
             .then(|| crate::transfer_view::cards(&self.ops, &p, if show_statusbar { 44.0 } else { 12.0 }, handle, cx))
             .flatten();
-        let status = self.render_statusbar(&p, strip_bar_w, handle, cx);
         let footer_w = f32::from(window.viewport_size().width) - content_side_used - 10.0;
         let picker_footer = self.picker.clone().map(|pk| crate::picker::footer(self, &pk, &p, footer_w, window, cx));
         let star_strip = (self.picker.is_none() && crate::installer::star_due(cx.global::<crate::settings::Settings>())).then(|| {
@@ -14998,6 +15085,8 @@ impl Render for Workspace {
                 // (a share the file holds that is no number, or out of range, is the middle)
                 let split = Some(cx.global::<crate::settings::Settings>().dual_pane_split).filter(|s| s.is_finite()).map_or(0.5, |s| s.clamp(SPLIT_MIN, SPLIT_MAX));
                 let show_paths = cx.global::<crate::settings::Settings>().dual_pane_paths;
+                let upper_counts = !side_by_side && show_statusbar && self.picker.is_none() && cx.global::<crate::settings::Settings>().dual_pane_status;
+                let durations = cx.global::<crate::settings::Settings>().statusbar_media_duration;
                 let pane = |view: Entity<FolderView>, is_right: bool, active: bool, cx: &mut Context<Self>| {
                     // the pane's own folder above it (Discussion 732): the address bar shows only the active pane's
                     // Each folder of the path is a step to click, as in the address bar (issue 1619): a folder above the one shown is
@@ -15120,7 +15209,20 @@ impl Render for Workspace {
                                     )
                             }))
                     });
-                    let has_strip = path_strip.is_some();
+                    // (panes one above the other: the upper one's counts at its foot, the status bar has the lower one's)
+                    let foot = (upper_counts && !is_right && has_counts(view.read(cx).location())).then(|| {
+                        h_flex()
+                            .flex_none()
+                            .h(px(26.))
+                            .px_3()
+                            .border_t_1()
+                            .border_color(p.divider)
+                            .text_xs()
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .child(pane_counts(view.read(cx), &p, durations))
+                    });
+                    let in_column = path_strip.is_some() || foot.is_some();
                     div()
                         // the first pane has its share, the second what is left
                         .map(|d| match (is_right, side_by_side) {
@@ -15140,8 +15242,8 @@ impl Render for Workspace {
                             }
                             this.set_active_pane(is_right, cx)
                         }))
-                        .when_some(path_strip, |d, strip| d.flex().flex_col().child(strip).child(div().flex_1().min_h_0().child(view.clone())))
-                        .when(!has_strip, |d| d.child(view.clone()))
+                        .when(in_column, |d| d.flex().flex_col().children(path_strip).child(div().flex_1().min_h_0().child(view.clone())).children(foot))
+                        .when(!in_column, |d| d.child(view.clone()))
                         .when(active, |d| {
                             d.child(div().absolute().top_0().left_0().right_0().h(px(2.)).bg(p.accent))
                         })
@@ -15215,6 +15317,19 @@ impl Render for Workspace {
             main_row_width,
         );
         let shelf_w = shelf_width(self.shelf_open, main_row_width, right_preview_width);
+        // (side by side: where the second pane begins, for its part of the status bar)
+        let each_pane = {
+            let s = cx.global::<crate::settings::Settings>();
+            let split = Some(s.dual_pane_split).filter(|v| v.is_finite()).map_or(0.5, |v| v.clamp(SPLIT_MIN, SPLIT_MAX));
+            (s.dual_pane_status && self.tabs[self.active].right.is_some()).then(|| {
+                if s.dual_pane_vertical {
+                    PaneCounts::SideBySide((main_row_width - right_preview_width - shelf_w.unwrap_or(0.)) * split)
+                } else {
+                    PaneCounts::Stacked
+                }
+            })
+        };
+        let status = self.render_statusbar(&p, strip_bar_w, each_pane, handle, cx);
         let shelf = shelf_w.map(|width| {
             div()
                 .w(px(width))

@@ -3520,6 +3520,8 @@ pub const EN: &[(&str, &str)] = &[
     ("Çift bölmede her bölmenin yolu", "Each pane's path in dual pane"),
     ("Her bölmenin üstünde kendi klasörünün yolu durur; adres çubuğu yalnızca etkin bölmeninkini gösterir", "Each pane shows its own folder's path above it; the address bar shows only the active pane's"),
     ("Çift bölmede her bölmenin Geri ve Yukarı düğmeleri", "Back and Up buttons on each pane (dual pane)"),
+    ("Çift bölmede her bölmenin durum bilgisi", "Each pane's status in dual pane"),
+    ("Her bölmenin altında kendi klasör ve dosya sayısı ile seçimi yazar; durum çubuğu yalnızca etkin bölmeninkini göstermez", "Each pane has its number of folders and files and its selection under it, instead of only the active pane's in the status bar"),
     ("Her bölmenin üstündeki şeritte yalnızca o bölmeyi yöneten küçük Geri ve Yukarı düğmeleri durur; bölme yolları kapalı olsa da şerit görünür.", "The strip above each pane has small Back and Up buttons that act on that pane only; the strip shows even with the pane paths off."),
     ("Yukarı", "Up"),
     ("Sekme başlığında iki klasör", "Both folders in the tab's title"),
