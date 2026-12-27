@@ -10471,9 +10471,23 @@ impl FolderView {
         self.reselect_renamed = true;
     }
 
+    /// The items shown in this folder, for a search on another thread: the listing, and the places in it that are visible.
+    pub(crate) fn shown_entries(&self) -> (Arc<Vec<Entry>>, Vec<u32>) {
+        (self.entries.clone(), self.visible.clone())
+    }
+
     /// Selects `name` and scrolls to it: now when the folder is listed, or once it is.
     pub(crate) fn select_now(&mut self, name: String, cx: &mut Context<Self>) {
         self.set_reselect(name);
+        if !self.loading {
+            self.apply_reselect(cx);
+        }
+        cx.notify();
+    }
+
+    /// [`Self::select_now`] for several: the ones that are listed.
+    pub(crate) fn select_names_now(&mut self, names: Vec<String>, cx: &mut Context<Self>) {
+        self.reselect_many = Some((names, Instant::now()));
         if !self.loading {
             self.apply_reselect(cx);
         }

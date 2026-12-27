@@ -2076,6 +2076,11 @@ pub mod fileops {
     pub fn new_folder_in_shell(_parsing: &str, _name: &str) -> anyhow::Result<bool> {
         anyhow::bail!("shell folders are not implemented on Linux yet")
     }
+    pub fn new_file(dir: &Path, name: &str) -> anyhow::Result<PathBuf> {
+        let p = dir.join(name);
+        std::fs::File::create_new(&p)?;
+        Ok(p)
+    }
     pub fn new_text_file(dir: &Path, name: &str) -> anyhow::Result<PathBuf> {
         // (the dot stays with the extension)
         // (a name that only begins with one, ".gitignore", has none: the second is ".gitignore (2)", as copying names it)
@@ -4472,6 +4477,7 @@ pub mod look {
         }
         pub fn open_explorer_folders() -> Vec<PathBuf> { Vec::new() }
         pub fn foreground_target() -> (TargetKind, isize) { (TargetKind::None, 0) }
+        pub fn folder_of(_kind: TargetKind, _hwnd: isize) -> Option<PathBuf> { None }
         pub fn is_typing(_hwnd: isize) -> bool { false }
         pub fn selected_path(_kind: TargetKind, _hwnd: isize) -> Option<PathBuf> { None }
         pub fn explorer_place(_hwnd: isize) -> Option<crate::explorer_catch::Caught> { None }

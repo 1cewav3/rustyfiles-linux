@@ -118,7 +118,7 @@ pub(super) fn kind_of(entry: &Entry) -> Kind {
             Target::Web { .. } => Kind::Web,
             Target::RecycleBin => Kind::Folder,
             Target::Setting { .. } => Kind::Setting,
-            Target::Calc { .. } => Kind::Answer,
+            Target::Calc { .. } | Target::Command { .. } => Kind::Answer,
         },
     }
 }
@@ -427,6 +427,7 @@ impl StartView {
                     glyph(L::Search),
                     Some(web_engine_name(cx.global::<Settings>().web_search).to_string()),
                 ),
+                Target::Command { does } => (item.title.clone().into(), glyph(does.icon()), Some(item.detail.clone())),
                 Target::RecycleBin => (item.title.clone().into(), glyph(L::Trash), (!item.detail.is_empty()).then(|| item.detail.clone())),
                 // (the sum under its answer: "Copy to clipboard" is the action below)
                 Target::Calc { .. } => (item.title.clone().into(), glyph(L::Copy), Some(self.query.trim().to_string())),
