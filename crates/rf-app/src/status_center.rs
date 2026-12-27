@@ -2339,7 +2339,6 @@ pub fn compress_opts(cx: &mut App, sources: Vec<std::path::PathBuf>, dest: std::
     let (reread, noted) = reread_after();
     start_with(cx, title, move |t| {
         noted.note_made(&dest.parent().map(|p| vec![p.to_path_buf()]).unwrap_or_default());
-        sources.iter().chain([&dest]).try_for_each(|p| fileops::refuse_look_alike(p))?;
         let cancel = t.cancel.clone();
         let mut prog = archive_progress(&t);
         match rf_archive::compress_with(&sources, &dest, format, level, &opts, &mut prog, &|| cancel.load(Ordering::Relaxed)) {

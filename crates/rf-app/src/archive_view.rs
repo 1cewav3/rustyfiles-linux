@@ -351,7 +351,7 @@ fn add_into_with(cx: &mut gpui::App, archive: PathBuf, inner: PathBuf, sources: 
         cx,
         title,
         move |t| {
-            sources.iter().chain([&started]).try_for_each(|p| rf_win::fileops::refuse_look_alike(p))?;
+            rf_win::fileops::refuse_look_alike(&started)?;
             writing(&started, true);
             let cancel = t.cancel.clone();
             let opts = options(&started);
@@ -412,7 +412,7 @@ fn ask_clashes(
         .into_iter()
         .filter_map(|(top, there)| {
             let src = sources.iter().find(|s| s.file_name().is_some_and(|n| n.to_string_lossy() == top))?.clone();
-            let m = std::fs::metadata(&src).ok();
+            let m = std::fs::metadata(rf_win::wide::exact(&src)).ok();
             let dst_time = (there.modified_ms > 0).then(|| std::time::UNIX_EPOCH + std::time::Duration::from_millis(there.modified_ms as u64));
             let dst = there.path.split('/').fold(archive.to_path_buf(), |p, c| p.join(c));
             let c = Conflict {
