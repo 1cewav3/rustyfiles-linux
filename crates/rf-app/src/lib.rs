@@ -27,6 +27,7 @@ mod torrent_choice;
 mod state_api;
 mod convert_audio;
 mod convert_cli;
+mod copy_cli;
 mod convert_defaults;
 mod convert_ring;
 mod convert_table;
@@ -1637,6 +1638,11 @@ pub fn main() {
     // `--state`: the running rustyfiles' open folders and selection as JSON, when the user has allowed it (issue 690; see state_api)
     if std::env::args().nth(1).as_deref() == Some("--state") {
         std::process::exit(state_api::cli_main());
+    }
+    // `copy <items...> --to <folder>`: our copy engine from a terminal or a script, no window (see copy_cli)
+    if std::env::args().nth(1).as_deref() == Some(copy_cli::ARG) {
+        let rest: Vec<String> = std::env::args().skip(2).collect();
+        std::process::exit(copy_cli::run(&rest));
     }
     // `convert <files...> --to <format>`: the converter from a terminal or a script, no window (see convert_cli)
     if std::env::args().nth(1).as_deref() == Some(convert_cli::ARG) {
