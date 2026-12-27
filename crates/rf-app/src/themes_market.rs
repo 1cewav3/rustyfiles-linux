@@ -246,6 +246,17 @@ mod tests {
     }
 
     #[test]
+    fn the_generated_zed_template_has_turkish_source_and_english_fallback() {
+        let theme: ThemeInfo = serde_json::from_str(r#"{"id":"a","name":"A","version":"1","author":"Lee {author}","description":"Zed theme by Lee {author}","file":{"url":"u","sha256":"s"}}"#).unwrap();
+        let before = rf_i18n::active();
+        rf_i18n::set(rf_i18n::Lang::Tr);
+        assert_eq!(theme.description_for(rf_i18n::active().code(), crate::t!("{author} tarafından yapılan Zed teması")), "Lee {author} tarafından yapılan Zed teması");
+        rf_i18n::set(rf_i18n::Lang::En);
+        assert_eq!(theme.description_for(rf_i18n::active().code(), crate::t!("{author} tarafından yapılan Zed teması")), "Zed theme by Lee {author}");
+        rf_i18n::set(before);
+    }
+
+    #[test]
     fn all_generated_zed_catalog_entries_keep_their_author_when_translated() {
         let list: ThemeList = serde_json::from_slice(&std::fs::read(repo_root().join("themes.json")).unwrap()).unwrap();
         let mut count = 0;

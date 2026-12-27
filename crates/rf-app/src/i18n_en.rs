@@ -4528,7 +4528,7 @@ pub const EN: &[(&str, &str)] = &[
     ("“{name}” kendiliğinden yenilenmiyor: sistem bu klasörü izleyemedi ({error}).", "“{name}” does not refresh by itself: the system could not watch it ({error})."),
     ("Artık kendiliğinden yeniden denenmiyor: yalnızca Yenile yeniden dener.", "It is no longer tried again by itself: only Refresh tries again."),
     // The shared description for generated Zed themes (PR 6712)
-    ("Zed theme by {author}", "Zed theme by {author}"),
+    ("{author} tarafından yapılan Zed teması", "Zed theme by {author}"),
     // A portable copy is not made the default file manager (issue 6401)
     ("Bu taşınabilir bir kopya: klasörü taşınır ya da silinirse Windows klasörleri açamaz.", "This is a portable copy: if its folder is moved or deleted, Windows can no longer open folders."),
 ];
