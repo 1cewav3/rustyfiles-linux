@@ -152,6 +152,12 @@ fn own_pdf_for(on: bool, e: &Entry) -> bool {
     on && !e.is_dir() && !e.is_cloud_placeholder() && e.ext.eq_ignore_ascii_case("pdf")
 }
 
+/// Files with a picture saved in them whose preview handler goes first, if one is installed: Adobe's for Illustrator and EPS draws the
+/// artwork itself, and a G-code file may have no picture at all.
+fn handler_before_saved_picture(ext: &str) -> bool {
+    matches!(ext, "ai" | "eps" | "epsf" | "gcode" | "gco" | "bgcode")
+}
+
 /// How long the previous picture may stand in for one that is still loading.
 const HOLD: std::time::Duration = std::time::Duration::from_millis(300);
 
@@ -1309,9 +1315,8 @@ impl Preview {
             return false;
         }
         // Design files show the picture saved inside them (their thumbnail): CorelDRAW's preview
-        // handler draws only the page, an empty sheet when the design sits beside it. Adobe's
-        // handler for Illustrator / EPS draws the artwork itself, so it stays when installed.
-        if rf_win::design::is_design_ext(&ext) && !matches!(ext.as_str(), "ai" | "eps" | "epsf") {
+        // handler draws only the page, an empty sheet when the design sits beside it.
+        if rf_win::design::is_design_ext(&ext) && !handler_before_saved_picture(&ext) {
             return false;
         }
         let playable = self.playable(path, e);
@@ -2465,6 +2470,13 @@ mod clear_tip_tests {
 
 #[cfg(test)]
 mod tests {
+    /// A G-code file without a picture keeps the preview it had; a CorelDRAW drawing its saved picture.
+    #[test]
+    fn a_handler_goes_before_the_saved_picture_only_for_some_types() {
+        assert!(["ai", "eps", "gcode", "gco", "bgcode"].into_iter().all(super::handler_before_saved_picture));
+        assert!(!["cdr", "kra", "pdn", "sketch"].into_iter().any(super::handler_before_saved_picture));
+    }
+
     /// Issue 5047: only a PDF, only with the setting, and never one whose contents are still in the cloud (it would be fetched).
     #[test]
     fn a_pdf_is_drawn_here_only_with_the_setting() {
