@@ -10856,7 +10856,7 @@ impl Workspace {
         // Windows' own pictures: the Explorer look's, or the other look's with its switch on (issue 1211)
         let windows_icons = windows_theme || cx.global::<crate::settings::Settings>().sidebar_windows_icons;
         let windows_home = windows_icons && matches!(&target, Location::Home);
-        let recycle_icon_watch = windows_icons && matches!(&target, Location::RecycleBin);
+        let recycle_icon_watch = matches!(&target, Location::RecycleBin);
         let shell_icon = if windows_icons {
             let icon_px = icon_px as u32;
             match &target {
@@ -11174,9 +11174,10 @@ impl Workspace {
         let active = self.active_tab().read(cx).location() == &Location::RecycleBin;
         let accent = p.accent;
         // in the accent like the other pinned items, instead of the muted grey used beside Settings at the bottom
+        let (icon, theme_names) = crate::places::recycle_look(self.places.read(cx).recycle_full);
         let item = self.sidebar_item(
-            "sb-recycle".into(), L::Trash, p.accent, t!("Geri Dönüşüm Kutusu").into(),
-            Location::RecycleBin, active, true, None, p, cx, &["user-trash"],
+            "sb-recycle".into(), icon, p.accent, t!("Geri Dönüşüm Kutusu").into(),
+            Location::RecycleBin, active, true, None, p, cx, theme_names,
         );
         div().id("sb-recycle-pin-wrap").flex_shrink_0()
             .on_drag(RecyclePinDrag { ix: position }, |d, _, _, cx| cx.new(|_| d.clone()))
@@ -12014,9 +12015,10 @@ impl Workspace {
         }
         // (it can be left out, Settings › Appearance › Sidebar sections: discussion 720)
         if bin_layout.recycle_in_list || bin_layout.recycle_at_bottom {
+            let (icon, theme_names) = crate::places::recycle_look(self.places.read(cx).recycle_full);
             let row = self.sidebar_item(
                 "sb-recycle".into(),
-                L::Trash,
+                icon,
                 p.text_secondary,
                 t!("Geri Dönüşüm Kutusu").into(),
                 Location::RecycleBin,
@@ -12025,7 +12027,7 @@ impl Workspace {
                 None,
                 p,
                 cx,
-                &["user-trash"],
+                theme_names,
             );
             if bin_layout.recycle_in_list {
                 col = col.child(row);
