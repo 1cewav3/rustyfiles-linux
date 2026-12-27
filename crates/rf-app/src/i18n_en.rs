@@ -4534,6 +4534,8 @@ pub const EN: &[(&str, &str)] = &[
     // A portable copy is not made the default file manager (issue 6401)
     ("Bu taşınabilir bir kopya: klasörü taşınır ya da silinirse Windows klasörleri açamaz.", "This is a portable copy: if its folder is moved or deleted, Windows can no longer open folders."),
     ("Bağlanmamış", "Not mounted"),
+    // an option on the command line that rustyfiles does not know (issue 5696)
+    ("Bilinmeyen seçenek:", "Unknown option:"),
 ];
 
 
