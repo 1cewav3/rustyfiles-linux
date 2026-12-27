@@ -1310,11 +1310,12 @@ pub struct Settings {
     pub sidebar_text_percent: u16,
     /// The sidebar's icons, px (16, 20 or 24; issue 1888: small on a 4K screen). The rows and the text keep their own settings.
     pub sidebar_icon_px: u16,
-    /// Thinner sidebar rows (32 → 24, 36 → 28 in the Windows File Explorer look), for more places without scrolling (issue 266).
+    /// Thinner sidebar rows (32 → 24, 36 → 28 in the Windows File Explorer look; the folder tree's 30 → 26), for more places without
+    /// scrolling (issue 266).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub sidebar_compact: bool,
-    /// The sidebar's rows halfway between the normal and the compact ones (off; discussion 879). `sidebar_compact` wins when both
-    /// are on.
+    /// The sidebar's rows, the folder tree's too, halfway between the normal and the compact ones (off; discussion 879).
+    /// `sidebar_compact` wins when both are on.
     pub sidebar_medium: bool,
     /// The fourth sidebar density choice: shorter rows, no row gaps and smaller section spacing.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
