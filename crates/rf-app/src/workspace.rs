@@ -7539,11 +7539,12 @@ impl Workspace {
                     .child(
                         // sidebar toggle in the corner (Files has the pane button here, no app name)
                         // centered over the Back button below (title bar pads 12 px, the nav row 8 px)
-                        h_flex().flex_shrink_0().w(px(TITLEBAR_LEAD)).h_full().items_end().child(
+                        h_flex().flex_shrink_0().w(px(TITLEBAR_LEAD)).h_full().items_end().child({
+                            let is_compact = self.compact.is_some();
                             div()
                                 .id("tab-actions")
                                 .role(Role::Button)
-                                .aria_label(if narrow_sidebar { t!("Kenar çubuğu") } else { t!("Sekme eylemleri") })
+                                .aria_label(if is_compact { t!("Sekme eylemleri") } else { t!("Kenar çubuğu") })
                                 .ml(px(-2.))
                                 .mb(px(2.))
                                 .size(px(28.))
@@ -7556,28 +7557,29 @@ impl Workspace {
                                 .hover(|s| s.bg(p.hover))
                                 .when(!popups_open, |d| {
                                     d.tooltip(move |_, cx| {
-                                        rf_ui::tooltip::label(if narrow_sidebar { t!("Kenar çubuğu") } else { t!("Sekme eylemleri") }, cx)
+                                        rf_ui::tooltip::label(if is_compact { t!("Sekme eylemleri") } else { t!("Kenar çubuğu") }, cx)
                                     })
                                 })
-                                .child(Icon::new(if self.compact.is_some() { L::PictureInPicture2 } else { L::PanelLeft }).size(icon::MD))
+                                .child(Icon::new(if is_compact { L::PictureInPicture2 } else { L::PanelLeft }).size(icon::MD))
                                 .occlude()
                                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                                 .on_click(cx.listener(move |this, _, window, cx| {
                                     if narrow_sidebar {
                                         this.narrow_sidebar_open = !this.narrow_sidebar_open;
                                         cx.notify();
-                                    } else {
+                                    } else if is_compact {
                                         this.tab_actions_menu(window, cx);
+                                    } else {
+                                        let v = !this.sidebar_open;
+                                        crate::settings::update(cx, |s| s.sidebar_open = v);
                                     }
                                 }))
                                 .on_mouse_down(MouseButton::Right, cx.listener(move |this, _, window, cx| {
                                     cx.stop_propagation();
-                                    if narrow_sidebar {
-                                        this.tab_actions_menu(window, cx);
-                                    }
+                                    this.tab_actions_menu(window, cx);
                                 }))
-                                .on_mouse_up(MouseButton::Right, |_, _, cx| cx.stop_propagation()),
-                        ),
+                                .on_mouse_up(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+                        }),
                     )
                     .children(session_label)
                     .children(tabs)
