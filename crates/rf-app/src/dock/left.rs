@@ -1318,7 +1318,10 @@ impl Render for LeftIsland {
             .then(|| crate::seasonal::snow_cap(None, rf_win::dock::layout::radius() * k, pal.mix < 0.5));
         // where an icon in the hand can go (`drop_hint.rs`: nothing at rest). The box is exactly the glass; the shared row has no
         // glass of its own (the middle island's does, and its hint is the middle island's).
-        let hint = if merged { None } else { super::drop_hint::overlay(super::drop_hint::left(cx), pal, None, px(rf_win::dock::layout::radius() * k), true) };
+        // The outline draws under the icons; the "+" badge draws after them so the last icon never covers it (issue 6529).
+        let left_hint = if merged { super::drop_hint::Hint::Off } else { super::drop_hint::left(cx) };
+        let hint = super::drop_hint::overlay(left_hint, pal, None, px(rf_win::dock::layout::radius() * k), false);
+        let hint_badge = super::drop_hint::plus_badge(left_hint, pal, vertical);
         let line = super::host::bar_line_side(cx);
         (if merged { div().size_full() } else { super::host::island_box(pal, fallback, k, line).children(snow) })
             .relative()
@@ -1354,6 +1357,7 @@ impl Render for LeftIsland {
                 // (the launchers stand at the right end, also when the island is wider than its content)
                 .when(launchers.is_some(), |d| d.child(div().flex_1().when(!vertical, |s| s.min_w(px(PIN_START_GAP * k))).when(vertical, |s| s.min_h(px(PIN_START_GAP * k)))))
                 .children(launchers))
+            .children(hint_badge)
             .children(resize_handle)
     }
 }
