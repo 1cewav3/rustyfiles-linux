@@ -85,6 +85,8 @@ pub struct RightIsland {
     speed: Option<net_speed::Texts>,
     /// The task that reads it, while the setting is on.
     speed_task: Option<Task<()>>,
+    /// The chevron of the hidden tray icons on its way over and back, while their panel opens and closes (`tray_turn`).
+    tray_turn: rf_win::dock::grow::Motion,
     /// Measured clock width in dock units for the current time/date text and active dock font.
     clock_measure: Option<(String, String, Option<String>, f32)>,
 }
@@ -150,7 +152,7 @@ impl RightIsland {
             })
             .detach();
         }
-        let mut island = RightIsland { glass, mon, content, lines, seconds: clock_seconds_on(cx), clock_task: None, reported, tray_extra: 0.0, focus: None, drives_read: false, status_press: None, lang: Default::default(), lang_task: None, vol_rest: 0.0, tip_on: None, desktop_hold: None, ime_icons: Default::default(), speed: None, speed_task: None, clock_measure: None };
+        let mut island = RightIsland { glass, mon, content, lines, seconds: clock_seconds_on(cx), clock_task: None, reported, tray_extra: 0.0, focus: None, drives_read: false, status_press: None, lang: Default::default(), lang_task: None, vol_rest: 0.0, tip_on: None, desktop_hold: None, ime_icons: Default::default(), speed: None, speed_task: None, tray_turn: rf_win::dock::grow::Motion::closed(), clock_measure: None };
         cx.observe_global::<super::sysstate::SysState>(|_, cx| cx.notify()).detach();
         island.start_clock(cx);
         island.network_speed_changed(cx);
@@ -560,6 +562,20 @@ impl RightIsland {
     fn clock_width(&self) -> f32 {
         let base = plan::clock_width(&self.lines);
         self.clock_measure.as_ref().map_or(base, |(_, _, _, w)| base.max(*w))
+    }
+
+    /// How far the chevron of the hidden tray icons has turned over (0 to 1), and another frame while it is on its way. It goes with the
+    /// time and the curve of the glass that grows into the panel, and turns round where it is when the panel does.
+    fn tray_turn(&mut self, window: &mut Window, cx: &App) -> f32 {
+        let (open, now) = (super::tray_strip::overflow_rect(cx).is_some(), super::backdrop::now_ms());
+        if open != self.tray_turn.is_opening() {
+            let animate = crate::settings::animations();
+            if open { self.tray_turn.open(now, animate) } else { self.tray_turn.close(now, animate) }
+        }
+        if !self.tray_turn.settled(now) {
+            window.request_animation_frame();
+        }
+        rf_win::dock::grow::ease_out(self.tray_turn.s_at(now))
     }
 
     fn sync_clock_measure(&mut self, window: &Window, cx: &App) {
@@ -1644,7 +1660,7 @@ impl Render for RightIsland {
         });
 
         // the other programs' tray icons, with a thin separator after them (nothing at all without a tray source); the primary monitor's
-        let tray = if home { super::tray_strip::strip_element(pal, cx) } else { None };
+        let tray = if home { super::tray_strip::strip_element(pal, self.tray_turn(window, cx), cx) } else { None };
 
         // (keys are listened to, and focus tracked, only while a strip is drawn)
         let focus = tray.is_some().then(|| self.focus.get_or_insert_with(|| cx.focus_handle()).clone());
