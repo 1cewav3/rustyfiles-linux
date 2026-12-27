@@ -2431,6 +2431,9 @@ pub struct Settings {
     /// The dock hides at the bottom of the screen and comes up when the pointer reaches the edge (off; issue 112). It reserves no
     /// band then: windows use the whole screen.
     pub dock_autohide: bool,
+    /// With auto-hide on: the dock's band stays reserved while it is hidden (off), so reaching for the buttons along the bottom of a
+    /// maximised window does not bring the dock up. Only with `dock_reserve`.
+    pub dock_autohide_keep_room: bool,
     /// With auto-hide on: the dock hides only while a window lies where it stands, and comes back up when that window is minimised,
     /// closed or moved away (off: it hides whenever the pointer leaves it). A user on Discord, 2026-11-20.
     pub dock_autohide_windows: bool,
@@ -3418,6 +3421,7 @@ impl Default for Settings {
             dock_other_same: true,
             dock_other_size: 100,
             dock_autohide: false,
+            dock_autohide_keep_room: false,
             dock_autohide_windows: false,
             dock_autohide_search: false,
             dock_autohide_delay: 9,

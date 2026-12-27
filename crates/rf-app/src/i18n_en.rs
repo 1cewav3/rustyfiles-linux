@@ -1617,6 +1617,8 @@ pub const EN: &[(&str, &str)] = &[
     ("Üzerine gelince seç", "Select on hover"),
     ("Dock'u otomatik gizle", "Hide the dock automatically"),
     ("Otomatik gizleme kapalı: bu ayar yalnızca \"Dock'u otomatik gizle\" açıkken işe yarar.", "Auto-hide is off: this setting only works while \"Hide the dock automatically\" is on."),
+    ("Dock gizliyken yerini boş bırak", "Leave space while the Dock is hidden"),
+    ("Otomatik gizleme açıkken de büyütülmüş pencerelerin altında Dock'un yeri boş kalır; böylece pencerenin altındaki düğmelere uzanınca Dock çıkmaz. OLED ekranını korumak için gizleyenlere göredir. \"Dock için ekranda yer ayır\" açık olmalı.", "With auto-hide on, the Dock's place still stays free below maximised windows, so reaching for the buttons at the bottom of a window does not bring the Dock up. For those who hide it to protect an OLED screen. Needs \"Reserve room for the Dock\" on."),
     ("Dock ekranın altında saklanır, imleç alt kenara gelince çıkar ve imleç ayrılınca yeniden saklanır. Açıkken pencereler için yer ayırmaz.", "The Dock hides below the screen, shows when the mouse reaches the bottom edge and hides again when the mouse leaves. While on, it doesn't reserve space for windows."),
     ("Düz Dock (camsız)", "Solid Dock (no glass)"),
     ("Adalar cam yerine düz, opak bir zeminle çizilir: hareketli bir duvar kâğıdında ya da pencerelerin önünde simgeler daha kolay seçilir.", "The islands are drawn on a solid, opaque fill instead of glass: icons stand out better over a busy wallpaper or windows."),
