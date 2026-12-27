@@ -248,6 +248,8 @@ pub enum Storage {
     /// One byte range holding Annex B NAL units (AVI): read as is, then turned into the length
     /// prefixed form.
     AnnexB(std::sync::Arc<AnnexB>),
+    /// One byte range that lacks the bytes every sample starts with, which the file has only once (Matroska's "header stripping").
+    Prefixed(std::sync::Arc<[u8]>),
 }
 
 /// AVI chunks of H.264 / HEVC in Annex B form.
@@ -292,7 +294,7 @@ impl Track {
     pub fn read_sample<R: Read + Seek>(&self, r: &mut R, i: usize, buf: &mut Vec<u8>) -> Result<()> {
         let s = self.samples.get(i).ok_or(Error::Invalid("sample index"))?;
         match &self.storage {
-            Storage::Plain => {}
+            Storage::Plain | Storage::Prefixed(_) => {}
             Storage::Ts(l) => return l.read(r, s, i, buf),
             Storage::AnnexB(a) => {
                 let size = *a.raw.get(i).ok_or(Error::Invalid("sample index"))?;
@@ -305,11 +307,14 @@ impl Track {
                 return Ok(());
             }
         }
-        in_file(r, s.offset, s.size)?;
+        let start: &[u8] = if let Storage::Prefixed(p) = &self.storage { p } else { &[] };
+        let stored = s.size.checked_sub(start.len() as u32).ok_or(Error::Invalid("sample size"))?;
+        in_file(r, s.offset, stored)?;
         buf.clear();
+        buf.extend_from_slice(start);
         buf.resize(s.size as usize, 0);
         r.seek(SeekFrom::Start(s.offset))?;
-        r.read_exact(buf)?;
+        r.read_exact(&mut buf[start.len()..])?;
         match self.codec {
             // MXF keeps H.264 and HEVC as Annex B: the decoders read length-prefixed units
             Codec::H264 { .. } | Codec::Hevc { .. } if crate::annexb::is_annexb(buf) => {
