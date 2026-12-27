@@ -263,28 +263,9 @@ fn pending_expired(since: Option<Instant>, now: Instant) -> bool {
 fn menu_w() -> f32 {
     sized(if crate::settings::compact_menus() { 280. } else { 300. })
 }
-/// Estimated rendered width of a menu label at `12 px * scale` (used to size compact menus before the first frame).
-fn estimate_text_width(text: &str, scale: f32) -> f32 {
-    let w: f32 = text
-        .chars()
-        .map(|c| {
-            if c.is_ascii() {
-                match c {
-                    'i' | 'l' | 'I' | 't' | 'f' | 'j' | 'r' | '.' | ',' | ':' | ';' | '!' | '|' | '\'' | ' ' => 4.2,
-                    'm' | 'w' | 'M' | 'W' => 9.8,
-                    'A'..='Z' => 7.8,
-                    _ => 6.6,
-                }
-            } else {
-                // Wide scripts (CJK, full-width symbols) take roughly a full em.
-                12.0
-            }
-        })
-        .sum();
-    w * scale
-}
 /// Width needed for a compact menu level so short menus hug their longest label instead of spanning the full `max_w` (#6489).
-fn compact_width_for_items(items: &[Item], quick_count: usize, max_w: f32, scale: f32) -> f32 {
+/// `measure` returns the rendered pixel width of a label/hint in the menu's actual font and compact text size.
+fn compact_width_from_measure(items: &[Item], quick_count: usize, max_w: f32, scale: f32, mut measure: impl FnMut(&str) -> f32) -> f32 {
     let min_w = (176.0 * scale).round();
     let quick_w = if quick_count > 0 { (quick_count as f32 * 36.0 + 16.0) * scale } else { 0.0 };
     let has_checked = items.iter().any(|it| matches!(it, Item::Action { checked: true, .. }));
@@ -296,15 +277,15 @@ fn compact_width_for_items(items: &[Item], quick_count: usize, max_w: f32, scale
         let w = match it {
             Item::Action { label, hint, side, .. } => {
                 let side_w = if side.is_some() { 22.0 * scale } else { 0.0 };
-                let hint_w = hint.as_ref().map_or(0.0, |h| 16.0 * scale + estimate_text_width(h, scale));
-                row_chrome + side_w + estimate_text_width(label, scale) + hint_w
+                let hint_w = hint.as_ref().map_or(0.0, |h| 16.0 * scale + measure(h));
+                row_chrome + side_w + measure(label) + hint_w
             }
             Item::Sub { label, hint, .. } => {
-                let hint_w = hint.as_ref().map_or(0.0, |h| 14.0 * scale + estimate_text_width(h, scale));
-                row_chrome + estimate_text_width(label, scale) + hint_w + 22.0 * scale
+                let hint_w = hint.as_ref().map_or(0.0, |h| 14.0 * scale + measure(h));
+                row_chrome + measure(label) + hint_w + 22.0 * scale
             }
             Item::Pair { left, right } => {
-                let half = |label: &str| (16.0 + 16.0 + 8.0) * scale + estimate_text_width(label, scale);
+                let mut half = |label: &str| (16.0 + 16.0 + 8.0) * scale + measure(label);
                 panel_pad + (8.0 + 1.0 + 8.0) * scale + tick_w + half(&left.label) + half(&right.label)
             }
             Item::Separator => 0.0,
@@ -377,6 +358,8 @@ pub struct MenuView {
     original_icons: bool,
     /// The menu is at least this wide (see [`show_wide`]); 0 for the usual width.
     min_w: f32,
+    /// Per-level measured compact widths (keyed by submenu path `open[..lv]`), measured with GPUI's text system (#6489).
+    measured_widths: RefCell<BTreeMap<Vec<usize>, f32>>,
     /// The highlight capsule of each level (keyed by the path of open submenus that leads to it), drawn at every paint of that level.
     glides: RefCell<BTreeMap<Vec<usize>, Glide>>,
     /// The scroll of each level's list (a level taller than the screen scrolls): a submenu opens beside its row where the row is now.
@@ -541,6 +524,7 @@ fn show_ex(
         windows_icons: explorer_context || cx.global::<crate::settings::Settings>().menu_windows_icons,
         original_icons,
         min_w,
+        measured_widths: RefCell::new(BTreeMap::new()),
         glides: RefCell::new(BTreeMap::new()),
         scrolls: RefCell::new(Vec::new()),
         fits: RefCell::new(Vec::new()),
@@ -1155,7 +1139,18 @@ impl Render for LevelView {
         let vh = f32::from(window.viewport_size().height);
         let panel = self.menu.update(cx, |m, cx| {
             let levels = m.levels();
-            levels.get(level).cloned().map(|items| m.render_level(level, &items, &p, Some(vh), cx))
+            levels.get(level).cloned().map(|items| {
+                let changed = m.measure_level(level, &items, window, cx);
+                if changed && m.popup.is_some() {
+                    let menu = m.popup.as_ref().map(|_| self.menu.clone());
+                    if let Some(menu) = menu {
+                        cx.defer(move |cx| {
+                            let _ = sync_popups(&menu, cx);
+                        });
+                    }
+                }
+                m.render_level(level, &items, &p, Some(vh), cx)
+            })
         });
         // the highlight capsule is still gliding: draw again next frame (and only then)
         if self.menu.read(cx).glide_busy(level) {
@@ -1343,12 +1338,18 @@ fn grows_in_place(have: &LevelKey, wanted: &LevelKey) -> bool {
 /// could scroll. One of ours is never less than one of the device's, so a level that fits its window never scrolls.
 const FIT_SLACK: f32 = 1.0;
 
-/// Where a submenu `width` wide starts, for a parent menu that starts at `parent`: beside it in the reading direction (`rtl`: at its
-/// left), or on the other side when it would pass the edge of the area from `left` to `right`. Pure.
-fn submenu_x(parent: f32, width: f32, left: f32, right: f32, rtl: bool) -> f32 {
-    let (after, before) = (parent + width - 2., parent - width + 2.);
+/// Where a submenu `width` wide starts beside a parent menu at `parent` that is `parent_w` wide. Pure.
+fn submenu_x_for(parent: f32, parent_w: f32, width: f32, left: f32, right: f32, rtl: bool) -> f32 {
+    let (after, before) = (parent + parent_w - 2., parent - width + 2.);
     let x = if rtl && before >= left + EDGE || after + width > right - EDGE { before } else { after };
     x.max(left + EDGE)
+}
+
+/// Where a submenu `width` wide starts, for a parent menu that starts at `parent`: beside it in the reading direction (`rtl`: at its
+/// left), or on the other side when it would pass the edge of the area from `left` to `right`. Pure.
+#[cfg(test)]
+fn submenu_x(parent: f32, width: f32, left: f32, right: f32, rtl: bool) -> f32 {
+    submenu_x_for(parent, width, width, left, right, rtl)
 }
 
 /// Whether a level `full` high has to scroll inside an area `cap` high (none: the level is laid out at its own height). Pure.
@@ -2134,22 +2135,45 @@ fn lucide_menu_icon(icon: L, explorer_context: bool, original_icons: bool, tint:
 }
 
 impl MenuView {
-    /// The width of every level: the usual one, or fitted to the longest visible label when compact menus are on (#6489),
-    /// or more for a menu opened with [`show_wide`].
-    fn width(&self) -> f32 {
+    /// Width of level `lv`: fixed `menu_w()` normally, or that level's own measured compact width (#6489),
+    /// or at least `self.min_w` for menus opened with [`show_wide`].
+    fn level_width(&self, lv: usize) -> f32 {
         let base = menu_w();
-        let fitted = if crate::settings::compact_menus() {
-            let levels = self.levels();
-            levels
-                .iter()
-                .enumerate()
-                .map(|(lv, items)| compact_width_for_items(items, if lv == 0 { self.quick.len() } else { 0 }, base, crate::settings::text_scale()))
-                .fold(sized(176.), f32::max)
-                .min(base)
+        let w = if crate::settings::compact_menus() {
+            let path = self.open.get(..lv).unwrap_or(&self.open);
+            self.measured_widths.borrow().get(path).copied().unwrap_or(base)
         } else {
             base
         };
-        fitted.max(self.min_w)
+        w.max(self.min_w)
+    }
+
+    /// Measures level `lv`'s compact width with GPUI's text system using the menu's actual font and size (#6489).
+    /// Returns `true` when the cached width changed.
+    fn measure_level(&self, lv: usize, items: &[Item], window: &Window, cx: &App) -> bool {
+        if !crate::settings::compact_menus() {
+            return false;
+        }
+        let mut style = window.text_style();
+        style.font_family = cx.global::<rf_ui::Theme>().font_family.clone();
+        let size = compact_text();
+        let base = menu_w();
+        let scale = crate::settings::text_scale();
+        let quick_count = if lv == 0 { self.quick.len() } else { 0 };
+        let measured = compact_width_from_measure(items, quick_count, base, scale, |text| {
+            if text.is_empty() {
+                return 0.0;
+            }
+            let line = window.text_system().layout_line(text, size, &[style.to_run(text.len())], None);
+            f32::from(line.width)
+        });
+        let path = self.open.get(..lv).unwrap_or(&self.open).to_vec();
+        let mut cache = self.measured_widths.borrow_mut();
+        let changed = cache.get(&path).is_none_or(|&prev| (prev - measured).abs() >= 1.0);
+        if changed {
+            cache.insert(path, measured);
+        }
+        changed
     }
 
     /// Whether the panels are drawn with the opaque `border_1` panel (the in-window fallback and the Solid popups), as
@@ -2176,11 +2200,12 @@ impl MenuView {
             let bordered = self.bordered() && self.popup.is_some() && std::env::var_os("RF_INWINDOW_MENU").is_none();
             let wanted = popup_height(items, quick, &m, bordered);
             let mut h = wanted.min(max_h);
+            let w = self.level_width(lv);
             let (x, y) = match out.last() {
                 None => {
                     let (px_, py_) = (f32::from(anchor.x), f32::from(anchor.y));
-                    let mut x = if px_ + self.width() > right - EDGE { px_ - self.width() } else { px_ };
-                    x = x.clamp(ax + EDGE, (right - EDGE - self.width()).max(ax + EDGE));
+                    let mut x = if px_ + w > right - EDGE { px_ - w } else { px_ };
+                    x = x.clamp(ax + EDGE, (right - EDGE - w).max(ax + EDGE));
                     let shown = self.popup.as_ref().filter(|pp| pp.late_shell).and_then(|pp| {
                         pp.wins.borrow().first().map(|(_, key)| (f32::from(key.bounds.origin.y), f32::from(key.bounds.size.height)))
                     });
@@ -2190,13 +2215,14 @@ impl MenuView {
                 }
                 Some(prev) => {
                     let (px0, py0) = (f32::from(prev.origin.x), f32::from(prev.origin.y));
+                    let parent_w = f32::from(prev.size.width);
                     let parent = &levels[lv - 1];
                     let ix = self.open[lv - 1];
                     let parent_quick = lv == 1 && !self.quick.is_empty();
                     // (a parent that scrolls: where the row is now; the offset is 0 or below)
                     let scrolled = f32::from(self.scroll_of(lv - 1).offset().y);
                     let row_y = py0 + m.pad_y + if parent_quick { quick_h(&m) } else { 0. } + parent[..ix].iter().map(|i| i.height(&m)).sum::<f32>() + scrolled;
-                    let x = submenu_x(px0, self.width(), ax, right, gpui::layout_rtl());
+                    let x = submenu_x_for(px0, parent_w, w, ax, right, gpui::layout_rtl());
                     let mut y = row_y - m.pad_y;
                     if y + h > bottom - EDGE {
                         y = (bottom - EDGE - h).max(ay + EDGE);
@@ -2215,7 +2241,7 @@ impl MenuView {
                 }
                 fits[lv] = wanted <= h;
             }
-            out.push(Bounds::new(point(px(x), px(y)), size(px(self.width()), px(h))));
+            out.push(Bounds::new(point(px(x), px(y)), size(px(w), px(h))));
         }
         out
     }
@@ -2284,6 +2310,9 @@ impl Render for MenuView {
         // there. The panels are children of the content, so its corner is taken off their places.)
         let area = rf_ui::root::content_bounds(window);
         let levels = self.levels();
+        for (lv, items) in levels.iter().enumerate() {
+            self.measure_level(lv, items, window, cx);
+        }
         let rects = self.layout(area, self.pos);
         let mut panels: Vec<AnyElement> = Vec::new();
         for (lv, (items, r)) in levels.iter().zip(&rects).enumerate() {
@@ -2295,7 +2324,7 @@ impl Render for MenuView {
                     .absolute()
                     .left(px(x))
                     .top(px(y))
-                    .w(px(self.width()))
+                    .w(px(f32::from(r.size.width)))
                     .bg(p.popup_fill(Popup::Card, None))
                     .text_color(p.text)
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -2763,10 +2792,13 @@ mod tests {
         let very_long = vec![
             super::Item::action("Open this command in a brand new elevated terminal window", super::MenuIcon::None, |_, _| {}),
         ];
-        assert_eq!(super::compact_width_for_items(&short, 0, 280.0, 1.0), 176.0);
-        assert!(super::compact_width_for_items(&with_hint, 0, 280.0, 1.0) > 176.0);
-        assert!(super::compact_width_for_items(&with_hint, 0, 280.0, 1.0) < 280.0);
-        assert_eq!(super::compact_width_for_items(&very_long, 0, 280.0, 1.0), 280.0);
-        assert!(super::compact_width_for_items(&short, 6, 280.0, 1.0) >= 6.0 * 36.0 + 16.0);
+        let measure = |s: &str| s.chars().count() as f32 * 6.5;
+        assert_eq!(super::compact_width_from_measure(&short, 0, 280.0, 1.0, measure), 176.0);
+        let hinted = super::compact_width_from_measure(&with_hint, 0, 280.0, 1.0, measure);
+        assert!(hinted > 176.0 && hinted < 280.0);
+        assert_eq!(super::compact_width_from_measure(&very_long, 0, 280.0, 1.0, measure), 280.0);
+        assert!(super::compact_width_from_measure(&short, 6, 280.0, 1.0, measure) >= 6.0 * 36.0 + 16.0);
+        // Submenu placement uses the parent's own width rather than the child's.
+        assert_eq!(super::submenu_x_for(100., 180., 260., 0., 1920., false), 278.);
     }
 }
