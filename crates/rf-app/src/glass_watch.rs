@@ -199,6 +199,11 @@ impl PopupGlass {
         Self::flat_or(hwnd, || Self::start_panel_shaped(hwnd, dark, shape, radius_px))
     }
 
+    /// Whether a panel of the dock opened now gets glass (see [`start_dock_panel`](Self::start_dock_panel)).
+    pub fn dock_panel_gets_glass() -> bool {
+        crate::settings::glass_available() && !crate::dock::look::plain() && !crate::dock::look::popup_no_glass()
+    }
+
     fn flat_or(hwnd: isize, glassy: impl FnOnce() -> PopupGlass) -> PopupGlass {
         if crate::dock::look::plain() || crate::dock::look::popup_no_glass() {
             return Self::without_glass(hwnd);
@@ -262,6 +267,12 @@ impl PopupGlass {
 
     pub fn done(&self) -> bool {
         self.phase == PopupPhase::Failed
+    }
+
+    /// Looks at the engine now, not at the next turn of [`watch`]: whether the glass is still on its way (not drawn yet, not given up).
+    pub fn starting(&mut self) -> bool {
+        self.tick();
+        self.phase == PopupPhase::Starting
     }
 
     fn tick(&mut self) -> bool {
