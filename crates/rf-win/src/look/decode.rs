@@ -162,8 +162,11 @@ fn linear_to_srgb(img: DynamicImage) -> RgbaImage {
     match &img {
         DynamicImage::ImageRgb32F(img) => img.pixels().for_each(|p| put(p[0], p[1], p[2], 1.)),
         DynamicImage::ImageRgba32F(img) => img.pixels().for_each(|p| {
-            let k = if p[3] > 0. && p[3] < 1. { 1. / p[3] } else { 1. };
-            put(p[0] * k, p[1] * k, p[2] * k, p[3]);
+            // (a glow or a flame has colour where its alpha is little or nothing: it adds light and covers nothing. Our pictures can
+            // only cover, so it covers as much as it shines)
+            let a = p[3].max(p[0]).max(p[1]).max(p[2]).clamp(0., 1.);
+            let k = if a > 0. { 1. / a } else { 1. };
+            put(p[0] * k, p[1] * k, p[2] * k, a);
         }),
         _ => return img.into_rgba8(),
     }
@@ -1297,11 +1300,11 @@ mod tests {
     #[test]
     fn an_exr_and_an_hdr_are_shown_in_the_screens_colours() {
         let mut exr = Cursor::new(Vec::new());
-        // half grey; the same grey half covered (an EXR's colours are multiplied by its alpha); a lamp; nothing at all
-        let pixels = vec![0.5, 0.5, 0.5, 1., 0.25, 0.25, 0.25, 0.5, 9., 1., 0., 1., 0., 0., 0., 0.];
-        image::Rgba32FImage::from_raw(4, 1, pixels).unwrap().write_to(&mut exr, image::ImageFormat::OpenExr).unwrap();
+        // half grey; the same grey half covered (an EXR's colours are multiplied by its alpha); a lamp; nothing at all; a glow
+        let pixels = vec![0.5, 0.5, 0.5, 1., 0.25, 0.25, 0.25, 0.5, 9., 1., 0., 1., 0., 0., 0., 0., 0.5, 0.25, 0., 0.];
+        image::Rgba32FImage::from_raw(5, 1, pixels).unwrap().write_to(&mut exr, image::ImageFormat::OpenExr).unwrap();
         let all = with_image_crate(exr.get_ref(), 64).unwrap();
-        assert_eq!(all.frames[0].0.data, [188, 188, 188, 255, 188, 188, 188, 128, 0, 255, 255, 255, 0, 0, 0, 0]);
+        assert_eq!(all.frames[0].0.data, [188, 188, 188, 255, 188, 188, 188, 128, 0, 255, 255, 255, 0, 0, 0, 0, 0, 188, 255, 128]);
         // the converter writes 8 bits a colour too, so it gets the same picture
         let whole = with_image_crate_oriented(exr.get_ref(), u32::MAX, 1, shrink).unwrap();
         assert_eq!(whole.frames[0].0.data, all.frames[0].0.data);
