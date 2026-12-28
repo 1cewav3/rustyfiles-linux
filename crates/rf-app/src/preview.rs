@@ -2346,14 +2346,14 @@ impl Drop for ClearTip {
 /// WHY: gpui keeps the view of the last tooltip after hiding it (until the next one is built), so the view's going away comes too
 /// late to close the hole: a strip of the pane's own background stayed over the PDF where the tooltip had been (issue 1164).
 #[cfg(windows)]
-fn tips_frame(window: &Window, cx: &mut App) {
+pub(crate) fn tips_frame(window: &Window, cx: &mut App) {
     let win = window.window_handle().window_id().as_u64();
     let Some(frame) = CLEAR_TIPS.with(|t| t.borrow_mut().frame(win)) else { return };
     cx.defer(move |_| with_tips(|t| t.sweep(win, frame)));
 }
 
 #[cfg(not(windows))]
-fn tips_frame(_window: &Window, _cx: &mut App) {}
+pub(crate) fn tips_frame(_window: &Window, _cx: &mut App) {}
 
 /// `bounds` (window coordinates) in screen pixels, the way [`Preview::place_host`] places the host.
 #[cfg(windows)]
@@ -2376,8 +2376,12 @@ fn with_tips(f: impl FnOnce(&mut ClearTips)) {
         return;
     };
     // (no preview was ever hosted: the preview thread is not started for a tooltip)
-    if rf_win::preview_host::host_exists() {
-        rf_win::sta::run_preview(move |_| rf_win::preview_host::set_holes(holes));
+    let videos = crate::look::viewers::rd_video::open_windows();
+    if rf_win::preview_host::host_exists() || !videos.is_empty() {
+        rf_win::sta::run_preview(move |_| {
+            videos.iter().for_each(|w| rf_win::preview_host::set_holes_of(*w, &holes));
+            rf_win::preview_host::set_holes(holes);
+        });
     }
 }
 
