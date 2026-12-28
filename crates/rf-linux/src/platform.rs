@@ -5215,6 +5215,7 @@ pub mod shell {
     pub fn mark_ui_thread() {}
     pub fn own_foreground_window() -> isize { 0 }
     pub fn set_open_owner(_hwnd: isize) {}
+    pub fn cancelled(_: &anyhow::Error) -> bool { false }
     pub fn suppress_critical_error_dialogs() {}
     pub fn notify_updated(_dir: &Path) {}
     pub fn note_recent(_path: &Path) {}
