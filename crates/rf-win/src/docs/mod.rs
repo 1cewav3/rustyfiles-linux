@@ -530,6 +530,15 @@ fn column_of(cell_ref: &str) -> usize {
 const SHEET_ROWS: usize = 500;
 const SHEET_COLS: usize = 40;
 
+/// The number of a cell the way Excel shows it: 3.3 where the file says 3.3000000000000003, 350 for 350.0. A very long, very small or
+/// very large one stays as the file has it.
+fn shown_number(raw: &str) -> String {
+    match raw.trim().parse::<f64>() {
+        Ok(f) if f == 0.0 || (1e-9..1e15).contains(&f.abs()) => rf_convert::table::number_text(rf_convert::table::without_noise(f)),
+        _ => raw.to_string(),
+    }
+}
+
 fn xlsx_sheet(xml: &str, shared: &[String]) -> Result<(Vec<Vec<String>>, bool)> {
     let doc = roxmltree::Document::parse(xml).context(crate::tr::tr("Sayfa okunamadı"))?;
     let mut rows: Vec<Vec<String>> = Vec::new();
@@ -551,6 +560,7 @@ fn xlsx_sheet(xml: &str, shared: &[String]) -> Result<(Vec<Vec<String>>, bool)> 
                 Some("s") => raw.parse::<usize>().ok().and_then(|i| shared.get(i)).cloned().unwrap_or_default(),
                 Some("inlineStr") => c.descendants().filter(|t| t.tag_name().name() == "t").filter_map(|t| t.text()).collect(),
                 Some("b") => if raw == "1" { "TRUE" } else { "FALSE" }.to_string(),
+                None | Some("n") => shown_number(raw),
                 _ => raw.to_string(),
             };
             if cells.len() <= col {
@@ -1198,6 +1208,26 @@ mod tests {
     fn epub_is_a_document() {
         assert_eq!(kind_of("epub", b"PK\x03\x04"), Some(Kind::Epub));
         assert_eq!(kind_of("epub", b"not a zip"), None);
+    }
+
+    #[test]
+    fn a_sheet_shows_its_numbers_without_the_noise_of_the_file() {
+        for (raw, shown) in [
+            ("3.3000000000000003", "3.3"),
+            ("350.0", "350"),
+            ("-0.30000000000000004", "-0.3"),
+            ("0", "0"),
+            ("3.141592653589793", "3.141592653589793"),
+            ("12345678901234567", "12345678901234567"),
+            ("1E-300", "1E-300"),
+            ("NaN", "NaN"),
+            ("", ""),
+        ] {
+            assert_eq!(super::shown_number(raw), shown, "{raw}");
+        }
+        // (a text that looks like a number keeps every digit)
+        let xml = r#"<worksheet xmlns="x"><sheetData><row r="1"><c r="A1"><v>2.5000000000000004</v></c><c r="B1" t="str"><v>1.50</v></c></row></sheetData></worksheet>"#;
+        assert_eq!(super::xlsx_sheet(xml, &[]).unwrap().0, [["2.5", "1.50"]]);
     }
 
     #[test]
