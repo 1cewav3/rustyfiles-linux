@@ -3834,11 +3834,12 @@ impl FolderView {
         // `cursor_next` alone would make the right-hand column vanish. Keep the last shown child
         // folder while the current folder is unchanged.
         // (nothing selected, that is: beside a selected file no folder's column stands)
-        let nothing_selected = self.cursor_entry().is_none();
+        // (with Settings → "Keep the next columns open" on only: off, an empty click closes them, as it says there; issue 7353)
+        let keep = self.cursor_entry().is_none() && cx.global::<crate::settings::Settings>().column_view_keep_open;
         let next_dir = cursor_next.clone().or_else(|| {
             self.col_blank_next
                 .as_ref()
-                .filter(|_| nothing_selected)
+                .filter(|_| keep)
                 .filter(|(parent, _)| Some(parent.as_path()) == cur.as_deref())
                 .map(|(_, child)| child.clone())
         });
@@ -9323,13 +9324,6 @@ impl FolderView {
             self.clear_reselect();
             self.place_back = self.col_scrolls.get(&dir).map(|h| (dir.clone(), h.0.borrow().base_handle.offset().y));
             self.col_no_autoselect = Some(dir.clone());
-            // Activating an ancestor column by clicking its empty space clears the selection;
-            // keep the folder that was shown to its right (the previous current folder).
-            if let Some(c) = self.current_dir()
-                && c.parent() == Some(dir.as_path())
-            {
-                self.col_blank_next = Some((dir.clone(), c));
-            }
             self.navigate(Location::Path(dir), cx);
         } else if !double {
             self.finish_col_pick(cx);
