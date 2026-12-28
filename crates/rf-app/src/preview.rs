@@ -102,6 +102,12 @@ pub struct Preview {
     #[cfg(windows)]
     settle_jpeg: Option<Task<()>>,
     #[cfg(windows)]
+    adjacent: Option<Entry>,
+    #[cfg(windows)]
+    warm: Option<Task<()>>,
+    #[cfg(windows)]
+    power_watch: Option<rf_win::sysstatus::Subscription>,
+    #[cfg(windows)]
     draft: Option<std::sync::Arc<RenderImage>>,
     #[cfg(windows)]
     draft_task: Option<(u32, Task<()>)>,
@@ -485,6 +491,12 @@ impl Preview {
             #[cfg(windows)]
             settle_jpeg: None,
             #[cfg(windows)]
+            adjacent: None,
+            #[cfg(windows)]
+            warm: None,
+            #[cfg(windows)]
+            power_watch: None,
+            #[cfg(windows)]
             draft: None,
             #[cfg(windows)]
             draft_task: None,
@@ -567,6 +579,27 @@ impl Preview {
                     self.free_draft(cx);
                 }
                 self.trace.shown();
+                // Only warm one adjacent JPEG after the selected photo has settled.
+                // A selection change drops the timer before it submits more work.
+                #[cfg(windows)]
+                if want <= 1024 && copy_dir.is_none() && let Some(next) = self.adjacent.take() {
+                    self.power_watch.get_or_insert_with(rf_win::sysstatus::power::watch_energy_saver);
+                    let directory = dir.to_path_buf();
+                    self.warm = Some(cx.spawn(async move |this, cx| {
+                        cx.background_executor().timer(std::time::Duration::from_millis(110)).await;
+                        let drive = directory.clone();
+                        if !cx.background_executor().spawn(async move {
+                            rf_win::sysstatus::power::can_prefetch() && rf_win::organize::on_fixed_drive(&drive)
+                        }).await {
+                            return;
+                        }
+                        let _ = this.update(cx, |pv, cx| {
+                            if cx.global::<crate::settings::Settings>().preview_prefetch_jpeg && !pv.images.read(cx).pane_photo_cached(&directory, &next, want) {
+                                pv.images.update(cx, |cache, cx| { let _ = cache.pane_picture(&directory, &next, want, cx); });
+                            }
+                        });
+                    }));
+                }
                 self.last_thumb = Some((im.clone(), hold_generation(dir, e)));
                 Some(im)
             }
@@ -1442,6 +1475,33 @@ impl Preview {
         self.refreshed = true;
     }
 
+    pub(crate) fn set_browsing_target(&mut self, target: Option<(PathBuf, Entry)>, _folder: &Entity<crate::folder_view::FolderView>, cx: &mut Context<Self>) {
+        #[cfg(windows)]
+        let enabled = cx.global::<crate::settings::Settings>().preview_prefetch_jpeg && std::env::var_os("RUSTYFILES_NO_PREFETCH").is_none();
+        #[cfg(windows)]
+        if !enabled {
+            self.warm = None;
+            self.adjacent = None;
+            self.power_watch = None;
+        }
+        #[cfg(windows)]
+        let next = if enabled && matches!(target_decision(&self.target, &target), TargetDecision::New) {
+            target.as_ref().and_then(|(path, entry)| {
+                if !(entry.ext.eq_ignore_ascii_case("jpg") || entry.ext.eq_ignore_ascii_case("jpeg"))
+                    || path.starts_with(r"\") || crate::nav_touch::may_hold_archive(path)
+                    || rf_win::ftp::is_remote(path) || rf_win::sftp::is_sftp(path) || entry.is_cloud_placeholder() { return None; }
+                let [before, after] = _folder.read(cx).photo_neighbours(path)?;
+                let backward = after.as_ref().is_some_and(|e| self.target.as_ref().is_some_and(|(old, _)| {
+                    old.parent() == path.parent() && old.file_name() == Some(std::ffi::OsStr::new(&*e.name))
+                }));
+                if backward { before } else { after }
+            })
+        } else { None };
+        self.set_target(target, cx);
+        #[cfg(windows)]
+        if next.is_some() { self.adjacent = next; }
+    }
+
     /// Called by the workspace whenever the focused item may have changed.
     pub fn set_target(&mut self, target: Option<(PathBuf, Entry)>, cx: &mut Context<Self>) {
         let decision = target_decision(&self.target, &target);
@@ -1483,6 +1543,8 @@ impl Preview {
         {
             self.draft_task = None;
             self.free_draft(cx);
+            self.adjacent = None;
+            self.warm = None;
             // Dropping the timer on a new selection cancels the previous request.
             let repeat = self.changed_at.elapsed() < std::time::Duration::from_millis(100)
                 && matches!((&self.target, &target), (Some((old, _)), Some((path, e)))

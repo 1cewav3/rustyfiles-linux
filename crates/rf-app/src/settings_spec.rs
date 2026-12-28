@@ -720,6 +720,7 @@ pub(crate) const PLACEMENT: &[Place] = {
     p("preview_autoplay_audio", Some(PreviewPane), Child),
     p("preview_narrow_mode", Some(PreviewPane), Child),
     p("preview_compare", Some(PreviewPane), Child),
+    p("preview_prefetch_jpeg", Some(PreviewPane), Top),
     p("preview_pdf_own", Some(PreviewPane), Top),
     p("preview_width", Some(PreviewPane), State),
     p("preview_height", Some(PreviewPane), State),
@@ -1478,6 +1479,7 @@ pub(crate) const LABELS: &[(&str, &str, Shown)] = &[
     ("preview_autoplay_audio", "Ses dosyaları kendiliğinden oynasın", Shown::Switch),
     ("preview_narrow_mode", "Pencere darken önizleme paneli", Shown::Name),
     ("preview_compare", "Önizlemede iki dosyayı karşılaştır", Shown::Switch),
+    ("preview_prefetch_jpeg", "Sonraki JPEG fotoğrafı önceden yükle", Shown::Switch),
     ("preview_folder_size_on_request", "Klasör boyutu yalnızca istenince", Shown::Switch),
     ("preview_open", "Önizleme paneli", Shown::Switch),
     ("preview_position", "Önizleme paneli yeri", Shown::Name),
@@ -1914,6 +1916,16 @@ impl Knob {
             // nothing changed, nothing listed
             assert!(reset_lines(&d, &changed_on(&d, Sub::FilesView), "Görünüm").is_empty());
         });
+    }
+
+    #[test]
+    fn resetting_the_preview_page_turns_jpeg_prefetch_off() {
+        use crate::settings_nav::Sub;
+        use crate::settings_reset::{changed_on, reset_fields};
+        let mut settings = Settings { preview_prefetch_jpeg: true, ..Default::default() };
+        assert_eq!(changed_on(&settings, Sub::FilesPreview), ["preview_prefetch_jpeg"]);
+        reset_fields(&mut settings, Sub::FilesPreview);
+        assert!(!settings.preview_prefetch_jpeg);
     }
 
     /// Changed settings that have no label: with no line named before it, the count says the page ("and 2 more settings" alone
