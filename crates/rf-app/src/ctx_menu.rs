@@ -3347,6 +3347,12 @@ pub(crate) fn names_of_target(target: &ShellTarget) -> Vec<String> {
 /// Fills the "more" submenu of an open menu with the shell's items for `target` (sidebar,
 /// drives…); `me` receives "Rename" if the shell asks for it.
 pub fn load_shell_more(menu: WeakEntity<fluent_menu::MenuView>, target: ShellTarget, me: Me, cx: &mut App) {
+    let inline = !cx.global::<crate::settings::Settings>().menu.shell_submenu;
+    // When shell extensions are listed inline, hold "more" back before `present_menu` runs (the popup waits up to
+    // `SHELL_WAIT` whenever a "more" row is present), so a slow shell never flashes "Show more options" first.
+    if inline && let Some(m) = menu.upgrade() {
+        m.update(cx, |m, _| m.hold_back("more"));
+    }
     let names = names_of_target(&target);
     let (tx, rx) = oneshot::channel();
     rf_win::sta::run_menu(move |owner| {
@@ -3367,8 +3373,15 @@ pub fn load_shell_more(menu: WeakEntity<fluent_menu::MenuView>, target: ShellTar
                     Pending::Failed
                 }
             };
+            let has_items = matches!(&pending, Pending::Ready(v) if !v.is_empty());
             if let Some(m) = menu.upgrade() {
-                m.update(cx, |m, cx| m.set_pending("more", pending, cx));
+                m.update(cx, |m, cx| {
+                    m.set_pending("more", pending, cx);
+                    // Settings: shell extensions listed in the menu itself, not in a submenu
+                    if inline && has_items {
+                        m.inline_pending("more", cx);
+                    }
+                });
             }
         });
     })
