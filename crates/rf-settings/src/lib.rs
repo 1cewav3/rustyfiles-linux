@@ -2321,6 +2321,9 @@ pub struct Settings {
     /// With nothing typed, HyperSearch lists what was opened lately; off: it shows nothing until something is typed (issue 41:
     /// "Add an option to show/hide recent searches").
     pub quick_search_recent: bool,
+    /// Keys of the user's own ("shift-space") that open and close the preview of the selected file in HyperSearch, as Space does in a
+    /// folder; Esc then closes an open preview before the search. Empty by default: Shift+Enter alone previews.
+    pub quick_search_preview_keys: String,
     /// A tap of the Windows key alone opens HyperSearch instead of Start, Windows' or ours (issue 5062). Off by default. It needs
     /// `quick_search`, and works with and without the Dock.
     pub quick_search_win_key: bool,
@@ -3388,6 +3391,7 @@ impl Default for Settings {
             quick_search_bookmarks: true,
             quick_search_file_limit: crate::DEFAULT_FILE_RESULT_LIMIT,
             quick_search_recent: true,
+            quick_search_preview_keys: String::new(),
             quick_search_win_key: false,
             quick_search_bar: false,
             quick_search_allow_fullscreen: false,

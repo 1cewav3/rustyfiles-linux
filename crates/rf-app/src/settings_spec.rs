@@ -740,6 +740,7 @@ pub(crate) const PLACEMENT: &[Place] = {
     p("web_search", Some(HyperSearch), Top),
     p("quick_search_bookmarks", Some(HyperSearch), Top),
     p("quick_search_recent", Some(HyperSearch), Top),
+    p("quick_search_preview_keys", Some(HyperSearch), Top),
     p("quick_search_bar", Some(HyperSearch), Top),
     p("quick_search_bar_moved", Some(HyperSearch), Child),
     p("quick_search_allow_fullscreen", Some(HyperSearch), Top),

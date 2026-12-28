@@ -2709,6 +2709,32 @@ fn quick_search_cards(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement
             window.refresh();
         })
         .into_any_element();
+    let preview_waiting = crate::keymap_editor::capturing(cx).as_deref() == Some(crate::quick_search::PREVIEW_CAPTURE);
+    let preview_shown: SharedString = if preview_waiting {
+        t!("Tuşlara basın…").into()
+    } else if s.quick_search_preview_keys.is_empty() {
+        t!("Kısayol seçin").into()
+    } else {
+        crate::keymap_editor::pretty(&s.quick_search_preview_keys).into()
+    };
+    let preview_pill = div()
+        .id("qs-preview-keys")
+        .px_3()
+        .py_1()
+        .rounded(px(4.))
+        .border_1()
+        .border_color(p.border)
+        .text_sm()
+        .cursor_pointer()
+        .text_color(if preview_waiting { p.accent } else { p.text })
+        .hover(|d| d.bg(p.pressed))
+        .when(preview_waiting, |d| d.bg(p.selection))
+        .child(preview_shown)
+        .on_click(move |_, window, cx| {
+            crate::keymap_editor::start(crate::quick_search::PREVIEW_CAPTURE.to_string(), cx);
+            window.refresh();
+        })
+        .into_any_element();
     let moved = s.quick_search_bar_moved.is_some();
     let bar_place = div()
         .id("qs-bar-place")
@@ -2799,6 +2825,13 @@ fn quick_search_cards(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement
             t!("Boşken son kullanılanları göster"),
             Some(t!("Kapalıyken HyperSearch bir şey yazılana kadar boş açılır")),
             sw("qs-recent", p, s.quick_search_recent, |s, v| s.quick_search_recent = v),
+        ),
+        card(
+            p,
+            L::Eye,
+            t!("HyperSearch'te önizleme kısayolu"),
+            Some(t!("Shift+Enter'ın yanında, örneğin Shift+Boşluk: seçili dosyanın önizlemesini açar ve kapatır, önizleme oklarla seçilen dosyayı izler, Esc önce önizlemeyi kapatır. Kaydederken Delete kısayolu kaldırır.")),
+            preview_pill,
         ),
         card(
             p,
