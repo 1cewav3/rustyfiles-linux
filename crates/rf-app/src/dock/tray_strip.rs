@@ -774,6 +774,7 @@ pub fn strip_element(pal: Palette, turn: f32, cx: &App) -> Option<AnyElement> {
             .border_2()
             .border_color(if chevron_cursor { ring } else { transparent_black() })
             .cursor_pointer()
+            .when(overflow_rect(cx).is_some(), |d| d.bg(hover_bg))
             .when(chevron_hot, |d| d.bg(if target == Some(DropTarget::Chevron) { drop_bg } else { hover_bg }))
             .when(pressed == Some(Source::Chevron), |d| d.bg(press_bg))
             .child(Icon::new(chevron_icon).rotate(radians(chevron_angle)).size(px(14. * k)).text_color(pal.text_secondary().hsla()));
