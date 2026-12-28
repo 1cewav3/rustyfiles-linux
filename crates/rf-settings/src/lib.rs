@@ -2228,6 +2228,8 @@ pub struct Settings {
     pub sidebar_tree: bool,
     /// The tree opens the branch to the open folder, marks it and scrolls it into view after every navigation.
     pub sidebar_tree_follow: bool,
+    /// The pinned folders always show, without their heading, and each has an arrow that opens its subfolders in place. Off by default.
+    pub sidebar_pins_tree: bool,
     /// Text typed into the address field that names no place that exists is tried as a program (`cmd`, `wt`, `"C:\Tools\x.exe" /s`) and
     /// started in the open folder, as Explorer does (see `workspace/address_cmd.rs`). On by default, as in Explorer (the issue that asked
     /// for it expects it to work); only a name that IS a program on the search path starts anything, and the switch turns it off.
@@ -3390,6 +3392,7 @@ impl Default for Settings {
             sidebar_network_drives_apart: false,
             sidebar_tree: false,
             sidebar_tree_follow: true,
+            sidebar_pins_tree: false,
             address_commands: true,
             address_real_names: false,
             address_slashes: false,
