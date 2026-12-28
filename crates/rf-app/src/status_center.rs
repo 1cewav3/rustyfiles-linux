@@ -1880,7 +1880,8 @@ pub enum ExtractTo {
 /// WHY (Discord, 2026-12-17, 1.3.0-beta.2). With every part selected, each part was extracted as an archive of its own: the same
 /// files several times over, with the question about replacing them for each part after the first.
 fn one_per_set(archives: Vec<std::path::PathBuf>, set_of: &dyn Fn(&std::path::Path) -> Vec<std::path::PathBuf>) -> Vec<std::path::PathBuf> {
-    let key = |p: &std::path::Path| p.to_string_lossy().to_lowercase();
+    // (whatever the case, but on Linux "A.zip" and "a.zip" are two archives: the second was left out)
+    let key = crate::quick_jump::path_key;
     let mut taken = std::collections::HashSet::new();
     let mut out = Vec::new();
     for a in archives {
@@ -4393,6 +4394,9 @@ mod one_per_set_tests {
         assert_eq!(got, vec![p(r"C:\d\Film.part1.rar"), p(r"C:\d\other.zip"), p(r"C:\d\backup.7z.001")]);
         // archives that are no parts of a set are all kept, in their order
         assert_eq!(super::one_per_set(vec![p("b.zip"), p("a.zip")], &set_of), vec![p("b.zip"), p("a.zip")]);
+        // two archives that differ in case are two on Linux
+        #[cfg(target_os = "linux")]
+        assert_eq!(super::one_per_set(vec![p("/d/A.zip"), p("/d/a.zip")], &set_of), vec![p("/d/A.zip"), p("/d/a.zip")]);
     }
 }
 
