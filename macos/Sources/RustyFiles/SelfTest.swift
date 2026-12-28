@@ -1418,8 +1418,55 @@ enum SelfTest {
             waitUntil({ (blueness() ?? 0) > 0.5 }) { blue in
                 check(blue, "a picture replaced in place shows its new thumbnail (issue 1976)")
                 wc.close()
-                done()
+                emptyTrash(root, then: done)
             }
+        }
+    }
+
+    /// 18b. Empty Trash from the menu bar and the sidebar (on a folder of the test's own, never the real Trash).
+    private static func emptyTrash(_ root: URL, then done: @escaping () -> Void) {
+        let fm = FileManager.default, trash = root.appendingPathComponent("trash"), shut = trash.appendingPathComponent("shut")
+        let item = MainMenu.make(install: false).items.compactMap(\.submenu).flatMap(\.items).first { $0.action == #selector(AppDelegate.emptyTrash(_:)) }
+        check(item?.keyEquivalentModifierMask == [.command, .shift] && item?.keyEquivalent == MenuBuilder.backspace, "Empty Trash is in the menu bar (⇧⌘⌫)")
+        let wc = AppDelegate.shared.openWindow(at: root)
+        func sidebarMenu() -> [String] {
+            func lists(_ v: NSView) -> [SidebarListView] { (v as? SidebarListView).map { [$0] } ?? v.subviews.flatMap(lists) }
+            for list in wc.window?.contentView.map(lists) ?? [] {
+                for y in stride(from: 4, to: list.bounds.height, by: 8) {
+                    guard let e = NSEvent.mouseEvent(with: .rightMouseDown, location: list.convert(NSPoint(x: 40, y: y), to: nil), modifierFlags: [], timestamp: 0,
+                                                     windowNumber: wc.window?.windowNumber ?? 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1),
+                          let titles = list.menu(for: e)?.items.map(\.title), titles.contains(String(localized: "Empty Trash…")) else { continue }
+                    return titles
+                }
+            }
+            return []
+        }
+        func names() -> [String] { ((try? fm.contentsOfDirectory(atPath: trash.path)) ?? []).sorted() }
+        func until(_ seconds: Double = 5, _ ready: () -> Bool) async {
+            let end = Date().addingTimeInterval(seconds)
+            while !ready(), Date() < end { try? await Task.sleep(for: .milliseconds(50)) }
+        }
+        try? fm.createDirectory(at: shut, withIntermediateDirectories: true)
+        for f in ["a.txt", "b.txt", "shut/c.txt"] { fm.createFile(atPath: trash.appendingPathComponent(f).path, contents: Data("x".utf8)) }
+        Task { @MainActor in
+            await until { !sidebarMenu().isEmpty }
+            let titles = sidebarMenu()
+            check(titles.contains(String(localized: "Open in new tab")), "a right-click on the sidebar's Trash offers Empty Trash (\(titles))")
+            wc.close()
+            var ended = false, why: String?
+            TrashBin.empty(trash, window: nil, answer: false) { ended = true }
+            await until(0.5) { ended }
+            check(!ended && names() == ["a.txt", "b.txt", "shut"], "Cancel deletes nothing (\(names()))")
+            chmod(shut.path, 0o555)
+            TrashBin.empty(trash, window: nil, answer: true, failed: { why = $0 }) { ended = true }
+            await until { ended }
+            check(ended && why != nil && names().contains("shut"), "an item that can't be deleted says why (\(why ?? "nothing"))")
+            chmod(shut.path, 0o755)
+            (ended, why) = (false, nil)
+            TrashBin.empty(trash, window: nil, answer: true, failed: { why = $0 }) { ended = true }
+            await until { ended }
+            check(ended && why == nil && names().isEmpty, "Empty Trash deletes everything in it (\(names()))")
+            done()
         }
     }
 
