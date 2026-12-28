@@ -1681,7 +1681,47 @@ enum SelfTest {
                     check(dots("a.txt") == 0, "with the Tags column on the names carry no dots")
                     for (k, v) in zip(keys, was) { d.set(v, forKey: k) }
                     wc.close()
-                    done()
+                    reloadKeepsFocus(root, then: done)
+                }
+            }
+        }
+    }
+
+    /// A change on disk lists the folder again but leaves the keyboard where it is: the address being typed was closed.
+    private static func reloadKeepsFocus(_ root: URL, then done: @escaping () -> Void) {
+        let dir = root.appendingPathComponent("reload-focus"), fm = FileManager.default
+        try? fm.createDirectory(at: dir.appendingPathComponent("sub"), withIntermediateDirectories: true)
+        let mixed = dir.appendingPathComponent("mixed")
+        try? fm.createDirectory(at: mixed, withIntermediateDirectories: true)
+        for n in 0..<4 { fm.createFile(atPath: mixed.appendingPathComponent("\(n).txt").path, contents: Data("1".utf8)) }
+        let wc = AppDelegate.shared.openWindow(at: dir)
+        func later(_ next: @escaping @MainActor () -> Void) { DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { MainActor.assumeIsolated(next) } }
+        later {
+            wc.focusAddress(nil)
+            let typing = wc.window?.firstResponder is NSTextView
+            fm.createFile(atPath: dir.appendingPathComponent("new.txt").path, contents: Data("1".utf8))
+            later {
+                check(typing && wc.list.folder?.rowOf(name: "new.txt") != nil && wc.window?.firstResponder is NSTextView,
+                      "a file that appears in the folder leaves the keyboard in the address box")
+                wc.navigate(to: dir.appendingPathComponent("sub"))
+                later {
+                    check(wc.window?.firstResponder === (wc.list.viewMode.isGrid ? wc.list.tiles : wc.list.table), "a folder gone to takes the keyboard")
+                    // Adaptive layout: pictures that arrive turn the rows into tiles, and the table with the keyboard is hidden
+                    let d = UserDefaults.standard, keys = ["viewMode", "syncLayout", "adaptiveLayout"]
+                    let was = keys.map { d.object(forKey: $0) }
+                    AppSettings.syncLayout = true
+                    AppSettings.adaptiveLayout = true
+                    wc.navigate(to: mixed)
+                    later {
+                        let rows = wc.list.viewMode == .details && wc.window?.firstResponder === wc.list.table
+                        for n in 0..<8 { fm.createFile(atPath: mixed.appendingPathComponent("\(n).jpg").path, contents: Data("1".utf8)) }
+                        later {
+                            check(rows && wc.list.viewMode == .tiles && wc.window?.firstResponder === wc.list.tiles, "the list keeps the keyboard when a change on disk turns its rows into tiles")
+                            for (key, value) in zip(keys, was) { if let value { d.set(value, forKey: key) } else { d.removeObject(forKey: key) } }
+                            wc.close()
+                            done()
+                        }
+                    }
                 }
             }
         }

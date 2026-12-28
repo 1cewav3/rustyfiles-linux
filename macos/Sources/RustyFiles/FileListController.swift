@@ -757,7 +757,7 @@ final class FileListController: NSObject, NSTableViewDataSource, NSTableViewDele
         }
     }
 
-    private var isFocused: Bool {
+    var isFocused: Bool {
         let r = table.window?.firstResponder
         return r === table || r === tiles
     }
