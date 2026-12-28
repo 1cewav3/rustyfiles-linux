@@ -634,6 +634,7 @@ pub(crate) const PLACEMENT: &[Place] = {
     // 1.4 files/archives
     p("browse_archives", Some(FilesArchives), Top),
     p("archives_open_in", Some(FilesArchives), Child),
+    p("mount_disk_images_on_open", Some(FilesArchives), Top),
     p("archive_remember_passwords", Some(FilesArchives), Top),
     p("quick_compress", Some(FilesArchives), Top),
     p("quick_extract", Some(FilesArchives), Top),
@@ -1568,6 +1569,7 @@ pub(crate) const LABELS: &[(&str, &str, Shown)] = &[
     ("conflict_primary", "Ad çakışmasında öne çıkan yanıt", Shown::Name),
     ("conflict_in_dialog", "Ad çakışmasını pencerenin ortasında sor", Shown::Switch),
     ("extract_on_open", "Arşivleri çift tıklayınca çıkar", Shown::Switch),
+    ("mount_disk_images_on_open", "Disk kalıplarını çift tıklayınca bağla", Shown::Switch),
     ("recycle_after_extract", "Çıkardıktan sonra arşivi Geri Dönüşüm Kutusu'na taşı", Shown::Switch),
     ("folder_sizes_button", "Tüm klasör boyutları için düğme", Shown::Switch),
     ("preview_pdf_own", "PDF dosyalarını rustyfiles gösterir", Shown::Switch),

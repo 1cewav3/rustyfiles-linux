@@ -42,6 +42,17 @@ pub fn runs_as_program(p: &Path) -> bool {
     n.ends_with(".jar") || n.ends_with(".vsix")
 }
 
+/// Whether a double click (or the address bar) on `p` hands it to Windows to mount as a drive instead of browsing it like a
+/// folder (issue 6693): only when the setting is on, `p` is a disk image (`.iso`, etc.), and Windows currently registers a
+/// `"mount"` verb for it. When another program took over `.iso`, `has_verb` is false and it falls back to browsing as a folder.
+pub fn mounts_as_disk_image(p: &Path, enabled: bool) -> bool {
+    mounts_as_disk_image_with(p, enabled, |p| rf_win::fileactions::has_verb(p, "mount"))
+}
+
+pub(crate) fn mounts_as_disk_image_with(p: &Path, enabled: bool, has_mount: impl FnOnce(&Path) -> bool) -> bool {
+    enabled && rf_win::fileactions::is_disk_image(p) && has_mount(p)
+}
+
 /// [`is_browsable`] from the name alone, for the UI thread: it never opens the file. A bare `name.001` (a split set whose format only
 /// the first bytes tell) counts as not browsable here; `name.7z.001` is told by its name.
 pub fn is_browsable_by_name(p: &Path) -> bool {
@@ -1468,6 +1479,21 @@ mod tests {
         for p in ["a.zip", "app.apk", "pkg.nupkg", "a.jar.zip"] {
             assert!(!runs_as_program(Path::new(p)), "{p}");
             assert!(is_browsable(Path::new(p)), "{p}");
+        }
+    }
+
+    #[test]
+    fn a_disk_image_mounts_only_when_the_setting_is_on_and_windows_has_the_mount_verb() {
+        let iso = Path::new(r"C:\Games\setup.ISO");
+        // setting off: never mounts and never queries the registry
+        assert!(!mounts_as_disk_image_with(iso, false, |_| panic!("must not query verb when off")));
+        // setting on + Windows has the mount verb: mounts instead of browsing
+        assert!(mounts_as_disk_image_with(iso, true, |_| true));
+        // setting on + another app took over .iso (no mount verb): falls back to browsing as a folder
+        assert!(!mounts_as_disk_image_with(iso, true, |_| false));
+        // non-disk-image archives and split .iso.001 parts are never treated as mountable disk images
+        for p in ["a.zip", "a.7z", "a.rar", "game.iso.001"] {
+            assert!(!mounts_as_disk_image_with(Path::new(p), true, |_| true), "{p}");
         }
     }
 
