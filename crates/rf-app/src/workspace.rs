@@ -8991,7 +8991,7 @@ impl Workspace {
             let mut quick = vec![
                 Quick::new(L::Scissors, t!("Kes  (Ctrl+X)"), !root, clip(rf_win::fileops::Transfer::Move)).keys("Ctrl+X"),
                 Quick::new(L::Copy, t!("Kopyala  (Ctrl+C)"), true, clip(rf_win::fileops::Transfer::Copy)).keys("Ctrl+C"),
-                Quick::new(L::ClipboardPaste, t!("Yapıştır  (Ctrl+V)"), rf_win::clipboard::can_paste(), with(|ws, p, w, cx| {
+                Quick::new(L::ClipboardPaste, t!("Yapıştır  (Ctrl+V)"), crate::archive_view::can_paste(), with(|ws, p, w, cx| {
                     ws.active_tab().clone().update(cx, |v, cx| v.paste_to(p, w, cx))
                 })).keys("Ctrl+V"),
                 Quick::new(L::TextCursorInput, t!("Yeniden adlandır  (F2)"), !root, with(|ws, p, w, cx| ws.rename_place(p, w, cx))).keys("F2"),
@@ -9825,7 +9825,7 @@ impl Workspace {
         let paste_ok = if cloud {
             crate::ops::cloud_clipboard() || rf_win::clipboard::has_files()
         } else {
-            !shares && (in_folder && crate::ops::cloud_clipboard() || (in_folder || in_shell) && rf_win::clipboard::can_paste())
+            !shares && (in_folder && crate::ops::cloud_clipboard() || (in_folder || in_shell) && crate::archive_view::can_paste())
         };
         // (Settings > Appearance > Toolbar buttons: the pictures' size, issue 248)
         let icon_px = px(crate::toolbar_layout::icon_px(cx.global::<crate::settings::Settings>().toolbar_icon_size));

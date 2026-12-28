@@ -2038,6 +2038,11 @@ pub struct Settings {
     /// Home's recent list also shows the files that arrived lately: new in Downloads, or copied onto this PC (issue 421); off, only
     /// what was opened (issue 563).
     pub recent_arrivals: bool,
+    /// Skip matching files on Home only. Keep the list when switched off so a user can temporarily show everything.
+    pub recent_filter_enabled: bool,
+    pub recent_excluded_exts: String,
+    /// Paused entries stay in the list, in the same position, even when the whole filter is off.
+    pub recent_paused_exts: Vec<String>,
     /// A folder's tab shows its whole path (smaller, shortened from the front) instead of its name (issue 162).
     pub tab_shows_path: bool,
     /// Explorer windows that other programs open are closed and their place opened here (issue 37). Off by default; a new install's
@@ -3303,6 +3308,9 @@ impl Default for Settings {
             pinch_zoom: false,
             swipe_history: false,
             recent_arrivals: true,
+            recent_filter_enabled: false,
+            recent_excluded_exts: ".lock".into(),
+            recent_paused_exts: Vec::new(),
             tab_shows_path: false,
             catch_explorer_windows: false,
             theme_folder: String::new(),
@@ -4658,6 +4666,28 @@ mod preview_prefetch_tests {
             let text = toml::to_string(&settings).unwrap();
             let loaded: Settings = toml::from_str(&text).unwrap();
             assert_eq!(loaded.preview_prefetch_jpeg, enabled);
+        }
+    }
+}
+
+#[cfg(test)]
+mod recent_filter_tests {
+    use super::Settings;
+
+    #[test]
+    fn filtering_is_opt_in_and_remembers_paused_extensions() {
+        assert!(!Settings::default().recent_filter_enabled);
+        let mut settings: Settings = toml::from_str("recent_arrivals = true").unwrap();
+        assert!(!settings.recent_filter_enabled);
+        assert_eq!(settings.recent_excluded_exts, ".lock");
+        settings.recent_excluded_exts = ".lock;.bak".into();
+        settings.recent_paused_exts = vec![".bak".into()];
+        for enabled in [true, false] {
+            settings.recent_filter_enabled = enabled;
+            let loaded: Settings = toml::from_str(&toml::to_string(&settings).unwrap()).unwrap();
+            assert_eq!(loaded.recent_filter_enabled, enabled);
+            assert_eq!(loaded.recent_excluded_exts, ".lock;.bak");
+            assert_eq!(loaded.recent_paused_exts, [".bak"]);
         }
     }
 }
