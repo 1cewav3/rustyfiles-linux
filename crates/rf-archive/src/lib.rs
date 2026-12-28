@@ -62,6 +62,7 @@ mod convert;
 mod collision;
 mod direct;
 mod edit;
+mod holes;
 mod iso;
 mod links;
 pub use links::recheck_links;
@@ -932,7 +933,7 @@ fn list_stored(path: &Path, opts: &Options) -> Result<Vec<(usize, ArchiveEntry)>
             let stream = open_stream(k, path, counter)?;
             let mut ar = tar::Archive::new(stream);
             for e in ar.entries().context(crate::tr::tr("Tar okunamadı"))? {
-                let e = e.context(crate::tr::tr("Tar girdisi okunamadı"))?;
+                let e = e.and_then(holes::Entry::new).context(crate::tr::tr("Tar girdisi okunamadı"))?;
                 anyhow::ensure!(out.len() < LIST_TAR_MAX, crate::tr::tr("Tar arşivinde çok fazla girdi var"));
                 let h = e.header();
                 let t = h.entry_type();
@@ -2058,7 +2059,7 @@ fn extract_tar(
     let pw = parwrite::ParWriter::new(parwrite::threads(), direct::wanted(dest));
     let res = (|| -> Result<()> {
         for e in ar.entries().context(crate::tr::tr("Tar okunamadı"))? {
-            let mut e = e.context(crate::tr::tr("Tar girdisi okunamadı"))?;
+            let mut e = e.and_then(holes::Entry::new).context(crate::tr::tr("Tar girdisi okunamadı"))?;
             pw.check()?;
             let name = String::from_utf8_lossy(&e.path_bytes()).into_owned();
             let t = e.header().entry_type();
@@ -4277,6 +4278,84 @@ mod tests {
         create_dir(&arch, "", "new", &Options::default(), &mut |_| {}, &|| false).unwrap();
         delete(&arch, &["new".into()], &Options::default(), &mut |_| {}, &|| false).unwrap();
         check(&arch, "changed");
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    /// The same file with holes as a pax tar has it, in the three ways there are: an ordinary entry with only the pieces, and the rest in
+    /// the records beside it. It came out as its pieces stuck together, or as the list of them.
+    #[test]
+    fn a_pax_tar_keeps_its_sparse_files() {
+        // 512 bytes at 0, a hole, 5 bytes at 4096, a hole up to 6000
+        let mut disk = vec![b'a'; 512];
+        disk.resize(4096, 0);
+        disk.extend_from_slice(b"tail!");
+        disk.resize(6000, 0);
+        let mut pieces = vec![b'a'; 512];
+        pieces.extend_from_slice(b"tail!");
+        let mut listed = b"3\n0\n512\n4096\n5\n6000\n0\n".to_vec();
+        listed.resize(512, 0);
+        listed.extend_from_slice(&pieces);
+        let versions: [(&str, &str, &[(&str, &str)], &[u8]); 3] = [
+            ("0.0", "disk.img", &[("size", "6000"), ("numblocks", "3"), ("offset", "0"), ("numbytes", "512"), ("offset", "4096"), ("numbytes", "5"), ("offset", "6000"), ("numbytes", "0")], &pieces),
+            ("0.1", "GNUSparseFile.1/disk.img", &[("size", "6000"), ("numblocks", "3"), ("name", "disk.img"), ("map", "0,512,4096,5,6000,0")], &pieces),
+            ("1.0", "GNUSparseFile.1/disk.img", &[("major", "1"), ("minor", "0"), ("name", "disk.img"), ("realsize", "6000")], &listed),
+        ];
+        for (version, name, records, data) in versions {
+            let d = tmp("paxholes");
+            let arch = d.join("a.tar");
+            let mut tb = tar::Builder::new(File::create(&arch).unwrap());
+            let records: Vec<(String, &[u8])> = records.iter().map(|(k, v)| (format!("GNU.sparse.{k}"), v.as_bytes())).collect();
+            tb.append_pax_extensions(records.iter().map(|(k, v)| (k.as_str(), *v))).unwrap();
+            let mut h = tar::Header::new_ustar();
+            h.set_mode(0o644);
+            h.set_size(data.len() as u64);
+            tb.append_data(&mut h, name, data).unwrap();
+            let mut h = tar::Header::new_ustar();
+            h.set_mode(0o644);
+            h.set_size(4);
+            tb.append_data(&mut h, "last.txt", &b"last"[..]).unwrap();
+            tb.into_inner().unwrap();
+
+            let check = |arch: &Path, out: &str| {
+                let sizes: Vec<(String, u64)> = list(arch).unwrap().into_iter().map(|e| (e.path, e.size)).collect();
+                assert_eq!(sizes, [("disk.img".to_string(), 6000), ("last.txt".to_string(), 4)], "{version} {out}");
+                let out = d.join(out);
+                extract(arch, &out, &mut |_| {}, &|| false).unwrap();
+                assert!(fs::read(out.join("disk.img")).unwrap() == disk, "{version} {}", out.display());
+                assert_eq!(fs::read(out.join("last.txt")).unwrap(), b"last");
+            };
+            check(&arch, "as made");
+            check(&convert(&arch, Format::Zip, 1, &mut |_| {}, &|| false).unwrap(), "converted");
+            create_dir(&arch, "", "new", &Options::default(), &mut |_| {}, &|| false).unwrap();
+            delete(&arch, &["new".into()], &Options::default(), &mut |_| {}, &|| false).unwrap();
+            check(&arch, "changed");
+            let _ = fs::remove_dir_all(&d);
+        }
+    }
+
+    /// Records that do not fit the file they are beside: an error, not a wrong file.
+    #[test]
+    fn a_damaged_list_of_a_sparse_file_is_an_error() {
+        let maps = ["0,512,4096", "0,512,100,5", "4096,5,0,512", "0,512,6000,5", "0,512,4096,6", "0,512,18446744073709551615,5", "0,512,x,5"];
+        let lists = ["3\n0\n512\n4096\n5\n", "2\n0\n512\n4096\n6\n", "99999999999\n0\n512\n", "\n", "2\n0\n512\n123456789012345678901234567890\n5\n"];
+        let d = tmp("paxdamaged");
+        for (i, (map, list)) in maps.iter().map(|m| (Some(m), "")).chain(lists.iter().map(|l| (None, *l))).enumerate() {
+            let arch = d.join(format!("{i}.tar"));
+            let mut tb = tar::Builder::new(File::create(&arch).unwrap());
+            let mut data = list.as_bytes().to_vec();
+            data.resize(if map.is_some() { 0 } else { 512 }, 0);
+            data.resize(data.len() + 517, b'a');
+            match map {
+                Some(map) => tb.append_pax_extensions([("GNU.sparse.size", &b"6000"[..]), ("GNU.sparse.map", map.as_bytes())]).unwrap(),
+                None => tb.append_pax_extensions([("GNU.sparse.major", &b"1"[..]), ("GNU.sparse.realsize", b"6000")]).unwrap(),
+            }
+            let mut h = tar::Header::new_ustar();
+            h.set_mode(0o644);
+            h.set_size(data.len() as u64);
+            tb.append_data(&mut h, "disk.img", &data[..]).unwrap();
+            tb.into_inner().unwrap();
+            assert!(extract(&arch, &d.join(format!("out{i}")), &mut |_| {}, &|| false).is_err(), "{i}");
+        }
         let _ = fs::remove_dir_all(&d);
     }
 
