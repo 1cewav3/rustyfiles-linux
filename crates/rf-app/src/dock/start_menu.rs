@@ -232,7 +232,8 @@ impl Render for MenuView {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    // (not all of it: gpui has a `test` of its own)
+    use super::{L, Menu, Rect};
 
     #[test]
     fn a_menu_stands_where_start_wanted_it_at_any_scale() {
