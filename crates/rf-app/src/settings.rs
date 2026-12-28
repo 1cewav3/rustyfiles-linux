@@ -71,6 +71,10 @@ impl SettingsExt for Settings {
         BACKDROP_KIND.store(match self.backdrop { BackdropPref::Mica => 0, BackdropPref::MicaAlt => 1, BackdropPref::Acrylic => 2, BackdropPref::Solid => 3, BackdropPref::Glass => 4 }, Ordering::Relaxed);
         HOME_RECENT_OWN_MENU.store(self.menu.home_recent_own_menu, Ordering::Relaxed);
         WINDOWS_PLACEHOLDER_ICONS.store(self.windows_placeholder_icons.as_u8(), Ordering::Relaxed);
+        rf_ui::set_icon_set(match self.interface_icons {
+            InterfaceIcons::Lucide => rf_ui::IconSet::Lucide,
+            InterfaceIcons::Hugeicons => rf_ui::IconSet::Hugeicons,
+        });
         SOLID_CLEARTYPE.store(self.solid_cleartype, Ordering::Relaxed);
         EXPLORER_METRICS.store(self.windows_file_explorer_theme && self.explorer_metrics, Ordering::Relaxed);
         COMPACT_MENUS.store(self.compact_menus, Ordering::Relaxed);

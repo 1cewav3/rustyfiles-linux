@@ -869,6 +869,16 @@ pub enum ExtractTaken {
     KeepBoth,
 }
 
+/// Whose drawings the icons of the interface are (not those of files and folders, which are [`IconThemePref`]'s).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum InterfaceIcons {
+    /// As it always was.
+    #[default]
+    Lucide,
+    Hugeicons,
+}
+
 /// Which answer of a copy's "already exists" question is the highlighted one in the operation's card (issue 4492: Keep both was the
 /// only one, and a click on it out of habit left an update that was meant to replace the old files undone).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -1709,6 +1719,8 @@ pub struct Settings {
     pub icon_theme: IconThemePref,
     /// Folder name of a freedesktop pack under `%APPDATA%\rustyfiles\icon-themes` (empty = none).
     pub icon_theme_pack: String,
+    /// The icons of the interface itself: buttons, menus, Settings.
+    pub interface_icons: InterfaceIcons,
     pub animations: AnimPref,
     /// How long the desktop selection rectangle fades after the button comes up, in ms (0 = gone at once).
     /// The default is KDE Kirigami's short duration, as Plasma's rubber band uses.
@@ -3161,6 +3173,7 @@ impl Default for Settings {
             show_scrollbar: true,
             scrollbar_always: false,
             icon_theme: IconThemePref::Windows,
+            interface_icons: InterfaceIcons::Lucide,
             icon_theme_pack: String::new(),
             animations: AnimPref::System,
             selection_fade_ms: default_selection_fade_ms(),

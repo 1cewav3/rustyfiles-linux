@@ -5497,6 +5497,20 @@ fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         },
         cx,
     )));
+    // whose drawings the interface's own icons are
+    v.push((ag(AppearanceGroup::Theme), card(
+        p,
+        L::LayoutGrid,
+        t!("Arayüz simgeleri"),
+        Some(t!("Düğmelerde, menülerde ve ayarlarda kullanılan çizimler. Dosya ve klasör simgeleri değişmez.")),
+        dropdown(
+            "interface-icons",
+            p,
+            s.interface_icons,
+            vec![(settings::InterfaceIcons::Lucide, t!("Lucide (varsayılan)").into()), (settings::InterfaceIcons::Hugeicons, "Hugeicons".into())],
+            |s, v| s.interface_icons = v,
+        ),
+    )));
     // the theme folder: colours and icons of the user's own (issues 93 and 94)
     let themes = crate::themes::list();
     let cur_theme = s.theme_folder.clone();

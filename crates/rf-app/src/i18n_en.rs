@@ -4556,6 +4556,10 @@ pub const EN: &[(&str, &str)] = &[
     // Auto-jump to active rustyfiles folder when Open / Save dialog opens (issue 5544)
     ("Aç / Kaydet penceresi açık rustyfiles klasöründe başlasın", "Start Open / Save dialogs in the active rustyfiles folder"),
     ("Açıkken pencere, son etkin rustyfiles sekmesinin klasöründe açılır; program için sabitlenmiş bir klasör varsa o öne geçer. Kaydet pencerelerindeki dosya adı korunur.", "When on, dialogs open in the last active rustyfiles tab's folder unless a folder is pinned for the app. Pre-filled file names in Save dialogs are preserved."),
+    // The interface's icon set
+    ("Arayüz simgeleri", "Interface icons"),
+    ("Düğmelerde, menülerde ve ayarlarda kullanılan çizimler. Dosya ve klasör simgeleri değişmez.", "The drawings used in buttons, menus and Settings. File and folder icons stay as they are."),
+    ("Lucide (varsayılan)", "Lucide (default)"),
     // Separate theme icon for empty folders (issue 3583)
     ("Boş klasörler için ayrı tema simgesi kullan", "Use a separate theme icon for empty folders"),
     ("Açıkken, seçili tema klasöründeki icons\\folder-empty simgesi boş yerel klasörlerde kullanılır.", "When on, the selected theme folder's icons\\folder-empty icon is used for empty local folders."),
