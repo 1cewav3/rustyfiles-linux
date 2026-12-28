@@ -688,7 +688,7 @@ fn own_name(stem: &str) -> Option<String> {
 fn windows_safe(comp: &str) -> String {
     let base = comp.split('.').next().unwrap_or("").trim_end_matches(' ').to_ascii_uppercase();
     let reserved = matches!(base.as_str(), "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$")
-        || ((base.starts_with("COM") || base.starts_with("LPT")) && base.len() == 4 && matches!(base.as_bytes()[3], b'1'..=b'9'))
+        || ((base.starts_with("COM") || base.starts_with("LPT")) && base.len() == 4 && matches!(base.as_bytes()[3], b'0'..=b'9'))
         || ((base.starts_with("COM") || base.starts_with("LPT")) && ["¹", "²", "³"].iter().any(|s| base[3..] == **s));
     if !reserved {
         return comp.to_string();
@@ -3230,6 +3230,8 @@ mod tests {
     fn device_names_keep_their_data() {
         assert_eq!(windows_safe("NUL"), "NUL_");
         assert_eq!(windows_safe("con.txt"), "con_.txt");
+        assert_eq!(windows_safe("COM0"), "COM0_");
+        assert_eq!(windows_safe("lpt0.txt"), "lpt0_.txt");
         assert_eq!(windows_safe("COM1.tar.gz"), "COM1_.tar.gz");
         assert_eq!(windows_safe("Console.txt"), "Console.txt");
         assert_eq!(windows_safe("COM10"), "COM10");
