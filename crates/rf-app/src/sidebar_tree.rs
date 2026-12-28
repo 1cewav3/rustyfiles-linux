@@ -1422,7 +1422,7 @@ impl Render for SidebarTree {
                     // (a wheel set to one screen at a time: a page is one notch, three levels)
                 };
                 // (taken here, or the sidebar would scroll up or down by it as well: seen in a test copy)
-                if dx.abs() > 0.01 && this.slide_by(-dx, cx) {
+                if dx.abs() > 0.01 && this.slide_by(crate::rtl::scrolled_along(dx, ev.modifiers.shift, gpui::layout_rtl()), cx) {
                     cx.stop_propagation();
                 }
             }))
