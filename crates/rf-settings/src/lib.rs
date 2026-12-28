@@ -1290,6 +1290,8 @@ pub struct Settings {
     pub sidebar_open: bool,
     /// The sidebar as a narrow strip of icons (drag it narrow to get there).
     pub sidebar_rail: bool,
+    /// The strip opens into the full sidebar, over the files, while the pointer rests on it.
+    pub sidebar_rail_opens_on_hover: bool,
     /// Pane widths (drag the pane edge to resize).
     pub sidebar_width: f32,
     /// Width used only while the Windows File Explorer look is enabled.
@@ -2993,6 +2995,7 @@ impl Default for Settings {
             dialog_auto_jump: false,
             sidebar_open: true,
             sidebar_rail: false,
+            sidebar_rail_opens_on_hover: true,
             sidebar_width: DEFAULT_SIDEBAR_WIDTH,
             sidebar_text_percent: 0,
             sidebar_icon_px: 16,

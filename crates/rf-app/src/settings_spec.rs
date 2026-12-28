@@ -322,6 +322,7 @@ pub(crate) const PLACEMENT: &[Place] = {
     p("bookmarks_bar_tab_height", Some(AppearanceBars), State),
     // 1.2 appearance/sidebar
     p("sidebar_rail", Some(AppearanceSidebar), Top),
+    p("sidebar_rail_opens_on_hover", Some(AppearanceSidebar), Top),
     p("sidebar_user_folders", Some(AppearanceSidebar), Top),
     p("sidebar_recent", Some(AppearanceSidebar), Top),
     p("history_excluded", Some(AppearanceSidebar), Top),
@@ -1332,6 +1333,7 @@ pub(crate) const LABELS: &[(&str, &str, Shown)] = &[
     ("sidebar_medium", "Kenar çubuğu satırları", Shown::Name),
     ("sidebar_network_drives_apart", "Ağ sürücüleri Ağ bölümünde", Shown::Switch),
     ("sidebar_rail", "Dar kenar çubuğu (yalnızca simgeler)", Shown::Switch),
+    ("sidebar_rail_opens_on_hover", "Dar kenar çubuğu üzerine gelince açılsın", Shown::Switch),
     ("sidebar_recycle_place", "Geri Dönüşüm Kutusu'nun yeri", Shown::Name),
     ("sidebar_text_percent", "Kenar çubuğunda yazı boyutu", Shown::Name),
     ("sidebar_tree", "Klasör ağacı", Shown::Switch),

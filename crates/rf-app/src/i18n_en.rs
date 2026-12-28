@@ -3663,6 +3663,8 @@ pub const EN: &[(&str, &str)] = &[
     ("Çıkarılabilir sürücüler", "Removable drives"),
     ("Ağ sürücüleri", "Network drives"),
     ("Dar kenar çubuğu (yalnızca simgeler)", "Narrow sidebar (icons only)"),
+    ("Dar kenar çubuğu üzerine gelince açılsın", "Narrow sidebar opens on hover"),
+    ("Kapalıyken simge şeridi dar kalır ve üzerine gelinen simgenin adı gösterilir. Aç / Kaydet penceresinde de geçerlidir.", "When off, the icon strip stays narrow, and pointing at an icon shows its name. The Open / Save window follows this too."),
     ("Açıkken kenar çubuğu dar bir simge şeridine dönüşür ve üstüne gelince açılır. Kenarını sürükleyerek de değiştirebilirsiniz.", "When on, collapses the sidebar into a narrow icon rail that slides out on hover. You can also drag its edge to switch."),
     // the shared crates' own texts (rf-archive, rf-win, rf-core), through their `tr` (issue 1225)
     ("Desteklenmeyen arşiv türü", "Unsupported archive type"),
