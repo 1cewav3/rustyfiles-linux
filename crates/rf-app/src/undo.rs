@@ -232,12 +232,12 @@ impl Drive {
     fn trouble(&self) -> Option<String> {
         // (no right to read it still means that it is there)
         if std::fs::metadata(&self.root).is_err_and(|e| e.kind() != std::io::ErrorKind::PermissionDenied) {
-            return Some(self.say(t!("{drive} is not connected. Nothing was changed. Connect it and try again."), true));
+            return Some(self.say(t!("{drive} bağlı değil. Hiçbir şey değiştirilmedi. Sürücüyü bağlayıp yeniden deneyin."), true));
         }
         let now = if self.serial == 0 { 0 } else { Drive::at(self.root.clone(), self.made).serial };
         let other = now != 0 && now != self.serial;
         // (by its letter: the name is the one of the drive that is not there)
-        other.then(|| self.say(t!("{drive} is another drive now. Nothing was changed. Connect the one that was there before and try again."), false))
+        other.then(|| self.say(t!("{drive} artık başka bir sürücü. Hiçbir şey değiştirilmedi. Önceki sürücüyü takıp yeniden deneyin."), false))
     }
 
     fn say(&self, text: &str, by_name: bool) -> String {
@@ -255,7 +255,7 @@ fn trouble(drives: Vec<Drive>) -> Option<String> {
     std::thread::spawn(move || asked.iter().try_for_each(|d| tx.send(d.trouble())));
     let end = Instant::now() + ANSWER;
     drives.iter().find_map(|d| {
-        let silent = |_| Some(d.say(t!("{drive} does not answer. Nothing was changed. Try again in a moment."), true));
+        let silent = |_| Some(d.say(t!("{drive} yanıt vermiyor. Hiçbir şey değiştirilmedi. Biraz sonra yeniden deneyin."), true));
         rx.recv_timeout(end.saturating_duration_since(Instant::now())).unwrap_or_else(silent)
     })
 }

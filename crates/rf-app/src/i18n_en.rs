@@ -4623,9 +4623,9 @@ pub const EN: &[(&str, &str)] = &[
     // an option on the command line that rustyfiles does not know (issue 5696)
     ("Bilinmeyen seçenek:", "Unknown option:"),
     // Undo or Redo of something on a drive that was taken out, or another one at its letter (undo.rs)
-    ("{drive} is not connected. Nothing was changed. Connect it and try again.", "{drive} is not connected. Nothing was changed. Connect it and try again."),
-    ("{drive} is another drive now. Nothing was changed. Connect the one that was there before and try again.", "{drive} is another drive now. Nothing was changed. Connect the one that was there before and try again."),
-    ("{drive} does not answer. Nothing was changed. Try again in a moment.", "{drive} does not answer. Nothing was changed. Try again in a moment."),
+    ("{drive} bağlı değil. Hiçbir şey değiştirilmedi. Sürücüyü bağlayıp yeniden deneyin.", "{drive} is not connected. Nothing was changed. Connect it and try again."),
+    ("{drive} artık başka bir sürücü. Hiçbir şey değiştirilmedi. Önceki sürücüyü takıp yeniden deneyin.", "{drive} is another drive now. Nothing was changed. Connect the one that was there before and try again."),
+    ("{drive} yanıt vermiyor. Hiçbir şey değiştirilmedi. Biraz sonra yeniden deneyin.", "{drive} does not answer. Nothing was changed. Try again in a moment."),
 ];
 
 
