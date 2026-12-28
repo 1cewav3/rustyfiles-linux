@@ -4022,14 +4022,21 @@ pub mod handover {
         });
     }
 
-    fn send(app: &str, message: &str, lim: &Limits) -> Option<bool> {
-        let mut s = UnixStream::connect(socket_path(app)).ok()?;
+    fn send(app: &str, message: &str, lim: &Limits) -> Option<bool> { request(app, message, lim).ok()? }
+
+    /// `Ok(None)`: the message went over and no answer came in time. The other one is slow (starting on a busy disk), not gone: a gone
+    /// one closes the connection, which is heard at once.
+    fn request(app: &str, message: &str, lim: &Limits) -> std::io::Result<Option<bool>> {
+        let mut s = UnixStream::connect(socket_path(app))?;
         let _ = s.set_write_timeout(Some(lim.connect));
         let _ = s.set_read_timeout(Some(lim.stall));
-        s.write_all(format!("{}\n", message.replace('\n', " ")).as_bytes()).ok()?;
+        s.write_all(format!("{}\n", message.replace('\n', " ")).as_bytes())?;
         let mut reply = String::new();
-        BufReader::new(&s).read_line(&mut reply).ok()?;
-        Some(reply.trim() == "ok")
+        match BufReader::new(&s).read_line(&mut reply) {
+            Ok(_) => Ok(Some(reply.trim() == "ok")),
+            Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => Ok(None),
+            Err(e) => Err(e),
+        }
     }
 
     /// Whether an upgrade put another file in place of the program this process runs. A package replaces the file and leaves the process
@@ -4055,26 +4062,32 @@ pub mod handover {
     pub fn acquire_in(app: &str, message: &str, lim: &Limits) -> Role {
         // A "no" is asked again for a moment: the running one may be between two states (a window closing, one being made). Going on
         // at once made a second rustyfiles with a window of its own, which then lived on in the background (issue 2).
-        let mut answer = send(app, message, lim);
+        let mut answer = request(app, message, lim);
         let mut tries = 0;
-        while answer == Some(false) && tries < 6 {
+        while matches!(answer, Ok(Some(false))) && tries < 6 {
             std::thread::sleep(Duration::from_millis(250));
             tries += 1;
-            answer = send(app, message, lim);
+            answer = request(app, message, lim);
         }
         match answer {
-            Some(true) => {
+            Ok(Some(true)) => {
                 trace(&format!("second: handed over (after {tries} retries)"));
                 std::thread::sleep(Duration::from_millis(150));
                 raise_running();
                 return Role::Forwarded;
             }
             // the running one is leaving: this one shows the folder itself (without the socket)
-            Some(false) => {
+            Ok(Some(false)) => {
                 trace("second: refused, showing it here");
                 return Role::Primary(InstanceGuard);
             }
-            None => trace("second: nobody answered, this one is the first"),
+            // the running one has the message and shows the folder when it gets to it, as on Windows: taking its socket over here
+            // left two processes, both with a window for the same folder
+            Ok(None) => {
+                trace("second: no answer in time, left to the running one");
+                return Role::Forwarded;
+            }
+            Err(_) => trace("second: nobody answered, this one is the first"),
         }
         // nobody answered: a socket left by a crash is taken over
         bind(app);
@@ -4119,6 +4132,23 @@ pub mod handover {
             let _ = child.kill();
             let _ = child.wait();
             let _ = std::fs::remove_dir_all(&dir);
+        }
+
+        #[test]
+        fn a_slow_first_instance_keeps_its_socket() {
+            let app = format!("rf-test-slow-{}", std::process::id());
+            let lim = Limits { connect: Duration::from_secs(1), stall: Duration::from_millis(200), exit_wait: Duration::from_secs(1) };
+            // it holds its socket and does not serve it yet: still starting
+            assert!(matches!(acquire_in(&app, "", &lim), Role::Primary(_)));
+            assert!(matches!(acquire_in(&app, "/tmp/some folder", &lim), Role::Forwarded));
+            // once it serves, the message is there
+            let (tx, rx) = std::sync::mpsc::channel();
+            serve_with(&app, &TEST_GATE, move |m, ack| {
+                let _ = tx.send(m);
+                ack.done();
+            });
+            assert_eq!(rx.recv_timeout(Duration::from_secs(2)).unwrap(), "/tmp/some folder");
+            let _ = std::fs::remove_file(socket_path(&app));
         }
 
         #[test]
