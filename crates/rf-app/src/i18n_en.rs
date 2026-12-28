@@ -3790,6 +3790,7 @@ pub const EN: &[(&str, &str)] = &[
     ("Bu dosya türü döndürülemez", "This file type can't be rotated"),
     ("Çok kareli (animasyonlu) resimler döndürülemez", "Multi-frame (animated) pictures can't be rotated"),
     ("Resim değiştirilemedi: {error}", "Couldn't change the picture: {error}"),
+    ("Resim başka bir programda açık. Dosya olduğu gibi bırakıldı", "The picture is open in another program. The file was left unchanged"),
     ("Geçersiz sürücü harfi", "Invalid drive letter"),
     ("{letter}: sürücüsü çıkarılabilir değil", "Drive {letter}: can't be ejected"),
     ("Uzak depolar okunamadı", "Couldn't read the remotes"),

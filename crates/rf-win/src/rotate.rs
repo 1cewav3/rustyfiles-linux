@@ -1,6 +1,6 @@
 //! Rotating images 90° like Files' "Rotate left / right".
 //!
-//! * JPEG (and other formats whose property handler accepts it): only the EXIF orientation
+//! * JPEG and HEIC: only the EXIF orientation
 //!   tag changes — lossless, instant, honored by Explorer, Photos, browsers and our own
 //!   thumbnails (they come from the shell).
 //! * PNG, BMP, TIFF, GIF (single frame): the pixels are rotated through WIC and written
@@ -56,20 +56,14 @@ pub fn rotate(path: &Path, clockwise: bool) -> anyhow::Result<()> {
     crate::fileops::refuse_look_alike(path)?;
     ensure_com();
     if uses_orientation_tag(path) {
-        match rotate_by_tag(path, clockwise) {
-            Ok(()) => return Ok(()),
-            // HEIC without a writable handler etc.: fall back to pixels (still lossless for
-            // nothing but the container's own codec; JPEG re-encoding is avoided below)
-            Err(e) if is_jpeg(path) => return Err(e),
-            Err(_) => {}
-        }
+        // WHY never the pixels when the tag cannot be written: both formats are lossy. A HEIC that another program had open was
+        // compressed anew, with less quality and without its other data, and put in place of the photo without a word.
+        return rotate_by_tag(path, clockwise).map_err(|e| {
+            let in_use = e.downcast_ref::<windows::core::Error>().is_some_and(|w| crate::fileops::in_use(w.code()));
+            if in_use { e.context(crate::tr::tr("Resim başka bir programda açık. Dosya olduğu gibi bırakıldı")) } else { e }
+        });
     }
     rotate_pixels(path, clockwise)
-}
-
-fn is_jpeg(p: &Path) -> bool {
-    let e = p.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
-    matches!(e.as_str(), "jpg" | "jpeg" | "jfif" | "jpe")
 }
 
 fn rotate_by_tag(path: &Path, clockwise: bool) -> anyhow::Result<()> {
@@ -210,6 +204,24 @@ mod tests {
         rotate(&p, false).unwrap();
         rotate(&p, false).unwrap();
         assert_eq!(orient(), 8);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A program that only reads a photo, and lets others delete it, keeps the tag from being written but not the file from being
+    /// replaced. (The content is a BMP: Windows decodes by content, and no HEIC codec is needed to see that nothing is written anew.)
+    #[test]
+    fn a_heic_in_use_is_left_alone() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = std::env::temp_dir().join(format!("rf-rotate-heic-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("t.heic");
+        image::RgbImage::new(3, 2).save_with_format(&p, image::ImageFormat::Bmp).unwrap();
+        let was = std::fs::read(&p).unwrap();
+        // (5: others may read and delete)
+        let held = std::fs::File::options().read(true).share_mode(5).open(&p).unwrap();
+        assert!(rotate(&p, true).is_err());
+        drop(held);
+        assert!(std::fs::read(&p).unwrap() == was);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
