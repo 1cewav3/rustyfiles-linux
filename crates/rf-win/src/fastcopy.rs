@@ -1781,14 +1781,17 @@ fn check(kind: Transfer, pairs: &[(PathBuf, PathBuf)], mode: Verify, tracker: &T
 
 /// Copies allow for a drive rounding dates to two seconds. Before deleting a move's original,
 /// even a difference of one second can be an edit, so let the bytes decide as for other dates.
+/// (exFAT keeps a date to 10 ms: without that much slack a move to a stick read every file on it once more)
 fn same_meta(kind: Transfer, a: &Path, b: &Path) -> bool {
     let (Ok(ma), Ok(mb)) = (std::fs::metadata(exact(a)), std::fs::metadata(exact(b))) else { return false };
     if ma.len() != mb.len() {
         return false;
     }
     match (ma.modified(), mb.modified()) {
-        (Ok(x), Ok(y)) if kind == Transfer::Move => x == y,
-        (Ok(x), Ok(y)) => x.duration_since(y).or_else(|_| y.duration_since(x)).is_ok_and(|d| d <= Duration::from_secs(2)),
+        (Ok(x), Ok(y)) => {
+            let slack = if kind == Transfer::Move { Duration::from_millis(10) } else { Duration::from_secs(2) };
+            x.duration_since(y).or_else(|_| y.duration_since(x)).is_ok_and(|d| d <= slack)
+        }
         _ => false,
     }
 }
@@ -2801,6 +2804,7 @@ mod tests {
             save_later(&dir.join("copy.txt"), b"new!");
             save_later(&dir.join("rounded.txt"), b"old!");
             assert!(same_meta(Transfer::Copy, &sources[2], &dir.join("rounded.txt")));
+            assert!(!same_meta(Transfer::Move, &sources[2], &dir.join("rounded.txt")));
             let result = finish(Transfer::Move, &sources, &dir, &t, out);
             if let Some(j) = jr { j.close(); }
             assert!(sources[0].exists() && sources[1].exists(), "{mode:?}: {result:?}");
