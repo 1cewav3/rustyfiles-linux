@@ -15894,6 +15894,8 @@ mod earlier_column_tests {
     /// Discussion 7342: a Save window in the columns saves in the folder that was clicked, not in one the list selected by itself.
     #[test]
     fn the_columns_save_in_the_folder_that_was_picked() {
+        use super::picked_column;
+        use std::path::PathBuf;
         let folder = (PathBuf::from(r"C:\a\b"), true);
         let file = (PathBuf::from(r"C:\a\x.txt"), false);
         assert_eq!(picked_column(true, false, std::slice::from_ref(&folder)), Some(folder.0.clone()));
