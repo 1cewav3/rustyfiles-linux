@@ -139,6 +139,32 @@ pub fn heal_menu_entry(exe: &str, label: &str, classes_root: &str) -> bool {
     add_menu_entry(exe, label, classes_root).is_ok()
 }
 
+/// Where Explorer notes, for each session, which of its windows starts a program for the taskbar without asking the registry.
+const SESSION_INFO: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\SessionInfo";
+
+/// Makes the File Explorer icon on Windows' taskbar open rustyfiles too. True when something had to be taken away.
+///
+/// WHY: Windows 11 26H2 hands a left click on that icon straight to a window of Explorer's, whose handle it writes here when it
+/// starts, so our registration for folders was passed by; a middle click and Win+E were not (issue 7365). Without the value the click
+/// goes the ordinary way. As measured there: Explorer keeps opening windows ahead, nothing else on the taskbar changes, and the value
+/// comes back only with a new Explorer, so this is asked again from time to time while we are the default file manager. Nothing has to
+/// be put back: the next Explorer writes its own.
+pub fn take_taskbar_icon() -> bool {
+    let mut session = 0u32;
+    // SAFETY: `session` is a valid out-pointer.
+    let known = unsafe { windows::Win32::System::RemoteDesktop::ProcessIdToSessionId(std::process::id(), &mut session) }.is_ok();
+    known && take_direct_launch(&format!(r"{SESSION_INFO}\{session}\DirectLaunchHandlers"))
+}
+
+fn take_direct_launch(handlers: &str) -> bool {
+    const EXPLORER: &str = "microsoft.windows.explorer";
+    // (looked at first: this is asked every few seconds, and nearly always there is nothing to do)
+    if CURRENT_USER.open(handlers).and_then(|k| k.get_type(EXPLORER)).is_err() {
+        return false;
+    }
+    CURRENT_USER.options().write().open(handlers).and_then(|k| k.remove_value(EXPLORER)).is_ok()
+}
+
 /// Registers rustyfiles as an app that opens archives (Default Programs capabilities): it
 /// can then be picked in Settings → Default apps or "Open with → Always". Changes no default.
 pub fn register_app(exe: &str, classes_root: &str) -> anyhow::Result<()> {
@@ -462,6 +488,21 @@ mod tests {
         assert!(!menu_entry_on(&root) && base.open(format!(r"Directory\Background\shell\{MENU_VERB}")).is_err());
         assert_eq!(verb_command(&root, r"Directory\shell\theirs").as_deref(), Some("x.exe"));
         let _ = CURRENT_USER.remove_tree(root.trim_end_matches(r"\Classes"));
+    }
+
+    /// Issue 7365: Explorer's own way for its taskbar icon goes, another program's stays, and a second look finds nothing to do.
+    #[test]
+    fn explorers_direct_launch_goes_and_nothing_else_with_it() {
+        let key = format!(r"Software\rustyfiles-test-direct-{}", std::process::id());
+        assert!(!take_direct_launch(&key), "a Windows without it");
+        let k = CURRENT_USER.create(&key).unwrap();
+        k.set_u32("microsoft.windows.explorer", 65876).unwrap();
+        k.set_u32("other.app", 7).unwrap();
+        assert!(take_direct_launch(&key));
+        assert!(k.get_u32("microsoft.windows.explorer").is_err());
+        assert_eq!(k.get_u32("other.app").unwrap(), 7);
+        assert!(!take_direct_launch(&key));
+        let _ = CURRENT_USER.remove_tree(&key);
     }
 
     /// Issue (Discord, 2026-11-29): another file manager's `Directory\shell\open` is seen, taken over with a backup, and given back.
