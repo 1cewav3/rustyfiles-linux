@@ -536,10 +536,18 @@ pub fn popup(cx: &App, owner_glass: bool, explorer: bool) -> Popup {
     let choice = cx.global::<rf_ui::Theme>().material;
     let surface = choice.resolve(owner_glass, explorer, crate::settings::materials_available(),
         cfg!(windows) && crate::settings::glass_available());
-    match surface {
+    let surface = match surface {
         Popup::Mica | Popup::MicaAlt | Popup::Acrylic if black_popups() => Popup::Plain,
         _ => surface,
-    }
+    };
+    framed_before_windows_11(surface, cfg!(windows), rf_win::osver::build())
+}
+
+/// The plain popup leaves its edge to Windows. Windows 11 draws one and rounds it; Windows 10 draws neither an edge nor a shadow
+/// around a popup, and a white menu over a white list could not be told from it, nor a black one over black (issue 7307). There the
+/// popup is the card, which draws its own edge.
+fn framed_before_windows_11(surface: Popup, windows: bool, build: u32) -> Popup {
+    if windows && build < 22000 && surface == Popup::Plain { Popup::Card } else { surface }
 }
 
 fn caption_labels() -> Labels {
@@ -811,7 +819,16 @@ pub fn command_bar_h(explorer: bool) -> f32 {
 
 #[cfg(test)]
 mod tests {
-    use super::{Palette, apply_explorer_light, contrast, glass_bar_wash, glass_washes, hex, needs_own_ground, properties_acrylic_for, readable_accent, selected_item_at, solid_window_bg, window_glass_for};
+    use super::{Palette, apply_explorer_light, contrast, framed_before_windows_11, glass_bar_wash, glass_washes, hex, needs_own_ground, properties_acrylic_for, readable_accent, selected_item_at, solid_window_bg, window_glass_for};
+
+    #[test]
+    fn a_plain_menu_has_an_edge_of_its_own_on_windows_10() {
+        use rf_ui::look::Popup;
+        assert_eq!(framed_before_windows_11(Popup::Plain, true, 19045), Popup::Card);
+        assert_eq!(framed_before_windows_11(Popup::Plain, true, 22631), Popup::Plain);
+        assert_eq!(framed_before_windows_11(Popup::Plain, false, 0), Popup::Plain, "elsewhere than Windows nothing changes");
+        assert_eq!(framed_before_windows_11(Popup::Glass, true, 19045), Popup::Glass);
+    }
 
     #[test]
     fn caption_names_follow_language_changes_in_an_open_window() {
