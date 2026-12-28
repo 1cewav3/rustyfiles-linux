@@ -1660,15 +1660,15 @@ pub(crate) fn reread_touched(touched: &rf_core::touched::Touched, cx: &mut App) 
     let dirs = touched.remote_dirs();
     for (_, ws) in list {
         let Some(ws) = ws.upgrade() else { continue };
-        let (views, tree) = {
+        let (views, trees) = {
             let w = ws.read(cx);
             let views: Vec<Entity<FolderView>> = w.tabs.iter().flat_map(|t| std::iter::once(t.left.clone()).chain(t.right.clone())).collect();
-            (views, w.side_tree.view())
+            (views, w.side_tree.views())
         };
         for v in views {
             v.update(cx, |v, cx| v.reread_touched(touched, cx));
         }
-        if let Some(tree) = tree {
+        for tree in trees {
             tree.update(cx, |t, cx| {
                 t.reread(&dirs, cx);
                 t.look_into_again(&all, cx);
@@ -5997,7 +5997,7 @@ impl Workspace {
                 v.update(cx, |v, cx| v.navigate(Location::Path(parent), cx));
             }
         }
-        if let Some(tree) = self.side_tree.view() {
+        for tree in self.side_tree.views() {
             tree.update(cx, |t, cx| t.release_paths(paths, cx));
         }
     }
@@ -6031,7 +6031,7 @@ impl Workspace {
         }
         self.close_quick_look(cx);
         // the sidebar's folder tree lets go of the drive's open folders too: their watchers kept it "in use" (issue 1212)
-        if let Some(tree) = self.side_tree.view() {
+        for tree in self.side_tree.views() {
             tree.update(cx, |t, cx| t.release_drive(letter, cx));
         }
         self.preview.update(cx, |pv, cx| pv.release_drive(letter, cx));
@@ -8939,9 +8939,12 @@ impl Workspace {
             ));
         }
         // the folder tree's open folders, all closed at once (issue 790)
-        if let Some(tree) = self.side_tree.view().filter(|t| t.read(cx).any_open()) {
+        let open_trees: Vec<_> = self.side_tree.views().into_iter().filter(|t| t.read(cx).any_open()).collect();
+        if !open_trees.is_empty() {
             items.push(Item::action(t!("Tüm klasörleri daralt"), MenuIcon::Lucide(L::ChevronsDownUp), move |_, cx| {
-                tree.update(cx, |t, cx| t.collapse_all(cx));
+                for tree in &open_trees {
+                    tree.update(cx, |t, cx| t.collapse_all(cx));
+                }
             }));
         }
         items.extend([
@@ -11184,6 +11187,8 @@ impl Workspace {
             .min_h(px(row_h))
             .when(windows_theme, |d| d.pl(if rail { px(8.) } else { px(24.) }).pr(if pin_at_edge { px(pin_gap) } else { px(8.) }))
             .when(!windows_theme, |d| d.px_2())
+            // (room for the arrow that opens a pinned folder in place, as wide as in the folder tree)
+            .when(pin_row && !from_rail && cx.global::<crate::settings::Settings>().sidebar_pins_tree, |d| d.pl(px(28.)))
             .when(from_rail, |d| d.pl(px(rail_peek_icon_pad(windows_theme, icon_px, crate::settings::text_rem()))))
             .when(!compact && !medium, |d| d.py_1())
             .when(medium, |d| d.py(px(2.)))
@@ -11719,7 +11724,12 @@ impl Workspace {
         // line shows where a dropped folder goes (`pin_insert`), so the header no longer turns into a "drop here to pin" row while
         // files are dragged. (That row first stood under the pins and pushed everything below it down, issue 301; then the header said
         // it itself.)
-        let pins_folded = folded("pinned");
+        // With `sidebar_pins_tree` the pins open in place and always show: no heading to fold them with. (The heading stays while it is
+        // the projects' button, and while nothing is pinned, as the place to drop the first folder on. Not in the sidebar that comes
+        // out of the rail, where no icon may move, issue 5330.)
+        let pins_tree = !rail_layout && cx.global::<crate::settings::Settings>().sidebar_pins_tree;
+        let pins_heading = !pins_tree || pinned.is_empty() || cx.global::<crate::settings::Settings>().projects_on;
+        let pins_folded = pins_heading && folded("pinned");
         let pin_heading = if cx.global::<crate::settings::Settings>().projects_on && !rail {
             self.project_heading(header(""), p, cx)
         } else {
@@ -11731,7 +11741,7 @@ impl Workspace {
         let pinned = if pins_folded { Vec::new() } else { pinned };
         let first_pin = pinned.first().map(|f| f.path.clone());
         let none_pinned = first_pin.is_none();
-        head = head.child(
+        head = head.when(pins_heading, |head| head.child(
             div()
                 .id("sb-pin-header")
                 .flex_shrink_0()
@@ -11754,7 +11764,7 @@ impl Workspace {
                     Some(first) => this.pin_dropped_at(paths, &first, false, cx),
                     None => this.pin_dropped(paths, cx),
                 })),
-        );
+        ));
         let accent = p.accent;
         let (hd_top, recycle_place, recycle_shown, recycle_position) = {
             let s = cx.global::<crate::settings::Settings>();
@@ -11769,6 +11779,13 @@ impl Workspace {
         // the open folder is already a selected row of the sidebar (a pinned folder or a drive): the tree draws no second selection
         let network = self.places.read(cx).network.clone();
         let mut shown_elsewhere = pinned.iter().any(|f| network_pin::is_at(&f.path, &cur, &network));
+        let pin_row_h = sidebar_row_height(sidebar_row_base_height(metrics, explorer_look, rail, rail_peek), compact, medium, extra_compact);
+        // (or a folder inside one of them, in the tree the pin opens to)
+        let in_pin_tree = pins_tree && {
+            let rows: Vec<PathBuf> = pinned.iter().map(|f| f.path.clone()).collect();
+            self.sync_pin_trees(&rows, &cur, cx)
+        };
+        shown_elsewhere |= in_pin_tree;
         let labels = {
             // a pin shows its own folder name or the name from desktop.ini and only a built in title is translated
             // (the cache only: the places reading filled it on a worker)
@@ -11787,6 +11804,7 @@ impl Workspace {
             let drag = PinDrag { ix: i, path: f.path.clone(), title: title.clone().into() };
             let target_path = f.path.clone();
             let recycle_target = f.path.clone();
+            let (arrow, branch) = if pins_tree { self.pin_tree(&f.path, pin_row_h, p, cx) } else { None }.unzip();
             let item = self.sidebar_item(("sb-pin", i).into(), f.icon, p.accent, title, loc, active, true, None, p, cx, crate::icon_theme::FOLDER_NAMES);
             // drag a pin onto another to reorder
             head = head.child(
@@ -11806,8 +11824,12 @@ impl Workspace {
                     // a bookmark dropped on a pin is pinned too
                     .drag_over::<bookmarks_bar::BookmarkDrag>(move |s, _, _, _| s.border_t_2().border_color(accent))
                     .on_drop(cx.listener(|this, d: &bookmarks_bar::BookmarkDrag, _, cx| this.pin_bookmark(d, cx)))
-                    .child(item),
+                    .relative()
+                    .child(item)
+                    .children(arrow),
             );
+            // (beside the pin's box and not in it: a drag of a folder in the branch is not a drag of the pin)
+            head = head.children(branch.flatten().map(|b| div().id(("sb-pin-tree", i)).w_full().flex_shrink_0().child(b)));
         }
         // HyperDownload, when the user pinned it: right under the pinned folders
         if hd_top {
@@ -11872,7 +11894,7 @@ impl Workspace {
             for (i, name) in crate::places::pin_labels(&named).into_iter().enumerate() {
                 let loc = Location::Path(list[i].clone());
                 // (the folder tree marks the open folder itself)
-                let active = cur == loc && !self.shows_tree(rail);
+                let active = cur == loc && !self.shows_tree(rail) && !in_pin_tree;
                 // (nobody pinned these, so the name alone may not say which folder it is)
                 let tip: SharedString = list[i].to_string_lossy().into_owned().into();
                 head = head.child(
@@ -11884,7 +11906,8 @@ impl Workspace {
             }
         }
         // (in the sidebar that comes out of the rail they scroll with the list, as on the rail: no icon moves, issue 5330)
-        let pins_apart = self.shows_tree(rail) && !explorer_look && !rail_peek;
+        // (pins that open in place are a tree themselves and need the whole sidebar's height)
+        let pins_apart = self.shows_tree(rail) && !explorer_look && !rail_peek && !pins_tree;
         // (not on the rail: there every section after the pins starts with a line of its own, its heading, and this one made two
         // lines between the pins and the drives; Discord thread 1583420830069690378, the Open / Save dialog's sidebar)
         if explorer_look && !pins_apart && !rail_layout {
