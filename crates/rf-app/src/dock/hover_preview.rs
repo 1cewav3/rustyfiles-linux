@@ -518,6 +518,10 @@ fn look_once(generation: u64, cx: &mut App) -> bool {
             let mut glasses = vec![axes(glass)];
             glasses.extend([host::Kind::Left, host::Kind::Right].into_iter().filter_map(|kind| host::current_glass_rect(kind, cx)).map(|r| axes(r)));
             preview::pointer_away(pointer, axes(rect), &glasses, scale, host::size_on(host::active(cx), cx))
+                // The hit region includes the narrow strips below the icons, even when the
+                // glass floats above the screen edge. Only keep a strip the island owns.
+                && !cx.try_global::<PreviewHost>().and_then(|h| h.info.as_ref())
+                    .is_some_and(|i| rf_win::dock::hit::pointer_over_window(i.glass.borrow().hwnd()) == Some(true))
         }
     {
         feed(Input::Icon(None), cx);
