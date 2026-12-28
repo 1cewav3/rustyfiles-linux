@@ -4351,6 +4351,10 @@ impl FolderView {
             self.ask_overlays(cx);
         }
         let index = *self.overlays.as_ref()?.get(&*self.entries.get(ei as usize)?.name)?;
+        // (Windows' own shortcut arrow comes this way for `.lnk` files: issue 4507)
+        if crate::settings::shortcut_arrows_hidden() && rf_win::overlays::is_shortcut_arrow(index) {
+            return None;
+        }
         let device = ((f32::from(overlay_box(size)) * 2.0) as u32).max(32);
         self.images.update(cx, |c, cx| c.overlay(index, device, cx))
     }
