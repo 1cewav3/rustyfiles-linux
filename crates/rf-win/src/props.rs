@@ -221,7 +221,7 @@ pub fn media_props(path: &Path) -> Vec<(&'static str, String)> {
         if let Some(v) = property(&key) {
             out.push((label, v));
         }
-        if key == PKEY_Photo_CameraModel && rf_convert::is_picture(&ext) {
+        if key == PKEY_Photo_CameraModel && (rf_convert::is_picture(&ext) || ext == "hif") {
             // A handler may expose exposure data even when the camera model is absent.
             let focal = property(&PKEY_Photo_FocalLength);
             for (label, field) in [
