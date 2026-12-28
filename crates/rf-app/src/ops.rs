@@ -510,45 +510,46 @@ fn flatten(dir: &std::path::Path, t: &fileops::Tracker, rec: &mut Flattened) -> 
 
 /// Undo of a flatten: the folders come back, every file goes back to where it was. A file
 /// that is gone, or whose old place is taken by a new one, is left alone (and reported).
-pub(crate) fn unflatten(rec: &Flattened) -> anyhow::Result<bool> {
+/// Keep only what came back. Otherwise Redo could take that new file or a folder it did not make.
+pub(crate) fn unflatten(rec: &mut Flattened) -> anyhow::Result<bool> {
     // shallowest first (create_dir_all would manage anyway; this keeps it obvious)
-    let mut dirs = rec.removed.clone();
+    let moves = std::mem::take(&mut rec.moves);
+    let mut dirs = std::mem::take(&mut rec.removed);
     dirs.sort_by_key(|d| d.components().count());
-    for d in &dirs {
-        std::fs::create_dir_all(exact(d))?;
+    for d in dirs {
+        match std::fs::create_dir(exact(&d)) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && exact(&d).is_dir() => continue,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => std::fs::create_dir_all(exact(&d))?,
+            Err(e) => return Err(e.into()),
+        }
+        rec.removed.push(d);
     }
-    let mut failed = 0usize;
-    for (old, new) in rec.moves.iter().rev() {
-        let (old, new) = (exact(old), exact(new));
-        if std::fs::symlink_metadata(&old).is_ok() || std::fs::symlink_metadata(&new).is_err() {
-            failed += 1;
+    let total = moves.len();
+    for (old, new) in moves.into_iter().rev() {
+        if std::fs::symlink_metadata(exact(&new)).is_err() {
             continue;
         }
-        if let Some(parent) = old.parent() {
+        if let Some(parent) = exact(&old).parent() {
             let _ = std::fs::create_dir_all(parent);
         }
-        if std::fs::rename(new, old).is_err() {
-            failed += 1;
+        if fileops::rename_no_replace(&new, &old).is_ok() {
+            rec.moves.push((old, new));
         }
     }
+    rec.moves.reverse();
+    let failed = total - rec.moves.len();
     anyhow::ensure!(failed == 0, "{failed} {}", t!("dosya eski yerine taşınamadı"));
     Ok(true)
 }
 
 /// Redo of a flatten: the same moves again, then the same folders removed (if still empty).
-pub(crate) fn reflatten(rec: &Flattened) -> anyhow::Result<bool> {
-    let mut failed = 0usize;
-    for (old, new) in &rec.moves {
-        let (old, new) = (exact(old), exact(new));
-        if new.exists() || !old.exists() || std::fs::rename(old, new).is_err() {
-            failed += 1;
-        }
-    }
-    let mut dirs = rec.removed.clone();
-    dirs.sort_by_key(|d| std::cmp::Reverse(d.components().count()));
-    for d in dirs {
-        let _ = std::fs::remove_dir(exact(&d));
-    }
+pub(crate) fn reflatten(rec: &mut Flattened) -> anyhow::Result<bool> {
+    let total = rec.moves.len();
+    rec.moves.retain(|(old, new)| fileops::rename_no_replace(old, new).is_ok());
+    rec.removed.sort_by_key(|d| std::cmp::Reverse(d.components().count()));
+    rec.removed.retain(|d| std::fs::remove_dir(exact(d)).is_ok());
+    let failed = total - rec.moves.len();
     anyhow::ensure!(failed == 0, "{failed} {}", t!("dosya taşınamadı"));
     Ok(true)
 }
@@ -2984,10 +2985,10 @@ mod tests {
         pause.store(false, Ordering::Relaxed);
         assert_eq!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), 1);
         cancel.store(true, Ordering::Relaxed);
-        let rec = work.join().unwrap();
+        let mut rec = work.join().unwrap();
         assert_eq!(rec.moves.len(), 1);
         assert!(rec.removed.is_empty());
-        assert!(unflatten(&rec).unwrap());
+        assert!(unflatten(&mut rec).unwrap());
         assert_eq!(listing(&root), before);
         std::fs::remove_dir_all(root).unwrap();
     }
@@ -3009,7 +3010,7 @@ mod tests {
         assert!(flatten(&root, &t, &mut rec).unwrap());
         assert_eq!(listing(&root).len(), 2, "both files and no folder");
         assert!(root.join("dot.txt").is_file() && root.join("plain.txt").is_file());
-        assert!(unflatten(&rec).unwrap());
+        assert!(unflatten(&mut rec).unwrap());
         assert!(files.iter().all(|f| f.is_file()));
         std::fs::remove_dir_all(&verbatim).unwrap();
     }
@@ -3032,17 +3033,51 @@ mod tests {
         assert_eq!(rec.moves.len(), 3);
         assert_eq!(rec.removed.len(), 4); // Gün1, Gün1/derin, Gün2, bos
 
-        assert!(unflatten(&rec).unwrap());
+        assert!(unflatten(&mut rec).unwrap());
         assert_eq!(listing(&root), before); // folders (also the empty one) and files back
 
-        assert!(reflatten(&rec).unwrap());
+        assert!(reflatten(&mut rec).unwrap());
         assert_eq!(listing(&root), flat);
 
         // a file deleted after flattening: the rest still goes back, the miss is reported
         std::fs::remove_file(root.join("b.mp4")).unwrap();
-        assert!(unflatten(&rec).is_err());
+        assert!(unflatten(&mut rec).is_err());
         assert!(root.join("Gün1/derin/a.mp4").exists() && root.join("Gün1/a.mp4").exists());
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn flatten_undo_and_redo_leave_replacements_at_skipped_names() {
+        let root = std::env::temp_dir().join(format!("rf-flatten-skip-{}", std::process::id()));
+        let sub = root.join("sub");
+        let empty = root.join("empty");
+        std::fs::create_dir_all(&sub).unwrap();
+        std::fs::create_dir(&empty).unwrap();
+        for name in ["a", "b", "c"] {
+            std::fs::write(sub.join(name), name).unwrap();
+        }
+        let t = fileops::Tracker::new(Box::new(|_, _, _| {}), Default::default());
+        let mut rec = Flattened::default();
+        assert!(flatten(&root, &t, &mut rec).unwrap());
+
+        std::fs::create_dir(&sub).unwrap();
+        std::fs::create_dir(&empty).unwrap();
+        std::fs::rename(root.join("b"), root.join("aside")).unwrap();
+        std::fs::write(sub.join("b"), b"new b").unwrap();
+        assert!(unflatten(&mut rec).is_err());
+        assert_eq!(rec.moves.len(), 2);
+        assert!(rec.removed.is_empty());
+
+        std::fs::write(root.join("c"), b"new c").unwrap();
+        assert!(reflatten(&mut rec).is_err());
+        assert!(empty.is_dir());
+        assert_eq!(std::fs::read(sub.join("b")).unwrap(), b"new b");
+        assert_eq!(std::fs::read(root.join("a")).unwrap(), b"a");
+        std::fs::rename(sub.join("c"), root.join("saved")).unwrap();
+        assert!(unflatten(&mut rec).unwrap());
+        assert_eq!(std::fs::read(root.join("c")).unwrap(), b"new c");
+        assert_eq!(std::fs::read(sub.join("a")).unwrap(), b"a");
+        std::fs::remove_dir_all(root).unwrap();
     }
 }
 
