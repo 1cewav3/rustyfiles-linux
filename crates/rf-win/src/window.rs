@@ -300,6 +300,30 @@ pub fn set_cloaked(hwnd: isize, cloaked: bool) {
     }
 }
 
+/// Shows a panel that has something new to show at `r`, cloaked, and has it drawn at once, so that what it showed last time never comes
+/// up: a hidden window is not drawn. The caller waits for [`wait_until_composed`] and takes the cloak off ([`set_cloaked`]). A
+/// click-through panel (`WS_EX_TRANSPARENT`) is not one while it draws. WHY: Windows sends such a window no `WM_PAINT`, not even for
+/// `RDW_UPDATENOW`, as long as a window of this thread under it waits to be drawn, and the window a tab is dragged in always does.
+/// The window draws inside this call, so not while the app is borrowed.
+pub fn draw_cloaked_at(hwnd: isize, r: crate::dock::layout::Rect) {
+    use windows::Win32::Graphics::Gdi::{RDW_INVALIDATE, RDW_UPDATENOW, RedrawWindow};
+    use windows::Win32::UI::WindowsAndMessaging::{SetWindowLongPtrW, WS_EX_TRANSPARENT};
+    set_cloaked(hwnd, true);
+    crate::dock::panel::show_at(hwnd, r);
+    let h = HWND(hwnd as *mut _);
+    unsafe {
+        let ex = GetWindowLongPtrW(h, GWL_EXSTYLE);
+        SetWindowLongPtrW(h, GWL_EXSTYLE, ex & !(WS_EX_TRANSPARENT.0 as isize));
+        let _ = RedrawWindow(Some(h), None, None, RDW_INVALIDATE | RDW_UPDATENOW);
+        SetWindowLongPtrW(h, GWL_EXSTYLE, ex);
+    }
+}
+
+/// Waits until DWM has put the screen together with everything drawn before the call: at most about a refresh. Not on the interface thread.
+pub fn wait_until_composed() {
+    crate::dock::band_backdrop::wait_vsync();
+}
+
 /// Gives a window the system's own corners back (`DWMWCP_DEFAULT`: what Windows rounds every window to). The Acrylic material asks
 /// for small corners on the way (right for a popup); a main window with Acrylic got them too and looked squarer than the other
 /// windows (issue 385). Ignored before Windows 11.
@@ -896,6 +920,59 @@ mod hide_tests {
             assert!(!visible, "window must be hidden immediately");
             assert_eq!((moves, sizes), (0, 0), "hide must not synchronously dispatch WM_MOVE or WM_SIZE");
         }
+    }
+}
+
+#[cfg(test)]
+mod draw_cloaked_tests {
+    use std::sync::atomic::{AtomicIsize, Ordering};
+    use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+    use windows::Win32::Graphics::Gdi::{InvalidateRect, ValidateRect};
+    use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, DefWindowProcW, DestroyWindow, GWL_EXSTYLE, GetWindowLongPtrW, RegisterClassW, SW_SHOWNOACTIVATE, ShowWindow, WINDOW_EX_STYLE,
+        WM_PAINT, WNDCLASSW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT, WS_POPUP,
+    };
+    use windows::core::w;
+
+    static PAINTED: AtomicIsize = AtomicIsize::new(0);
+
+    unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+        if msg == WM_PAINT {
+            PAINTED.store(hwnd.0 as isize, Ordering::SeqCst);
+        }
+        unsafe { DefWindowProcW(hwnd, msg, wp, lp) }
+    }
+
+    /// The label of a dragged tab: click-through, over a window that waits to be drawn the whole time.
+    #[test]
+    fn a_click_through_panel_is_drawn_at_once_while_the_window_under_it_waits() {
+        let inst = unsafe { GetModuleHandleW(None) }.unwrap();
+        let class = w!("rustyfiles-draw-cloaked-test");
+        let wc = WNDCLASSW { lpfnWndProc: Some(wndproc), hInstance: inst.into(), lpszClassName: class, ..Default::default() };
+        // (off every screen: nobody sees them)
+        let window = |more: WINDOW_EX_STYLE| unsafe {
+            let ex = WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | more;
+            CreateWindowExW(ex, class, w!(""), WS_POPUP, -30000, -30000, 60, 40, None, None, Some(inst.into()), None).unwrap()
+        };
+        unsafe { RegisterClassW(&wc) };
+        let under = window(WINDOW_EX_STYLE(0));
+        let label = window(WS_EX_TRANSPARENT);
+        unsafe {
+            let _ = ShowWindow(under, SW_SHOWNOACTIVATE);
+            let _ = ValidateRect(Some(under), None);
+            let _ = InvalidateRect(Some(under), None, false);
+        }
+        PAINTED.store(0, Ordering::SeqCst);
+        super::draw_cloaked_at(label.0 as isize, crate::dock::layout::Rect::new(-30000, -30000, -29940, -29960));
+        let painted = PAINTED.load(Ordering::SeqCst);
+        let ex = unsafe { GetWindowLongPtrW(label, GWL_EXSTYLE) } as u32;
+        unsafe {
+            let _ = DestroyWindow(label);
+            let _ = DestroyWindow(under);
+        }
+        assert_eq!(painted, label.0 as isize, "the label was drawn inside the call");
+        assert_ne!(ex & WS_EX_TRANSPARENT.0, 0, "clicks still go through it afterwards");
     }
 }
 
