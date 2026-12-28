@@ -14036,7 +14036,7 @@ impl FolderView {
                     .on_click(cx.listener(move |this, _, _, cx| this.navigate(Location::Tag(id), cx)))
                     .on_mouse_down(MouseButton::Right, move |_: &MouseDownEvent, window, cx| {
                         cx.stop_propagation();
-                        if let Some(items) = crate::tags::sidebar_menu(id, &cx.global::<crate::tags::Tags>().0) {
+                        if let Some(items) = crate::tags::place_menu(id, cx) {
                             crate::fluent_menu::show_context(crate::fluent_menu::Menu { quick: Vec::new(), items }, window.mouse_position(), window, cx);
                         }
                     }),
