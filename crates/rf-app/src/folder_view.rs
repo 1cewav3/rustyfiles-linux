@@ -2475,6 +2475,10 @@ pub struct FolderView {
     place_back: Option<(PathBuf, Pixels)>,
     /// Folder activated in Column view by clicking its empty space: skip the automatic selection of item 0 once it loads (issue 857).
     col_no_autoselect: Option<PathBuf>,
+    /// What is selected was selected by the list itself (the first item of a folder that was entered, or the one under the pointer),
+    /// not by a press or a key: a Save window does not take it for the folder to save in ([`Self::save_dir`]).
+    #[cfg_attr(not(windows), allow(dead_code))]
+    auto_selected: bool,
     /// Last rendered next column, as (parent folder, child folder). Clicking a column's empty space clears
     /// the selection on purpose (issue 857), which would otherwise leave the right-hand column with nothing
     /// to show; keep that column when the parent folder is unchanged.
@@ -3042,6 +3046,7 @@ impl FolderView {
             col_carry: None,
             place_back: None,
             col_no_autoselect: None,
+            auto_selected: false,
             col_blank_next: None,
             scroll_memory: Vec::new(),
             fold_memory: Default::default(),
@@ -5818,6 +5823,7 @@ impl FolderView {
             let skip = skip || cx.global::<crate::settings::Settings>().column_view_open_unselected;
             if !skip && !self.visible.is_empty() {
                 self.select_only(0);
+                self.auto_selected = true;
             }
         }
         let _ = cx;
@@ -7168,6 +7174,7 @@ impl FolderView {
     }
 
     fn select_only(&mut self, vi: usize) {
+        self.auto_selected = false;
         self.selected.clear();
         self.focus_walk = false;
         if let Some(&ei) = self.visible.get(vi) {
@@ -8809,6 +8816,7 @@ impl FolderView {
 
     fn on_row_mouse_down(&mut self, vi: usize, ev: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         cx.stop_propagation();
+        self.auto_selected = false;
         crate::hover_tip::press(cx);
         crate::flip_tiles::stop(cx);
         // (a press may be the start of a drag, or open the file in its own player)
@@ -9293,6 +9301,7 @@ impl FolderView {
                     }
                     HoverSelect::SelectOnly => {
                         v.select_only(now);
+                        v.auto_selected = true;
                         cx.notify();
                     }
                 }
@@ -9971,6 +9980,15 @@ impl FolderView {
             }
         }
         self.selection_with_kind()
+    }
+
+    /// The folder a Save window saves in: the one shown, but in the columns the folder that was picked in it, whose items stand in the
+    /// next column (as in Finder; discussion 7342: the file landed in the folder above the one that was clicked).
+    #[cfg(windows)]
+    pub(crate) fn save_dir(&self) -> Option<PathBuf> {
+        let dir = self.current_dir();
+        let columns = self.view_mode == ViewMode::Columns && dir.is_some();
+        picked_column(columns, self.auto_selected, &self.selection_with_kind()).or(dir)
     }
 
     /// Home has no listing. Its selection is a recent item or a folder tile (issue 1737).
@@ -15873,6 +15891,19 @@ mod earlier_column_tests {
     use super::is_earlier_column;
     use std::path::Path;
 
+    /// Discussion 7342: a Save window in the columns saves in the folder that was clicked, not in one the list selected by itself.
+    #[test]
+    fn the_columns_save_in_the_folder_that_was_picked() {
+        let folder = (PathBuf::from(r"C:\a\b"), true);
+        let file = (PathBuf::from(r"C:\a\x.txt"), false);
+        assert_eq!(picked_column(true, false, std::slice::from_ref(&folder)), Some(folder.0.clone()));
+        assert_eq!(picked_column(true, true, std::slice::from_ref(&folder)), None, "selected by the list itself");
+        assert_eq!(picked_column(false, false, std::slice::from_ref(&folder)), None, "the other views show the open folder only");
+        assert_eq!(picked_column(true, false, &[file.clone()]), None);
+        assert_eq!(picked_column(true, false, &[folder, file]), None);
+        assert_eq!(picked_column(true, false, &[]), None);
+    }
+
     /// Discussion 7342: an empty folder keeps the columns before it.
     #[test]
     fn an_empty_folder_keeps_the_columns() {
@@ -17358,6 +17389,15 @@ mod hover_select_tests {
 fn row_press_band(mode: ViewMode, on_item: bool, was_selected: bool, boxes_from_rows: bool, plain: bool) -> Option<bool> {
     let takes_item = on_item || was_selected;
     (boxes_from_rows && matches!(mode, ViewMode::Details | ViewMode::Columns) && !takes_item).then_some(!plain)
+}
+
+/// The folder picked in the columns: the one selected item, when it is a folder and the user selected it. Pure.
+#[cfg(any(windows, test))]
+fn picked_column(columns: bool, auto: bool, sel: &[(PathBuf, bool)]) -> Option<PathBuf> {
+    match sel {
+        [(folder, true)] if columns && !auto => Some(folder.clone()),
+        _ => None,
+    }
 }
 
 /// Whether a right-click on a Details row opens the item's menu (`true`) or falls through to the folder's background menu (`false`).
