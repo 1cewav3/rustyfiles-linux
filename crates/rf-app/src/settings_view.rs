@@ -2354,7 +2354,10 @@ pub fn render(p: &Palette, window: &mut Window, cx: &mut App, lens_owner: bool, 
             .left_0()
             .size_full(),
         )
-        .child(nav)
+        .child(
+            // (the same scrollbar as the page's: with no wheel to turn, nothing showed that the list goes on)
+            div().relative().flex_shrink_0().h_full().child(nav).child(Scrollbar::vertical("settings-nav-scrollbar", &nav_scroll, ScrollbarMode::Always)),
+        )
         .child(
             // the page scrolls with a scrollbar over its right edge (issue 86: on Windows 10 nothing showed there was more below)
             div()
