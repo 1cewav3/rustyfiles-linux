@@ -1692,6 +1692,7 @@ pub const EN: &[(&str, &str)] = &[
     ("Metin düzenleyici (F4)", "Text editor (F4)"),
     ("Otomatik: Not Defteri", "Automatic: Notepad"),
     ("Metin düzenleyici seç", "Choose text editor"),
+    ("Kod düzenleyici bulunamadı. Ayarlar'da birini seçin.", "No code editor was found. Choose one in Settings."),
     ("Git programı seç", "Choose Git program"),
     ("Git bulunamadı", "Git not found"),
     ("Ayarlarda seçilen Git programı bulunamadı", "The Git program chosen in Settings was not found"),

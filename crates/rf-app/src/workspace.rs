@@ -12274,7 +12274,7 @@ impl Workspace {
                     .tooltip(|_, cx| rf_ui::tooltip::label(t!("Klasörü düzenleyicide aç"), cx))
                     .child(Icon::new(L::Code).size(icon::XS))
                     .child(t!("Aç"))
-                    .on_click(move |_, _, _| open_in_ide(dir.clone(), ide.clone()))
+                    .on_click(move |_, window, cx| open_in_ide(dir.clone(), ide.clone(), window, cx))
             })
         };
         let mut left = h_flex().gap_3();
@@ -13538,9 +13538,47 @@ fn tooltip_keys(id: &str) -> &'static str {
     }
 }
 
+/// An editor did not start, most often because the one chosen in Settings is gone: told in the window, with what `failed` brings
+/// (the program, empty when none was found, and the reason). The click did nothing before.
+fn tell_editor_failed(failed: futures::channel::oneshot::Receiver<(String, String)>, window: &Window, cx: &mut App) {
+    let handle = window.window_handle();
+    cx.spawn(async move |cx| {
+        // (the sender is dropped when the editor started)
+        let Ok((program, why)) = failed.await else { return };
+        let (title, text) = editor_failed_text(&program, &why);
+        let _ = handle.update(cx, |_, window, cx| crate::prompt::notice(title, text, window, cx));
+    })
+    .detach();
+}
+
+/// The title and the text of that message, as "Open with" says it (`open_selection_in`).
+fn editor_failed_text(program: &str, why: &str) -> (String, String) {
+    if program.is_empty() {
+        return (t!("Program başlatılamadı").to_string(), why.to_string());
+    }
+    (format!("{}: {}", t!("Program başlatılamadı"), rf_core::openrules::program_label(program)), format!("{program}\n{why}"))
+}
+
+#[cfg(test)]
+mod editor_failed_tests {
+    #[test]
+    fn a_missing_editor_is_named_with_its_path_and_the_reason() {
+        let editor = std::path::Path::new("Programs").join("Old editor.exe").to_string_lossy().into_owned();
+        let (title, text) = super::editor_failed_text(&editor, "not found");
+        assert!(title.ends_with(": Old editor"), "{title}");
+        assert_eq!(text, format!("{editor}\nnot found"));
+        // none chosen and none installed: there is no program to name
+        let (title, text) = super::editor_failed_text("", "no editor found");
+        assert!(!title.contains(':'), "{title}");
+        assert_eq!(text, "no editor found");
+    }
+}
+
 /// Opens the files among `paths` in the text editor `editor` (Settings; empty: Notepad). Folders are left out. Notepad takes one
 /// file a run, so it is started once per file (at most 20); any other editor gets them all in one run (they open as its tabs).
-pub fn edit_in_text_editor(paths: Vec<PathBuf>, editor: String) {
+pub fn edit_in_text_editor(paths: Vec<PathBuf>, editor: String, window: &Window, cx: &mut App) {
+    let (tx, failed) = futures::channel::oneshot::channel();
+    tell_editor_failed(failed, window, cx);
     std::thread::spawn(move || {
         let files: Vec<PathBuf> = paths.into_iter().filter(|p| std::fs::metadata(p).is_ok_and(|m| m.is_file())).collect();
         if files.is_empty() {
@@ -13552,6 +13590,7 @@ pub fn edit_in_text_editor(paths: Vec<PathBuf>, editor: String) {
         if editor.is_empty() || Path::new(&editor).file_name().is_some_and(|n| n.eq_ignore_ascii_case("notepad.exe")) {
             if let Err(e) = rf_win::openwith::open_in_text_editor(&files) {
                 log::warn!("edit in text editor: {e:#}");
+                let _ = tx.send((String::new(), format!("{e:#}")));
             }
             return;
         }
@@ -13568,6 +13607,7 @@ pub fn edit_in_text_editor(paths: Vec<PathBuf>, editor: String) {
             }
             if let Err(e) = cmd.spawn() {
                 log::warn!("edit in text editor ({program}): {e}");
+                let _ = tx.send((program, e.to_string()));
                 return;
             }
         }
@@ -13604,7 +13644,9 @@ mod code_on_path_tests {
 
 /// Drop onto a sidebar entry / breadcrumb segment: Explorer rules (same volume = move).
 /// Opens `dir` in the user's editor (`ide` path, else VS Code's `code` launcher).
-pub fn open_in_ide(dir: PathBuf, ide: String) {
+pub fn open_in_ide(dir: PathBuf, ide: String, window: &Window, cx: &mut App) {
+    let (tx, failed) = futures::channel::oneshot::channel();
+    tell_editor_failed(failed, window, cx);
     std::thread::spawn(move || {
         #[cfg(windows)]
         use std::os::windows::process::CommandExt;
@@ -13614,16 +13656,21 @@ pub fn open_in_ide(dir: PathBuf, ide: String) {
         use rf_win::editors::folder_args;
         #[cfg(not(windows))]
         let folder_args = |_: &std::path::Path, dir: &PathBuf| [dir.clone()];
+        let mut program = ide.clone();
         let r = if ide.is_empty() {
             // "automatic": the first of the editors we know that is installed (`rf_win::editors`; looked for here, on this thread)
             match rf_win::editors::installed().first() {
-                Some(editor) => std::process::Command::new(&editor.exe).args(folder_args(&editor.exe, &dir)).spawn(),
+                Some(editor) => {
+                    program = editor.exe.to_string_lossy().into_owned();
+                    std::process::Command::new(&editor.exe).args(folder_args(&editor.exe, &dir)).spawn()
+                }
                 // None of them: `code` on the PATH, as it always was. Looked for on the PATH only and started by its full path, with the
                 // folder as an argument: `cmd /c code .` run inside the folder found a `code.cmd` or `code.exe` IN that folder first (cmd
                 // searches the current folder before the PATH), so opening a downloaded folder could run a program it carried
                 // (reported privately).
                 None => match code_on_path() {
                     Some(code) => {
+                        program = code.to_string_lossy().into_owned();
                         let mut command = std::process::Command::new(code);
                         command.arg(&dir);
                         #[cfg(windows)]
@@ -13638,6 +13685,8 @@ pub fn open_in_ide(dir: PathBuf, ide: String) {
         };
         if let Err(e) = r {
             log::warn!("open in editor: {e}");
+            let why = if program.is_empty() { t!("Kod düzenleyici bulunamadı. Ayarlar'da birini seçin.").to_string() } else { e.to_string() };
+            let _ = tx.send((program, why));
         }
     });
 }
@@ -15708,16 +15757,16 @@ impl Render for Workspace {
                     this.open_tab(Location::Path(d), window, cx);
                 }
             }))
-            .on_action(cx.listener(|this, _: &EditFiles, _, cx| {
+            .on_action(cx.listener(|this, _: &EditFiles, window, cx| {
                 let paths = this.active_tab().read(cx).selection_paths();
                 if !paths.is_empty() {
-                    edit_in_text_editor(paths, cx.global::<crate::settings::Settings>().text_editor_path.clone());
+                    edit_in_text_editor(paths, cx.global::<crate::settings::Settings>().text_editor_path.clone(), window, cx);
                 }
             }))
-            .on_action(cx.listener(|this, _: &OpenInIde, _, cx| {
+            .on_action(cx.listener(|this, _: &OpenInIde, window, cx| {
                 if let Some(dir) = this.active_tab().read(cx).location().path().map(Path::to_path_buf) {
                     let ide = cx.global::<crate::settings::Settings>().ide_path.clone();
-                    open_in_ide(dir, ide);
+                    open_in_ide(dir, ide, window, cx);
                 }
             }))
             .on_action(cx.listener(|_, _: &ToggleToolbar, _, cx| {
