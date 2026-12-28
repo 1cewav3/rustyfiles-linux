@@ -74,6 +74,7 @@ impl SettingsExt for Settings {
         SOLID_CLEARTYPE.store(self.solid_cleartype, Ordering::Relaxed);
         EXPLORER_METRICS.store(self.windows_file_explorer_theme && self.explorer_metrics, Ordering::Relaxed);
         COMPACT_MENUS.store(self.compact_menus, Ordering::Relaxed);
+        rf_settings::set_menu_close_submenu_on_leave(self.menu_close_submenu_on_leave);
         HEATMAP_DATE.store(u8::from(self.heatmap_date == HeatDate::Modified), Ordering::Relaxed);
         self.apply_text_size();
         COMMAND_BAR_HEIGHT.store(self.command_bar_height, Ordering::Relaxed);

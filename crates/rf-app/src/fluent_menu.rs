@@ -308,6 +308,12 @@ const EDGE: f32 = 8.;
 /// Bound the entire wait through merging the shell rows, including Send to (issues 1998, 4146, 4058).
 const SHELL_WAIT: Duration = Duration::from_millis(120);
 const HOVER_DELAY: Duration = Duration::from_millis(220);
+/// Delay before closing submenus after the pointer leaves every open menu panel (issue 6491).
+const LEAVE_DELAY: Duration = Duration::from_millis(300);
+
+fn should_close_submenu_on_leave(setting_on: bool, any_level_hovered: bool, has_open_submenu: bool) -> bool {
+    setting_on && !any_level_hovered && has_open_submenu
+}
 
 pub struct MenuView {
     /// HyperSearch opens its result actions with Right, so Left takes the user back to the list.
@@ -328,6 +334,8 @@ pub struct MenuView {
     /// Rows held back until their lazy items arrive (`hold_back`): added at the end, after a line, only when something came.
     held: std::collections::HashMap<&'static str, Item>,
     hover_gen: u64,
+    leave_gen: u64,
+    hover_levels: RefCell<std::collections::HashSet<usize>>,
     focus: FocusHandle,
     /// Set when the levels live in their own Acrylic popup windows.
     popup: Option<PopupState>,
@@ -498,6 +506,8 @@ fn show_ex(
         pending_since: Default::default(),
         held: Default::default(),
         hover_gen: 0,
+        leave_gen: 0,
+        hover_levels: RefCell::new(std::collections::HashSet::new()),
         focus: cx.focus_handle(),
         popup: None,
         surface,
@@ -1546,6 +1556,33 @@ impl MenuView {
         }
     }
 
+    fn level_hover(&mut self, lv: usize, on: bool, cx: &mut Context<Self>) {
+        if on {
+            self.hover_levels.borrow_mut().insert(lv);
+            self.leave_gen += 1;
+            return;
+        }
+        self.hover_levels.borrow_mut().remove(&lv);
+        if !should_close_submenu_on_leave(rf_settings::menu_close_submenu_on_leave(), !self.hover_levels.borrow().is_empty(), !self.open.is_empty()) {
+            return;
+        }
+        self.leave_gen += 1;
+        let gen_ = self.leave_gen;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(LEAVE_DELAY).await;
+            let _ = this.update(cx, |m, cx| {
+                if m.leave_gen != gen_ || !should_close_submenu_on_leave(rf_settings::menu_close_submenu_on_leave(), !m.hover_levels.borrow().is_empty(), !m.open.is_empty()) {
+                    return;
+                }
+                m.open.clear();
+                m.hl = None;
+                m.note_open_levels();
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     fn hover_row(&mut self, level: usize, ix: usize, is_sub: bool, cx: &mut Context<Self>) {
         self.hl = Some((level, ix));
         self.hover_gen += 1;
@@ -2248,9 +2285,11 @@ impl MenuView {
             list.into_any_element()
         };
         v_flex()
+            .id(("menu-level", lv))
             .w_full()
             .px(px(m.pad_x))
             .py(px(m.pad_y))
+            .on_hover(cx.listener(move |m, on: &bool, _, cx| m.level_hover(lv, *on, cx)))
             .when(quick, |d| d.child(self.render_quick(p, cx)))
             .child(body)
             .into_any_element()
@@ -2752,5 +2791,13 @@ mod tests {
         assert!(!level_scrolls(482.0, Some(478.0), Some(true)));
         // one the screen cut short still does
         assert!(level_scrolls(700.0, Some(480.0), Some(false)));
+    }
+
+    #[test]
+    fn submenus_close_on_leave_only_when_enabled_and_outside_all_levels() {
+        assert!(!super::should_close_submenu_on_leave(false, false, true));
+        assert!(!super::should_close_submenu_on_leave(true, true, true));
+        assert!(!super::should_close_submenu_on_leave(true, false, false));
+        assert!(super::should_close_submenu_on_leave(true, false, true));
     }
 }

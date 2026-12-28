@@ -5168,6 +5168,13 @@ fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
             Some(t!("Menüler Windows'un kendi menüsü boyutunda olur: daha sık satırlar ve 12 piksel yazı")),
             sw("compact-menus", p, s.compact_menus, |s, v| s.compact_menus = v),
         )),
+        (ag(AppearanceGroup::Window), card(
+            p,
+            L::Menu,
+            t!("İmleç çıkınca alt menüleri kapat"),
+            Some(t!("İmleç menü ve alt menüden çıktığında açık alt menüleri kısa bir süre sonra kapatır")),
+            sw("menu-close-submenu-on-leave", p, s.menu_close_submenu_on_leave, |s, v| s.menu_close_submenu_on_leave = v),
+        )),
         // (a part of the File Explorer look, on Window with it: design 1.2.4, M22)
         (ag(AppearanceGroup::Window), card(
             p,
