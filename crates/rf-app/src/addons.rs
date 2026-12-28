@@ -120,6 +120,9 @@ pub struct Installed {
     pub version: String,
     /// The program to start, relative to the version's folder.
     pub exe: String,
+    /// The add-on's name in the list, for its shortcuts. An add-on installed before this was kept has none until its next update.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
 }
 
 /// This machine's processor as the list names it.
@@ -306,15 +309,32 @@ fn steady_program(id: &str) -> Option<PathBuf> {
     Some(dir_of(id)?.join(CURRENT).join(installed(id)?.exe))
 }
 
-/// The add-ons that are programs of their own, with a window, and the name of their Start menu entry. Without one they were not
-/// found by a search in Start (Windows' or the Dock's), which reads the Start menu's shortcuts (2026-12-16). HyperDownload is not
-/// here: started on its own it has no window, its downloads show in rustyfiles.
-const IN_START: [(&str, &str); 4] = [
-    ("inalterm", "inalterm"),
-    ("hypertask", "HyperTask"),
-    ("rustywallpaper", "RustyWallpaper"),
-    ("atonacht", "Atonacht"),
-];
+/// Whether the add-on `id` is a program of its own that is opened: its card has the Open button, and it has a Start menu entry.
+/// Without one it was not found by a search in Start (Windows' or the Dock's) or in HyperSearch, which read the Start menu's
+/// shortcuts (2026-12-16). HyperDownload has no window when it is started on its own, its downloads show in rustyfiles; hyperdrive
+/// is rclone, which rustyfiles runs.
+pub fn opens(id: &str) -> bool {
+    id != crate::hyperdownload::ID && id != "hyperdrive"
+}
+
+/// The installed add-ons that are opened ([`opens`]), each with the name of its shortcuts. Reads folders.
+fn openable() -> Vec<(String, String)> {
+    let dirs = [root(), old_root()].into_iter().flatten().filter_map(|r| std::fs::read_dir(r).ok()).flatten().flatten();
+    let ids: std::collections::BTreeSet<String> = dirs.map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+    ids.into_iter().filter_map(|id| Some((id.clone(), link_name(&id)?))).collect()
+}
+
+/// The name of the shortcuts of the installed add-on `id`; `None` when it is not installed or has none.
+fn link_name(id: &str) -> Option<String> {
+    installed(id).filter(|_| opens(id)).map(|i| link_name_of(id, i.name.as_deref()))
+}
+
+/// The add-on's name in the list, when it can be a file name. The id otherwise, and for an add-on installed before
+/// `installed.json` had the name. Pure.
+fn link_name_of(id: &str, name: Option<&str>) -> String {
+    let usable = |n: &&str| !n.is_empty() && !n.ends_with('.') && !n.contains(|c: char| c.is_control() || r#"<>:"/\|?*"#.contains(c));
+    name.map(str::trim).filter(usable).unwrap_or(id).to_string()
+}
 
 /// The user's Start menu programs folder.
 fn start_menu_dir() -> Option<PathBuf> {
@@ -340,26 +360,25 @@ fn start_entry_action(existing: Option<&Path>, program: Option<&Path>, create: b
     }
 }
 
-/// The desktop shortcut of a windowed add-on ([`IN_START`]), made only when the user asks for it on the add-ons page.
-fn desktop_link(id: &str) -> Option<PathBuf> {
-    let (_, name) = IN_START.iter().find(|(i, _)| *i == id)?;
+/// The desktop shortcut called `name`, made only when the user asks for it on the add-ons page.
+fn desktop_link(name: &str) -> Option<PathBuf> {
     Some(dirs::desktop_dir()?.join(format!("{name}.lnk")))
 }
 
-/// Whether `id` can have a desktop shortcut (a windowed add-on that is installed) and has none yet. A file check.
+/// Whether `id` can have a desktop shortcut (an installed add-on that is opened) and has none yet. A file check.
 pub fn can_add_desktop_link(id: &str) -> bool {
-    !keeps_own_folder() && installed(id).is_some() && desktop_link(id).is_some_and(|l| !l.exists())
+    !keeps_own_folder() && link_name(id).and_then(|n| desktop_link(&n)).is_some_and(|l| !l.exists())
 }
 
 /// Puts a shortcut of `id` on the desktop. Blocking (COM): off the interface thread. Later updates keep it pointing at the
 /// installed version ([`sync_start_entries`]), and removing the add-on removes it.
 pub fn add_desktop_link(id: &str) -> Result<(), String> {
-    let link = desktop_link(id).ok_or("no desktop shortcut for this add-on")?;
+    let link = link_name(id).and_then(|n| desktop_link(&n)).ok_or("no desktop shortcut for this add-on")?;
     let exe = program(id).ok_or("the add-on is not installed")?;
     rf_win::shortcut::create(&link, &exe).map_err(|e| e.to_string())
 }
 
-/// Brings the Start menu entries of the windowed add-ons ([`IN_START`]) in line with what is installed, and their desktop
+/// Brings the Start menu entries of the installed add-ons ([`opens`]) in line with their versions, and their desktop
 /// shortcuts where the user made one. Blocking (COM, a few small files): off the interface thread. A test copy and the portable
 /// copy leave the Start menu and the desktop alone.
 pub fn sync_start_entries() {
@@ -372,34 +391,53 @@ pub fn sync_start_entries() {
 /// [`sync_start_entries`] with the setting's value given (the switch turns it before the file is written): with `in_start` off the
 /// Start menu entries we made are taken out. The desktop's shortcuts, made only when asked for, are kept up either way.
 pub fn sync_start_entries_with(in_start: bool) {
+    for (id, name) in openable() {
+        sync_entry(&id, &name, in_start);
+    }
+}
+
+/// [`sync_start_entries_with`] for one add-on, whose shortcuts are called `name`: one that was just removed has them taken away.
+fn sync_entry(id: &str, name: &str, in_start: bool) {
     if keeps_own_folder() {
         return;
     }
-    let start = start_menu_dir();
-    for (id, name) in IN_START {
-        let program = program(id);
-        let steady = steady_program(id);
-        let places = [start.as_ref().map(|d| (d.join(format!("{name}.lnk")), true)), desktop_link(id).map(|l| (l, false))];
-        for (link, create) in places.into_iter().flatten() {
-            let existing = link.is_file().then(|| rf_win::shortcut::resolve(&link).map(|i| i.target).unwrap_or_default());
-            // (one that goes through `current` is right after every update: the user's own)
-            if existing.is_some() && existing == steady {
-                continue;
-            }
-            let wanted = program.as_deref().filter(|_| in_start || !create);
-            match start_entry_action(existing.as_deref(), wanted, create, in_our_folders) {
-                Some(true) => {
-                    if let Some(p) = &program
-                        && let Err(e) = rf_win::shortcut::create(&link, p)
-                    {
-                        log::warn!("add-on {id}: {} was not written: {e}", link.display());
-                    }
+    let program = program(id);
+    let steady = steady_program(id);
+    let places = [start_menu_dir().map(|d| (d.join(format!("{name}.lnk")), true)), desktop_link(name).map(|l| (l, false))];
+    for (link, create) in places.into_iter().flatten() {
+        let existing = link.is_file().then(|| rf_win::shortcut::resolve(&link).map(|i| i.target).unwrap_or_default());
+        // (one that goes through `current` is right after every update: the user's own)
+        if existing.is_some() && existing == steady {
+            continue;
+        }
+        let wanted = program.as_deref().filter(|_| in_start || !create);
+        match start_entry_action(existing.as_deref(), wanted, create, in_our_folders) {
+            Some(true) => {
+                if let Some(p) = &program
+                    && let Err(e) = rf_win::shortcut::create(&link, p)
+                {
+                    log::warn!("add-on {id}: {} was not written: {e}", link.display());
                 }
-                Some(false) => {
-                    let _ = std::fs::remove_file(&link);
-                }
-                None => {}
             }
+            Some(false) => {
+                let _ = std::fs::remove_file(&link);
+            }
+            None => {}
+        }
+    }
+}
+
+/// An update may bring another name: our shortcuts called `from` are called `to` from then on.
+fn rename_entries(from: &str, to: &str) {
+    if keeps_own_folder() || from == to {
+        return;
+    }
+    for dir in [start_menu_dir(), dirs::desktop_dir()].into_iter().flatten() {
+        let (old, new) = (dir.join(format!("{from}.lnk")), dir.join(format!("{to}.lnk")));
+        // (names that differ in case only are one file)
+        let free = from.eq_ignore_ascii_case(to) || !new.exists();
+        if old.is_file() && free && rf_win::shortcut::resolve(&old).is_ok_and(|i| in_our_folders(&i.target)) {
+            let _ = std::fs::rename(old, new);
         }
     }
 }
@@ -410,9 +448,8 @@ pub fn remove_start_entries() {
     if keeps_own_folder() {
         return;
     }
-    let start = start_menu_dir();
-    for (id, name) in IN_START {
-        for link in [start.as_ref().map(|d| d.join(format!("{name}.lnk"))), desktop_link(id)].into_iter().flatten().filter(|l| l.is_file()) {
+    for (_, name) in openable() {
+        for link in [start_menu_dir().map(|d| d.join(format!("{name}.lnk"))), desktop_link(&name)].into_iter().flatten().filter(|l| l.is_file()) {
             let target = rf_win::shortcut::resolve(&link).map(|i| i.target).unwrap_or_default();
             if start_entry_action(Some(&target), None, false, in_our_folders) == Some(false) {
                 let _ = std::fs::remove_file(&link);
@@ -1056,7 +1093,8 @@ pub fn install(info: &AddonInfo, progress: &dyn Fn(u64, u64), cancelled: &dyn Fn
     if package != staging {
         let _ = std::fs::remove_dir_all(&staging);
     }
-    let now = Installed { version: info.version.clone(), exe };
+    let old_name = link_name(&info.id);
+    let now = Installed { version: info.version.clone(), exe, name: Some(info.name.clone()) };
     std::fs::write(dir.join(INSTALLED), serde_json::to_vec_pretty(&now).unwrap_or_default()).map_err(|e| e.to_string())?;
     if !keeps_own_folder() {
         point_current(&dir, &now.version);
@@ -1079,6 +1117,9 @@ pub fn install(info: &AddonInfo, progress: &dyn Fn(u64, u64), cancelled: &dyn Fn
         log::warn!("add-on {}: its browser extension was not brought up to {}: {e}", info.id, info.version);
     }
     CHANGES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    if let (Some(from), Some(to)) = (old_name, link_name(&info.id)) {
+        rename_entries(&from, &to);
+    }
     // (the Start menu entry names the version's folder: it follows the new one)
     sync_start_entries();
     Ok(now)
@@ -1091,8 +1132,11 @@ pub fn remove(id: &str) -> Result<(), String> {
     if let Some(old) = old_root().map(|r| r.join(id)).filter(|o| *o != dir && o.is_dir()) {
         let _ = std::fs::remove_dir_all(old);
     }
+    let name = link_name(id);
     let r = std::fs::remove_dir_all(&dir).map_err(|e| e.to_string());
-    sync_start_entries();
+    if let (Some(name), Some(s)) = (name, crate::settings::Settings::load_readonly()) {
+        sync_entry(id, &name, s.addons_in_start);
+    }
     CHANGES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     r
 }
@@ -1245,22 +1289,25 @@ mod tests {
     }
 
     #[test]
-    fn a_start_menu_entry_names_each_windowed_add_on_once() {
-        assert!(
-            super::IN_START.contains(&("rustywallpaper", "RustyWallpaper")),
-            "installing RustyWallpaper from the add-ons page leaves a Start menu shortcut"
-        );
-        assert!(
-            super::IN_START.contains(&("atonacht", "Atonacht")),
-            "installing Atonacht from the add-ons page leaves a Start menu shortcut"
-        );
-        for (i, (id, name)) in super::IN_START.iter().enumerate() {
-            assert!(!super::IN_START[i + 1..].iter().any(|(o, _)| o == id), "duplicate id {id}");
-            assert!(
-                !super::IN_START[i + 1..].iter().any(|(_, n)| n.eq_ignore_ascii_case(name)),
-                "two add-ons would rewrite one shortcut: {name}"
-            );
+    fn a_shortcut_has_the_add_ons_name_when_that_can_be_a_file_name() {
+        assert_eq!(super::link_name_of("wyspa", Some("Ripple Island")), "Ripple Island");
+        assert_eq!(super::link_name_of("wyspa", None), "wyspa", "installed before the name was kept");
+        for bad in ["", " ", r"..\..\Startup\x", "a/b", "a:b", "a?", "a."] {
+            assert_eq!(super::link_name_of("x", Some(bad)), "x", "{bad:?}");
         }
+        let old: super::Installed = serde_json::from_str(r#"{"version":"0.1.0","exe":"wyspa.exe"}"#).unwrap();
+        assert_eq!(old.name, None);
+    }
+
+    #[test]
+    fn no_two_listed_add_ons_share_a_shortcut() {
+        let list: super::Manifest = serde_json::from_slice(&std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../../addons.json")).unwrap()).unwrap();
+        let mut seen = std::collections::HashSet::new();
+        for a in list.addons.iter().filter(|a| super::opens(&a.id)) {
+            assert_eq!(super::link_name_of(&a.id, Some(&a.name)), a.name, "{}: its name can't be a file name", a.id);
+            assert!(seen.insert(a.name.to_lowercase()), "two add-ons would rewrite one shortcut: {}", a.name);
+        }
+        assert!(!super::opens("hyperdownload") && !super::opens("hyperdrive"));
     }
 
     /// hypertask issue 42: a shortcut of the user's own through `current` opens the new version after an update, and removing the
