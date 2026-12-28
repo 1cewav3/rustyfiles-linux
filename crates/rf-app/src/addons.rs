@@ -913,8 +913,8 @@ fn fetch(url: &str, sink: &mut Sink, body_limit: std::time::Duration, cancelled:
     };
     match (resp.status().as_u16(), from) {
         (200, 0) => {}
-        (206, _) if resp.headers().get("Content-Range").and_then(|v| v.to_str().ok()).is_none_or(|v| starts_at(v, from)) => {}
-        // (another part than the one asked for: all of it again)
+        (206, _) if resp.headers().get("Content-Range").and_then(|v| v.to_str().ok()).is_some_and(|v| starts_at(v, from)) => {}
+        // (another part than the one asked for, or missing Content-Range: all of it again)
         (206, _) => {
             sink.restart()?;
             return Ok(Got::Cut("the server sent another part of the file".into()));
@@ -1484,7 +1484,12 @@ mod tests {
                 let from = if continues { asked.min(body.len()) } else { 0 };
                 let rest = &body[from..];
                 let status = if from > 0 { "206 Partial Content" } else { "200 OK" };
-                let _ = write!(stream, "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", rest.len());
+                let range = if from > 0 {
+                    format!("Content-Range: bytes {from}-{}/{}\r\n", body.len().saturating_sub(1), body.len())
+                } else {
+                    String::new()
+                };
+                let _ = write!(stream, "HTTP/1.1 {status}\r\n{range}Content-Length: {}\r\nConnection: close\r\n\r\n", rest.len());
                 let _ = stream.write_all(&rest[..rest.len().min(chunk)]);
                 let _ = stream.flush();
                 if !stall.is_zero() && rest.len() > chunk {
@@ -1641,6 +1646,31 @@ mod tests {
         assert!(download(&url, &to, 100_000, &|_| {}, &|| false).is_err());
         assert_eq!(hits.load(std::sync::atomic::Ordering::Relaxed), 1 + DRY_TRIES);
         let _ = std::fs::remove_file(&to);
+    }
+
+    #[test]
+    fn a_partial_response_without_content_range_is_not_trusted() {
+        use std::io::{BufRead, BufReader, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/addon.zip", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut lines = BufReader::new(stream.try_clone().unwrap());
+            let mut line = String::new();
+            while lines.read_line(&mut line).is_ok_and(|n| n > 2) {
+                line.clear();
+            }
+            let _ = write!(stream, "HTTP/1.1 206 Partial Content\r\nContent-Length: 4\r\nConnection: close\r\n\r\nabcd");
+            let _ = stream.flush();
+        });
+        let to = scratch_file("no-range.zip");
+        let out = std::fs::File::create(&to).unwrap();
+        let mut sink = Sink { out, hash: Sha256::new(), done: 50, progress: &|_| {} };
+        let res = fetch(&url, &mut sink, std::time::Duration::from_secs(5), &|| false);
+        let _ = server.join();
+        let _ = std::fs::remove_file(&to);
+        assert!(matches!(res, Ok(Got::Cut(_))), "expected restart on 206 without Content-Range");
+        assert_eq!(sink.done, 0, "sink must restart when Content-Range is missing");
     }
 
     #[test]

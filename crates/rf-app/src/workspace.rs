@@ -1547,6 +1547,16 @@ pub(crate) fn reload_bins(cx: &mut App) {
     }
 }
 
+/// Every open window reads Home's recent items again: a copy or a move noted something in them.
+pub(crate) fn read_recent_again(cx: &mut App) {
+    let list = cx.try_global::<OpenWorkspaces>().map(|g| g.0.clone()).unwrap_or_default();
+    for (_, ws) in list {
+        if let Some(ws) = ws.upgrade() {
+            ws.read(cx).places.read(cx).read_recent_again();
+        }
+    }
+}
+
 /// Drops deleted files (verified off the UI thread) from every open window's Home recent-items list so a deleted file disappears
 /// immediately without needing a manual refresh.
 pub(crate) fn forget_deleted_recent(cx: &mut App, paths: Vec<PathBuf>) {
