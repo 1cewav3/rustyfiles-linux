@@ -29,6 +29,7 @@ use crate::settings_nav::{self as nav, Cat, Place, Sub};
 use crate::t;
 use crate::look::config::LookSettings;
 use crate::theme::{self, Palette};
+use crate::places::recent_filter::Rules;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Page {
@@ -5276,6 +5277,14 @@ fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
             Some(t!("Kapalıyken simge şeridi dar kalır ve üzerine gelinen simgenin adı gösterilir. Aç / Kaydet penceresinde de geçerlidir.")),
             sw("sidebar-rail-hover", p, s.sidebar_rail_opens_on_hover, |s, v| s.sidebar_rail_opens_on_hover = v),
         )),
+        // (issue 3576)
+        (ag(AppearanceGroup::Sidebar), card(
+            p,
+            L::PanelLeft,
+            t!("Kenar çubuğu pencere boyunca"),
+            Some(t!("Kenar çubuğu pencerenin en üstünden en altına uzanır; sekmeler ve adres çubuğu yanında durur. Dar kenar çubuğunda geçerli değildir.")),
+            sw("sidebar-full-height", p, s.sidebar_full_height, |s, v| s.sidebar_full_height = v),
+        )),
         (ag(AppearanceGroup::Files), card(
             p,
             L::Rows2,
@@ -5816,7 +5825,7 @@ fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
     let eject = s.sidebar_eject_button;
     let net_apart = s.sidebar_network_drives_apart;
     let recycle_place = s.sidebar_recycle_place;
-    let (tree_on, tree_follow) = (s.sidebar_tree, s.sidebar_tree_follow);
+    let (tree_on, tree_follow, pins_tree) = (s.sidebar_tree, s.sidebar_tree_follow, s.sidebar_pins_tree);
     let pp = *p;
     v.push((ag(AppearanceGroup::Sidebar), expander(
         "sidebar",
@@ -5828,6 +5837,11 @@ fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         move || {
             let shown = |k: &str| !hidden.iter().any(|h| h == k);
             vec![
+                // (issue 3576)
+                sub(&pp, t!("Ana Sayfa"), Some(t!("En üstteki satır; kapalıyken adres çubuğundaki ev düğmesi yine oraya götürür")), switch("sb-home-shown", &pp, shown("home"), {
+                    let on = shown("home");
+                    move |_, cx| settings::update(cx, |s| show_section(s, "home", !on))
+                })),
                 sub(&pp, t!("Kullanıcı klasörleri"), Some(t!("Masaüstü, İndirilenler, Belgeler, Resimler, Müzik ve Videolar sabitlenenlerden ayrı, kendi bölümlerinde")), switch("sb-user-folders", &pp, user_folders, move |_, cx| {
                     settings::update(cx, |s| s.sidebar_user_folders = !user_folders)
                 })),
@@ -5928,6 +5942,9 @@ fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
                 })),
                 sub(&pp, t!("Açık klasörü izle"), Some(t!("Gezindikçe ağaç, açık klasöre giden dalı açar, klasörü seçili gösterir ve görünür yere kaydırır")), switch("sb-tree-follow", &pp, tree_follow, move |_, cx| {
                     settings::update(cx, |s| s.sidebar_tree_follow = !tree_follow)
+                })),
+                sub(&pp, t!("Sabitlenen klasörler yerinde açılsın"), Some(t!("Sabitlenenler başlığı kalkar ve klasörler hep görünür; her birinin yanındaki ok alt klasörlerini yerinde açar")), switch("sb-pins-tree", &pp, pins_tree, move |_, cx| {
+                    settings::update(cx, |s| s.sidebar_pins_tree = !pins_tree)
                 })),
             ]
         },
@@ -6206,6 +6223,8 @@ fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
     }
     let home_hidden = s.home_hidden.clone();
     let recent_arrivals = s.recent_arrivals;
+    let filter_enabled = s.recent_filter_enabled;
+    let recent_rules = Rules::read(&s.recent_excluded_exts, &s.recent_paused_exts);
     let split_drives = s.home_split_drives;
     v.push((AppearanceGroup::Home, card(
         p,
@@ -6245,6 +6264,13 @@ fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
                 Some(t!("İndirilenler'e yeni gelen ve bu bilgisayara kopyalanan dosyalar, açılmasalar da listede görünür. Kapalıyken yalnızca açtığınız öğeler.")),
                 switch("hm-recent-arrivals", &pp, recent_arrivals, move |_, cx| settings::update(cx, |s| s.recent_arrivals = !recent_arrivals)),
             ));
+            rows.push(sub(
+                &pp,
+                t!("Son kullanılanlarda dosya uzantılarını filtrele"),
+                Some(t!("Yalnızca Ana Sayfa'daki listeyi etkiler. Dosyalar klasörlerinde görünmeye devam eder.")),
+                switch("hm-recent-filter", &pp, filter_enabled, move |_, cx| settings::update(cx, |s| s.recent_filter_enabled = !filter_enabled)),
+            ));
+            rows.extend(recent_extension_rows(&pp, filter_enabled, &recent_rules));
             // the drives in groups, as This PC has them, each group on its own switch
             rows.push(sub(&pp, crate::i18n::t("Sürücüleri gruplara ayır"), Some(crate::i18n::t("Yerel diskler, çıkarılabilir sürücüler (USB, disk) ve ağ sürücüleri ayrı başlıklar altında gösterilir, Bu bilgisayar'daki gibi.")), switch("hm-split-drives", &pp, split_drives, move |_, cx| settings::update(cx, |s| s.home_split_drives = !split_drives))));
             // the drives as This PC's Details view lists them, a row each (2026-12-14)
@@ -8915,6 +8941,70 @@ fn look(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
     v
 }
 
+fn update_recent_rules(cx: &mut App, change: impl FnOnce(&mut Rules)) {
+    settings::update(cx, |s| {
+        let mut rules = Rules::read(&s.recent_excluded_exts, &s.recent_paused_exts);
+        change(&mut rules);
+        (s.recent_excluded_exts, s.recent_paused_exts) = rules.values();
+    });
+}
+
+fn add_recent_extensions(window: &mut Window, cx: &mut App) {
+    let ok = crate::prompt::Button::new(t!("Ekle"), crate::prompt::Kind::Primary, |text, _, cx| {
+        let added = normalize_exts(&text.unwrap_or_default());
+        if added.is_empty() || added.split(';').any(|ext| ext.ends_with('.') || ext.contains(['/', '\\', ':', '*', '?', '"', '<', '>', '|'])) {
+            return Err(t!("Geçerli bir dosya uzantısı girin.").to_string());
+        }
+        let current = &cx.global::<Settings>().recent_excluded_exts;
+        if added.split(';').all(|ext| current.split(';').any(|e| e == ext)) {
+            return Err(t!("Bu uzantılar zaten listede.").to_string());
+        }
+        update_recent_rules(cx, |rules| rules.add(&added));
+        Ok(())
+    });
+    crate::prompt::show(
+        t!("Dosya uzantısı ekle"),
+        Some(t!("Uzantıları virgülle ayırın. Örnek: .lock, .tmp, .bak").to_string()),
+        Some((String::new(), ".lock, .bak".to_string())),
+        vec![ok, crate::prompt::Button::cancel()],
+        window,
+        cx,
+    );
+}
+
+fn recent_extension_rows(p: &Palette, enabled: bool, rules: &Rules) -> Vec<AnyElement> {
+    let help = if enabled {
+        t!("Açık olan uzantılar gizlenir. Kapalı olanlar listede kalır.")
+    } else {
+        t!("Ana filtre kapalı. Seçimleriniz saklanır.")
+    };
+    let mut rows = vec![sub(
+        p,
+        t!("Son kullanılanlarda gizlenecek uzantılar"),
+        Some(help),
+        button("hm-recent-add", p, t!("Ekle"), add_recent_extensions),
+    )];
+    for (i, (ext, on)) in rules.entries.iter().enumerate() {
+        let active = *on;
+        let change = ext.clone();
+        let remove = ext.clone();
+        let controls = h_flex().gap_3().items_center()
+            .child(switch(("hm-recent-toggle", i), p, active, move |_, cx| {
+                update_recent_rules(cx, |r| r.set_active(&change, !active));
+            }))
+            .child(icon_button(("hm-recent-remove", i), p, L::X, t!("Listeden kaldır"), move |_, cx| {
+                update_recent_rules(cx, |r| r.remove(&remove));
+            }));
+        let hint = if enabled && !active {
+            rules.covered_by(ext).map(|other| format!("{} {other}", t!("Şu uzantı nedeniyle hâlâ gizli")))
+        } else {
+            None
+        };
+        rows.push(sub(p, ext, hint.as_deref(), controls.into_any_element()));
+    }
+    rows
+}
+
 /// "iso, .PSD ;; insv" → ".iso;.psd;.insv": dots added, lowercase, no duplicates.
 fn normalize_exts(text: &str) -> String {
     let mut out: Vec<String> = Vec::new();
@@ -9310,6 +9400,8 @@ fn advanced(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
     // (Explorer's own icon on the taskbar starts Explorer itself, which the switches above may not catch: issue 4618)
     #[cfg(windows)]
     out.push(crate::taskbar_pin::row(p, cx));
+    #[cfg(windows)]
+    out.push(crate::explorer_entry::row(p, cx));
     // The one switch for the jobs that need administrator rights (off by default; crate::admin_helper): Windows asks once when it is
     // turned on, and again when it is turned off (the helper and its task are removed then). Shown once a feature uses it
     // (`admin_helper::OFFERED`), or in a debug build, or when it is on already.
