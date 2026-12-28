@@ -1196,6 +1196,7 @@ fn tar_copy<W: Write>(
     let tape = Rc::new(RefCell::new(Tape { old: open(counter.clone())?, at: 0, from: 0, kept: Vec::new() }));
     let mut ar = tar::Archive::new(Taped(tape.clone()));
     let mut chunk = vec![0; CHUNK];
+    let mut names = super::names::TarNames::default();
     for (i, e) in ar.entries().context(crate::tr::tr("Tar okunamadı"))?.enumerate() {
         check(ctx)?;
         let mut e = e.and_then(crate::holes::Entry::new).context(crate::tr::tr("Tar girdisi okunamadı"))?;
@@ -1210,7 +1211,7 @@ fn tar_copy<W: Write>(
         // (a record of its own, as `git archive` writes one for the whole archive, is no file)
         let record = t.is_pax_global_extensions() || t.is_pax_local_extensions() || t.is_gnu_longname() || t.is_gnu_longlink();
         let old_name = e.path_bytes().into_owned();
-        let name = String::from_utf8_lossy(&old_name).into_owned();
+        let name = names.name(&old_name);
         let to = if t.is_hard_link() { e.link_name_bytes().map(|to| to.into_owned()) } else { None };
         let of = to.as_ref().and_then(|to| contents.get(&tar_key(to)).cloned());
         // (what the list does not show was not asked about: an added item takes the place of the entry of its name)
@@ -1223,7 +1224,7 @@ fn tar_copy<W: Write>(
             }
             continue;
         }
-        let new_name = if record { None } else { map(&name).map(|new| tar_renamed(&old_name, &new)) };
+        let new_name = if record { None } else { map(&name).map(|new| tar_renamed(&old_name, &name, &new)) };
         if let Some(Content::Left(from)) = of {
             contents.insert(tar_key(&old_name), Content::Left(from));
             owed.insert(new_name.unwrap_or(old_name), from);
@@ -1315,14 +1316,15 @@ fn tar_stored<R: Read>(e: &mut tar::Entry<R>) -> io::Result<u64> {
     }
 }
 
-/// `new` as bytes: the parts of the path the edit left alone are taken from the old name, whose letters `new` may not have.
-fn tar_renamed(old: &[u8], new: &str) -> Vec<u8> {
+/// `new` as bytes: the parts of the path the edit left alone are taken from the old name, whose bytes its `text` does not have.
+fn tar_renamed(old: &[u8], text: &str, new: &str) -> Vec<u8> {
     let old: Vec<&[u8]> = old.split(|b| *b == b'/').filter(|c| !c.is_empty() && *c != b".").collect();
     let parts: Vec<&str> = new.split('/').filter(|c| !c.is_empty()).collect();
-    if old.len() != parts.len() {
+    let text: Vec<&str> = text.split('/').filter(|c| !c.is_empty() && *c != ".").collect();
+    if old.len() != parts.len() || old.len() != text.len() {
         return new.as_bytes().to_vec();
     }
-    let same = old.iter().zip(&parts).map(|(old, new)| if String::from_utf8_lossy(old) == **new { *old } else { new.as_bytes() });
+    let same = old.iter().zip(text).zip(&parts).map(|((old, text), new)| if text == *new { *old } else { new.as_bytes() });
     let mut name = same.collect::<Vec<_>>().join(&b'/');
     if new.ends_with('/') {
         name.push(b'/');
@@ -1933,8 +1935,8 @@ mod tests {
         let entries: Vec<(&str, Vec<u8>)> = vec![
             ("", tar_entry(ustar(), T::XGlobalHeader, b"pax_global_header", b"19 comment=abcdefg\n")),
             ("a.txt", tar_entry(gnu(), T::Regular, b"a.txt", b"other")),
-            ("zdj\u{fffd}cie.txt", tar_entry(gnu(), T::Regular, b"zdj\xeacie.txt", b"first")),
-            ("d\u{fffd}/", tar_entry(gnu(), T::Directory, b"d\xb1/", b"")),
+            ("picture", tar_entry(gnu(), T::Regular, b"zdj\xeacie.txt", b"first")),
+            ("folder", tar_entry(gnu(), T::Directory, b"d\xb1/", b"")),
             (
                 "long",
                 [
@@ -1969,6 +1971,8 @@ mod tests {
             ),
             ("pipe", tar_entry(gnu(), T::Fifo, b"pipe", b"")),
         ];
+        let shown = |raw: &[u8]| super::super::names::TarNames::default().name(raw);
+        let (picture, folder) = (shown(b"zdj\xeacie.txt"), shown(b"d\xb1/"));
         let tar_of = |entries: &[&[u8]]| [&entries.concat()[..], &[0; 1024]].concat();
         let all: Vec<&[u8]> = entries.iter().map(|(_, e)| &e[..]).collect();
         for ext in ["tar", "tar.gz", "tar.zst", "tar.xz", "tar.bz2"] {
@@ -1981,7 +1985,12 @@ mod tests {
             // each of them goes alone
             for (i, (name, _)) in entries.iter().enumerate().skip(1) {
                 let arch = tar_file(&format!("a.{ext}"), &tar_of(&all));
-                assert_eq!(run_delete(&arch, &[*name]).removed, 1, "{ext} {name}");
+                let path = match *name {
+                    "picture" => picture.as_str(),
+                    "folder" => folder.as_str(),
+                    name => name,
+                };
+                assert_eq!(run_delete(&arch, &[path]).removed, 1, "{ext} {name}");
                 let mut now = all.clone();
                 now.remove(i);
                 assert!(tar_bytes(&arch) == tar_of(&now), "{ext} delete {name}");
@@ -2029,12 +2038,61 @@ mod tests {
         ]
         .concat();
         let arch = tar_file("a.tar", &raw);
-        run_rename(&arch, "p\u{fffd}", "ż", &opts(None)).unwrap();
+        run_rename(&arch, &super::super::names::TarNames::default().name(b"p\xb1"), "ż", &opts(None)).unwrap();
         let raw = tar_bytes(&arch);
         let mut ar = tar::Archive::new(&raw[..]);
         let names: Vec<Vec<u8>> = ar.entries().unwrap().map(|e| e.unwrap().path_bytes().into_owned()).collect();
         let name = |rest: &[u8]| ["ż/".as_bytes(), rest].concat();
         assert_eq!(names, [name(b""), name(b"zdj\xeacie"), name(b"zdj\xb1cie"), name(&long)]);
+    }
+
+    /// Two names that are not UTF-8 were one in the list ("M\u{fffd}ller"), and deleting that one deleted both files.
+    #[test]
+    fn two_old_names_of_a_tar_are_two_files() {
+        use tar::EntryType as T;
+        let gnu = tar::Header::new_gnu;
+        let raw = [
+            tar_entry(gnu(), T::Regular, b"M\xf6ller", b"one"),
+            tar_entry(gnu(), T::Regular, b"M\xfcller", b"two"),
+            tar_entry(gnu(), T::Regular, "Müller".as_bytes(), b"three"),
+            tar_entry(gnu(), T::Regular, b"\xf6/x", b"four"),
+            tar_entry(gnu(), T::Regular, b"\xfc/x", b"five"),
+            vec![0; 1024],
+        ]
+        .concat();
+        let o = opts(None);
+        let list = |arch: &Path| -> Vec<String> { list_with(arch, &o).unwrap().into_iter().map(|e| e.path).collect() };
+        let read = |arch: &Path, only: Option<&str>| -> Vec<String> {
+            let dest = tmp("old-names");
+            let o = Options { only: only.map(|n| vec![n.to_string()]).unwrap_or_default(), ..Default::default() };
+            extract_with(arch, &dest, &o, &mut |_| {}, &|| false).unwrap();
+            let files = collect(&[dest.clone()], &[]).unwrap();
+            let mut all: Vec<String> = files.iter().filter(|i| !i.is_dir).map(|i| fs::read_to_string(&i.path).unwrap()).collect();
+            all.sort();
+            let _ = fs::remove_dir_all(&dest);
+            all
+        };
+        for ext in ["tar", "tar.gz"] {
+            let arch = tar_file(&format!("a.{ext}"), &raw);
+            let names = list(&arch);
+            assert_eq!(names.iter().collect::<HashSet<_>>().len(), 5, "{names:?}");
+            assert_eq!(read(&arch, None), ["five", "four", "one", "three", "two"]);
+            // each one alone comes out, and goes
+            for (name, text) in names.iter().zip(["one", "two", "three", "four", "five"]) {
+                assert_eq!(read(&arch, Some(name)), [text]);
+                let copy = arch.with_file_name(format!("b.{ext}"));
+                fs::copy(&arch, &copy).unwrap();
+                assert_eq!(run_delete(&copy, &[name]).removed, 1, "{name}");
+                let left = read(&copy, None);
+                assert!(left.len() == 4 && !left.iter().any(|t| t == text), "{name}: {left:?}");
+            }
+            // a new name for one leaves the bytes of the others
+            run_rename(&arch, &names[1], "new", &o).unwrap();
+            let raw = tar_bytes(&arch);
+            let mut ar = tar::Archive::new(&raw[..]);
+            let now: Vec<Vec<u8>> = ar.entries().unwrap().map(|e| e.unwrap().path_bytes().into_owned()).collect();
+            assert_eq!(now, [&b"M\xf6ller"[..], b"new", "Müller".as_bytes(), b"\xf6/x", b"\xfc/x"]);
+        }
     }
 
     /// A tar as Linux writes it: a member is `name=content`, or `name>target` for a hard link (one more name of that file).
