@@ -434,6 +434,8 @@ fn guess_separator(text: &str) -> char {
     let digit = |i: usize| b.get(i).is_some_and(u8::is_ascii_digit);
     let decimals = head.contains(';') && head.match_indices(',').all(|(i, _)| i > 0 && digit(i - 1) && digit(i + 1));
     let mut best = (',', 0usize);
+    // the same for a file with a title above its table: the lines after the ones it does not split
+    let mut below_title = (',', 0usize);
     for sep in [',', ';', '\t', '|'] {
         if sep == ',' && decimals {
             continue;
@@ -446,8 +448,13 @@ fn guess_separator(text: &str) -> char {
         if score > best.1 {
             best = (sep, score);
         }
+        // (every one of them, and more than one: a sentence with a semicolon is no table)
+        let table = &counts[counts.iter().position(|&c| c > 1).unwrap_or(counts.len())..];
+        if table.len() > 1 && table.iter().all(|&c| c == table[0]) && table.len() * table[0] > below_title.1 {
+            below_title = (sep, table.len() * table[0]);
+        }
     }
-    best.0
+    if best.1 > 0 { best.0 } else { below_title.0 }
 }
 
 /// The records of `text` split at `sep` outside quotes: each field and whether it was quoted. A quote inside a quoted field is
@@ -814,6 +821,18 @@ mod tests {
         // Windows-1254: İ ş ğ ı
         let rows = parse_csv(&[0xDD, b';', 0xFE, b'\n', 0xF0, b';', 0xFD], None).unwrap();
         assert_eq!(text_rows(&rows), [["İ", "ş"], ["ğ", "ı"]]);
+    }
+
+    #[test]
+    fn a_title_above_the_table_does_not_hide_its_separator() {
+        let rows = parse_csv(b"Bank statement\n\nDate;Text;Amount\n2026-12-01;Rent;-950,00\n2026-12-02;Pay;2500,5\n", None).unwrap();
+        assert_eq!(rows[2], [Cell::Text("Date".into()), Cell::Text("Text".into()), Cell::Text("Amount".into())]);
+        assert_eq!(rows[4][2], Cell::Number(2500.5));
+        assert_eq!(guess_separator("Title\na\tb\n1\t2\n"), '\t');
+        // (what the first line is split by still comes first, and prose is not split)
+        assert_eq!(guess_separator("id,tags\n1,a;b;c;d\n2,e;f;g;h\n"), ',');
+        assert_eq!(guess_separator("Notes\nmilk; bread\neggs\n"), ',');
+        assert_eq!(guess_separator("Notes\nmilk; bread\n"), ',');
     }
 
     #[test]
