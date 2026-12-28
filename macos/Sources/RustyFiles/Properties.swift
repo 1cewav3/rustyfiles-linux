@@ -42,6 +42,9 @@ final class PropertiesWindow: NSWindowController, NSWindowDelegate {
         w.window?.makeKeyAndOrderFront(nil)
     }
 
+    /// ⌘W is Close Tab in the menu bar, which only a browser window answered: here it closes the window.
+    @objc func closeTab(_ sender: Any?) { window?.performClose(sender) }
+
     enum Page: Int, CaseIterable {
         case general, permissions, details, hashes
 
