@@ -7849,25 +7849,43 @@ impl FolderView {
             .min_h_0()
             .overflow_x_scroll()
             .track_scroll(&base)
-            // the wheel's turn up and down moves the columns sideways, as in Explorer's List
-            .on_scroll(cx.listener(|this, ev: &ScrollEvent, window, cx| {
-                let d = ev.delta.pixel_delta(window.line_height());
-                if d.x.abs() > px(0.5) || d.y.abs() < px(0.5) {
-                    return;
-                }
-                // (the wheel held and moved is a hand on the list: down is not sideways)
-                if rf_ui::wheel_pan::sending() {
-                    return;
-                }
-                let base = this.scroll.0.borrow().base_handle.clone();
-                let most = base.max_offset().x;
-                let mut o = base.offset();
-                o.x = (o.x + d.y).clamp(-most, px(0.));
-                base.set_offset(o);
-                cx.stop_propagation();
-                cx.notify();
-            }))
-            .child(div().relative().h_full().w(px(total)).children(stripes).children(columns))
+            .child(
+                div()
+                    .id("list-strip")
+                    .relative()
+                    .h_full()
+                    .w(px(total))
+                    // the wheel's turn up and down moves the columns sideways, as in Explorer's List
+                    // (heard here, before the scrolling element around it: that one takes such a turn for a sideways one as well, and
+                    // with both of them every notch counted twice)
+                    .on_scroll(cx.listener(|this, ev: &ScrollEvent, window, cx| {
+                        let d = ev.delta.pixel_delta(window.line_height());
+                        if d.x.abs() > px(0.5) || d.y == px(0.) {
+                            return;
+                        }
+                        // (the wheel held and moved is a hand on the list: down is not sideways)
+                        if rf_ui::wheel_pan::sending() {
+                            return;
+                        }
+                        let base = this.scroll.0.borrow().base_handle.clone();
+                        let most = base.max_offset().x;
+                        let mut o = base.offset();
+                        let way = match ev.delta {
+                            ScrollDelta::Lines(lines) => {
+                                let (view, line) = (f32::from(base.bounds().size.width), f32::from(window.line_height()));
+                                px(lines.y * list_wheel_line(line, column_pitch(&this.list_cols), view, rf_win::appvolume::wheel_lines()))
+                            }
+                            // (a touchpad; a wheel set to one screen at a time)
+                            ScrollDelta::Pixels(_) => d.y,
+                        };
+                        o.x = (o.x + way).clamp(-most, px(0.));
+                        base.set_offset(o);
+                        cx.stop_propagation();
+                        cx.notify();
+                    }))
+                    .children(stripes)
+                    .children(columns),
+            )
             .into_any_element()
     }
 
@@ -15993,6 +16011,22 @@ impl ColumnsStart {
     }
 }
 
+/// How far apart the columns of the List filled column by column start, on average: each is as wide as its own names. (One measure
+/// for the whole list, so that a notch goes the same way at once and in the slices of smooth scrolling.)
+fn column_pitch(cols: &[(f32, f32)]) -> f32 {
+    match (cols.first(), cols.last()) {
+        (Some(first), Some(last)) => (last.0 + last.1 + f32::from(GRID_GAP) - first.0) / cols.len() as f32,
+        _ => 0.,
+    }
+}
+
+/// How far one of the wheel's lines moves that List sideways, in a view `view` px wide: three lines, a notch out of the box, are one
+/// column (`pitch`), as in Explorer's List. A notch of `notch` lines moves at most half of the view, and never less than its lines
+/// of text do (`text`).
+fn list_wheel_line(text: f32, pitch: f32, view: f32, notch: u32) -> f32 {
+    (pitch / 3.).min(view / 2. / notch.max(1) as f32).max(text)
+}
+
 /// Locks a Columns-view list to vertical scrolling so sideways wheel / touchpad input scrolls
 /// only the outer Columns strip and does not also scroll the column under the pointer (issue 4914).
 fn restrict_column_scroll(mut list: UniformList) -> UniformList {
@@ -20279,6 +20313,19 @@ mod column_scroll_tests {
             range.map(|_| div()).collect::<Vec<_>>()
         }));
         assert_eq!(list.style().restrict_scroll_to_axis, Some(true));
+    }
+
+    /// A notch over the List filled column by column is one column, half of the view at most, and never less than its lines of text.
+    #[test]
+    fn a_notch_moves_the_list_by_a_column() {
+        use super::{column_pitch, list_wheel_line};
+        let notch = |pitch, view, lines: u32| (list_wheel_line(26., pitch, view, lines) * lines as f32).round();
+        assert_eq!(notch(180., 900., 3), 180.);
+        assert_eq!(notch(600., 900., 3), 450., "half of the view");
+        assert_eq!(notch(60., 900., 3), 78., "narrow columns: three lines of text");
+        assert_eq!(notch(180., 900., 6), 360., "Windows set to twice the lines: two columns");
+        assert_eq!(column_pitch(&[(6., 100.), (110., 200.), (314., 144.)]), 152., "columns of 100, 200 and 144 px, 4 px apart");
+        assert_eq!(column_pitch(&[]), 0.);
     }
 }
 
