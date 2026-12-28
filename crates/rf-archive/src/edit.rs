@@ -635,6 +635,14 @@ fn check(ctx: &mut CompressCtx) -> Result<()> {
     Ok(())
 }
 
+/// The edit queue (#5264) cannot stop another program replacing the archive. A replacement
+/// can keep its size and time, and a change in place can keep its file ID.
+fn archive_stamp(path: &Path) -> io::Result<((u64, u64), u64, std::time::SystemTime)> {
+    let file = fs::File::open(path)?;
+    let meta = file.metadata()?;
+    Ok((volume::file_id(&file)?, meta.len(), meta.modified()?))
+}
+
 /// Rewrites `archive` without the entries `removed` selects and with `items` appended.
 fn rewrite(
     archive: &Path,
@@ -652,6 +660,7 @@ fn rewrite(
         Ok(m) if m.is_symlink() => fs::canonicalize(archive)?,
         _ => archive.to_path_buf(),
     };
+    let original = archive_stamp(&real).with_context(|| crate::tr::tr("Arşiv açılamadı: {path}").replace("{path}", &archive.display().to_string()))?;
     let part = crate::part_path(&real);
     let _ = fs::remove_file(&part); // stale leftover of a crashed edit
     let new_total: u64 = items.iter().map(|i| i.size).sum();
@@ -692,6 +701,10 @@ fn rewrite(
             }
             // (a changed download is still one: what is extracted from it is marked by it)
             super::quarantine::path(&super::quarantine::of(archive), &part);
+            if archive_stamp(archive).ok() != Some(original) {
+                let _ = fs::remove_file(&part);
+                bail!(crate::tr::tr("Arşiv değişti veya okunamıyor. Değişiklikler kaydedilmedi ({path})").replace("{path}", &archive.display().to_string()));
+            }
             if let Err(e) = fs::rename(&part, archive) {
                 let _ = fs::remove_file(&part);
                 return Err(anyhow::Error::new(e).context(crate::tr::tr("Arşiv güncellenemedi: {path}").replace("{path}", &archive.display().to_string())));
@@ -1420,6 +1433,37 @@ mod tests {
 
     fn err(r: Result<EditStats>) -> String {
         format!("{:#}", r.unwrap_err())
+    }
+
+    #[test]
+    fn an_edit_leaves_a_new_archive_at_the_same_path_alone() {
+        let out = tmp("replaced");
+        let arch = out.join("work.zip");
+        let incoming = out.join("incoming.zip");
+        for (path, data) in [(&arch, b"old"), (&incoming, b"new")] {
+            let mut zw = zip::ZipWriter::new(File::create(path).unwrap());
+            let stored = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+            zw.start_file("a.txt", stored).unwrap();
+            zw.write_all(data).unwrap();
+            zw.finish().unwrap();
+        }
+        // A sync can keep the length and time of the file it replaces.
+        let before = fs::metadata(&arch).unwrap();
+        let newer = fs::read(&incoming).unwrap();
+        assert_eq!(newer.len() as u64, before.len());
+        File::options().write(true).open(&incoming).unwrap().set_modified(before.modified().unwrap()).unwrap();
+        let part = part_path(&arch);
+        let edit = rename(&arch, "a.txt", "b.txt", &opts(None), &mut |_| {
+            if incoming.exists() {
+                assert!(part.exists());
+                fs::rename(&incoming, &arch).unwrap();
+            }
+        }, &|| false);
+        assert!(!incoming.exists());
+        assert!(edit.is_err(), "{edit:?}");
+        assert_eq!(fs::read(&arch).unwrap(), newer);
+        assert!(!part.exists());
+        let _ = fs::remove_dir_all(out);
     }
 
     /// A second edit of the same archive waits for the first. Cancelling it leaves what the

@@ -3711,6 +3711,7 @@ pub const EN: &[(&str, &str)] = &[
     // the shared crates' own texts (rf-archive, rf-win, rf-core), through their `tr` (issue 1225)
     ("Desteklenmeyen arşiv türü", "Unsupported archive type"),
     ("Arşiv güncellenemedi: {path}", "Could not update the archive: {path}"),
+    ("Arşiv değişti veya okunamıyor. Değişiklikler kaydedilmedi ({path})", "The archive changed or could not be read. Changes were not saved ({path})"),
     ("Zip dosyası okunamadı", "Could not read the zip file"),
     ("Zip girdisi okunamadı", "Could not read a zip entry"),
     ("Zip girdi adı çözülemedi", "Could not decode a zip entry name"),
