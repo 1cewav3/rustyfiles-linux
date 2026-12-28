@@ -1494,10 +1494,8 @@ fn transfer_now(
             noted_recent.store(!pairs.is_empty(), Ordering::Relaxed);
         }
         *landed.lock().unwrap() = tops;
-        let (copied, went): (Vec<_>, Vec<_>) = {
-            let copies = t.copies.lock().unwrap();
-            pairs.into_iter().partition(|(_, to)| copies.contains(to))
-        };
+        let copies = std::mem::take(&mut *t.copies.lock().unwrap());
+        let (copied, went) = crate::undo::only_copied(pairs, &copies);
         if let Some(job) = replay {
             job.ended(went, copied, crate::undo::End::of(&r, &t));
         } else {

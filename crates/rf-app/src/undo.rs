@@ -986,6 +986,25 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// Copies of a move that ended early are taken away by Undo only while their originals are there.
+    #[test]
+    fn copies_whose_originals_are_away_are_no_plain_copies() {
+        let dir = std::env::temp_dir().join(format!("rf-undo-only-copied-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("card")).unwrap();
+        for f in ["here.jpg", "card/a.jpg"] {
+            std::fs::write(dir.join(f), f).unwrap();
+        }
+        let pair = |from: &str| (dir.join(from), PathBuf::from("D:/").join(from));
+        let pairs = vec![pair("here.jpg"), pair("card/a.jpg"), pair("removed.jpg"), pair("moved.jpg")];
+        let copies = pairs[..3].iter().map(|(_, to)| to.clone()).collect();
+        let run = || super::only_copied(pairs.clone(), &copies);
+        assert_eq!(run(), (vec![pair("here.jpg"), pair("card/a.jpg")], vec![pair("removed.jpg"), pair("moved.jpg")]));
+        std::fs::rename(dir.join("card"), dir.join("pulled out")).unwrap();
+        assert_eq!(run(), (vec![pair("here.jpg")], vec![pair("card/a.jpg"), pair("removed.jpg"), pair("moved.jpg")]));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// A move to another drive that was cancelled has left copies beside their originals: Undo takes the copies away. Taken for moved
     /// items they went back onto the originals, with a question about each.
     #[test]
@@ -1097,6 +1116,18 @@ fn rename_batch(title: &str, dir: PathBuf, pairs: Vec<(String, String)>, cx: &mu
         }
         (paths, r)
     });
+}
+
+/// Which of a transfer's `pairs` are plain copies, for a move that ended early and has said so in `copies`, and which went.
+///
+/// WHY: with the camera card pulled out in the middle of a move, the copies are all there is to be had. Undo of a copy would delete them
+/// without the card. Taken for moved, Undo asks for the card first.
+pub(crate) fn only_copied(pairs: Vec<(PathBuf, PathBuf)>, copies: &std::collections::HashSet<PathBuf>) -> (Vec<(PathBuf, PathBuf)>, Vec<(PathBuf, PathBuf)>) {
+    // (each folder is looked for once: a drive or a share that is away can take long to say so)
+    let mut folders = std::collections::HashMap::new();
+    pairs.into_iter().partition(|(from, to)| {
+        copies.contains(to) && from.parent().is_none_or(|dir| *folders.entry(dir.to_path_buf()).or_insert_with(|| there(dir))) && there(from)
+    })
 }
 
 /// What to record of a transfer: what `went`, and what a move that ended early has only `copied`. Undo removes those copies; the
