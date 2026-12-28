@@ -1,6 +1,8 @@
 //! Media/document properties from the Windows property system (duration, resolution, frame
 //! rate, bitrate, camera…), formatted by Windows itself (localized). Blocking: off the UI thread.
 
+mod source;
+
 use std::path::Path;
 
 use windows::Win32::Foundation::PROPERTYKEY;
@@ -205,17 +207,25 @@ pub fn media_props(path: &Path) -> Vec<(&'static str, String)> {
     let store: Option<IPropertyStore> =
         unsafe { SHGetPropertyStoreFromParsingName(PCWSTR(w.as_ptr()), None, GPS_BESTEFFORT | GPS_OPENSLOWITEM) }.ok();
     let ext = rf_convert::ext_of(path);
+    let source = source::read(path, &ext).unwrap_or_default();
     let raw = raw_fields(path, &ext);
-    if raw.is_none() && store.is_none() { return Vec::new(); }
     let property = |key: &PROPERTYKEY| raw.as_ref().and_then(|data| camera_name(data, key).or_else(|| exposure(data, key)))
         .filter(|v| usable_photo_value(key, v))
         .or_else(|| display(store.as_ref()?, key).filter(|v| usable_photo_value(key, v)));
     let mut out = Vec::new();
     for (label, key) in wanted() {
-        // The Windows JPEG XL handler may report 64 even for 16-bit RGB without alpha.
-        if key == PKEY_Image_BitDepth && path.extension().is_some_and(|e| e.eq_ignore_ascii_case("jxl")) {
-            if let Some(depth) = crate::look::decode::jxl_depth(path) {
-                out.push(("Kanal başına bit", depth.to_string()));
+        if key == PKEY_Image_Dimensions {
+            if let Some((w, h)) = source.dimensions {
+                out.push((label, format!("{w} × {h}")));
+                continue;
+            }
+            if ext == "dng" { continue; }
+        }
+        // Shell bit counts can describe a decoded buffer or a RAW thumbnail.
+        if key == PKEY_Image_BitDepth && (rf_convert::is_picture(&ext) || matches!(ext.as_str(), "psb" | "apng")) {
+            if let Some(bits) = source.depth {
+                let label = if source.float { "Kanal başına bit (kayan nokta)" } else { "Kanal başına bit" };
+                out.push((label, bits.to_string()));
             }
             continue;
         }

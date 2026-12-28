@@ -765,15 +765,7 @@ fn jxl_size<R: Read + Seek>(r: &mut R) -> Option<(u32, u32)> {
     jxl_header(r).map(|(size, _)| size)
 }
 
-pub(crate) fn jxl_depth(path: &Path) -> Option<u32> {
-    use std::os::windows::fs::MetadataExt;
-    if crate::drives::is_network_path(path) { return None; }
-    let info = std::fs::symlink_metadata(path).ok()?;
-    if !info.is_file() || crate::propcols::is_online_only(info.file_attributes()) { return None; }
-    jxl_header(&mut std::io::BufReader::new(std::fs::File::open(path).ok()?))?.1
-}
-
-fn jxl_header<R: Read + Seek>(r: &mut R) -> Option<((u32, u32), Option<u32>)> {
+pub(crate) fn jxl_header<R: Read + Seek>(r: &mut R) -> Option<((u32, u32), Option<(u8, bool)>)> {
     let mut sig = [0u8; 12];
     let mut b = [0u8; 48];
     let mut limit = b.len();
@@ -854,14 +846,14 @@ fn jxl_header<R: Read + Seek>(r: &mut R) -> Option<((u32, u32), Option<u32>)> {
     let orientation = if extra { bits(3).unwrap_or(0) + 1 } else { 1 };
     let size = if orientation > 4 { (h, w) } else { (w, h) };
     let depth = match default {
-        Some(1) => Some(8),
+        Some(1) => Some((8, false)),
         Some(0) => jxl_sample_bits(&mut bits, extra),
         _ => None,
     };
     Some((size, depth))
 }
 
-fn jxl_sample_bits(mut bits: impl FnMut(usize) -> Option<u32>, extra: bool) -> Option<u32> {
+fn jxl_sample_bits(mut bits: impl FnMut(usize) -> Option<u32>, extra: bool) -> Option<(u8, bool)> {
     // Skip optional intrinsic size, preview and animation before BitDepth.
     if extra {
         for preview in [false, true] {
@@ -893,7 +885,7 @@ fn jxl_sample_bits(mut bits: impl FnMut(usize) -> Option<u32>, extra: bool) -> O
         let exp = bits(4)? + 1;
         if !(2..=8).contains(&exp) || !(2..=23).contains(&depth.checked_sub(exp + 1)?) { return None; }
     } else if depth > 31 { return None; }
-    Some(depth)
+    Some((depth as u8, float))
 }
 
 /// Resmi tam çözünürlükte (en uzun kenar en çok `max_side`) çözer; sırayla dener.
@@ -1187,9 +1179,9 @@ mod tests {
     #[test]
     fn a_jpeg_xl_header_gives_the_picture_size() {
         let rgb16 = [0xff, 0x0a, 0xc2, 0xa9, 0xa8, 0xfa, 0xe3, 0x27, 0x21, 0x93, 0x0b, 0x01];
-        assert_eq!(super::jxl_header(&mut std::io::Cursor::new(rgb16)), Some(((8150, 5433), Some(16))));
+        assert_eq!(super::jxl_header(&mut std::io::Cursor::new(rgb16)), Some(((8150, 5433), Some((16, false)))));
         assert_eq!(super::jxl_header(&mut std::io::Cursor::new(&rgb16[..7])), Some(((8150, 5433), None)));
-        assert_eq!(super::jxl_header(&mut std::io::Cursor::new([0xff, 0x0a, 0xff, 0x03])), Some(((512, 256), Some(8))));
+        assert_eq!(super::jxl_header(&mut std::io::Cursor::new([0xff, 0x0a, 0xff, 0x03])), Some(((512, 256), Some((8, false)))));
         use super::jxl_size;
         use std::io::Cursor;
         // bare codestreams made by our own encoder (rf-jxl): 1234 × 567, 64 × 64
