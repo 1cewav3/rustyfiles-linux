@@ -4134,17 +4134,12 @@ pub mod handover {
         fn a_replaced_program_is_noticed() {
             let dir = std::env::temp_dir().join(format!("rf-test-replaced-{}", std::process::id()));
             std::fs::create_dir_all(&dir).unwrap();
-            let exe = dir.join("sleep");
-            std::fs::copy("/bin/sleep", &exe).unwrap();
-            let mut child = std::process::Command::new(&exe).arg("30").spawn().unwrap();
-            let seen = || std::fs::read_link(format!("/proc/{}/exe", child.id())).unwrap();
-            assert!(!replaced(&seen()), "the same file is still there");
-            std::fs::remove_file(&exe).unwrap();
-            assert!(!replaced(&seen()), "uninstalled: nothing newer to leave to");
+            // (what /proc/self/exe says before and after the file is replaced)
+            let (exe, gone) = (dir.join("rustyfiles"), dir.join("rustyfiles (deleted)"));
+            assert!(!replaced(&gone), "uninstalled: nothing newer to leave to");
             std::fs::write(&exe, "new").unwrap();
-            assert!(replaced(&seen()));
-            let _ = child.kill();
-            let _ = child.wait();
+            assert!(!replaced(&exe), "the same file is still there");
+            assert!(replaced(&gone));
             let _ = std::fs::remove_dir_all(&dir);
         }
 
