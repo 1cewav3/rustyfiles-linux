@@ -854,17 +854,21 @@ enum SelfTest {
                 check(!moved && fm.fileExists(atPath: secret.path), "a move to another disk that can't copy a file keeps its source")
                 check(names(volume) == ["locked", "whole"], "a move to another disk that fails keeps what it moved")
                 um.undo()
-                check(names(volume).isEmpty && fm.fileExists(atPath: whole.path), "undo takes back a move that failed")
-                readable()
-                try? fm.removeItem(at: volume.appendingPathComponent("locked"))
-                var made: [URL] = []
-                Transfer(.move, [src], into: volume).start(window: nil) { made = $0 }
-                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
-                    check(made.count == 1 && !fm.fileExists(atPath: src.path)
-                          && (try? String(contentsOf: volume.appendingPathComponent("locked/sub/secret.txt"), encoding: .utf8)) == "s",
-                          "a move to another disk that copied everything deletes its source")
-                    _ = hdiutil(["detach", volume.path])
-                    stopped(root, then: done)
+                // (that undo copies beside the main queue and answers there, so it is waited for with that free)
+                Task { @MainActor in
+                    for _ in 0..<200 where FileUndo.shared.running > 0 { try? await Task.sleep(for: .milliseconds(50)) }
+                    check(names(volume).isEmpty && fm.fileExists(atPath: whole.path), "undo takes back a move that failed")
+                    readable()
+                    try? fm.removeItem(at: volume.appendingPathComponent("locked"))
+                    var made: [URL] = []
+                    Transfer(.move, [src], into: volume).start(window: nil) { made = $0 }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                        check(made.count == 1 && !fm.fileExists(atPath: src.path)
+                              && (try? String(contentsOf: volume.appendingPathComponent("locked/sub/secret.txt"), encoding: .utf8)) == "s",
+                              "a move to another disk that copied everything deletes its source")
+                        _ = hdiutil(["detach", volume.path])
+                        stopped(root, then: done)
+                    }
                 }
             }
         }
@@ -1028,6 +1032,8 @@ enum SelfTest {
             check(read(volume, "l.txt") == "new" && names(from) == ["A", "big.bin", "kept"] && !names(volume).contains { $0.hasSuffix(".part") },
                   "Replace by a move to another disk (\(names(volume)))")
             um.undo()
+            // (it copies to the other disk beside the main thread)
+            for _ in 0..<200 where FileUndo.shared.running > 0 { try? await Task.sleep(for: .milliseconds(50)) }
             check(read(volume, "l.txt") == "old" && read(from, "l.txt") == "new", "and undo takes both back")
             um.removeAllActions()
             _ = hdiutil(["detach", "-force", volume.path])
@@ -1176,6 +1182,70 @@ enum SelfTest {
         _ = try? arc.extract(innerPaths: ["packed"], dest: scratch.path)
         Transfer(.copy, [scratch.appendingPathComponent("packed")], into: here).start(window: nil) { _ in
             check(isRight(here), "a folder pasted out of an archive does not lead out through a link that was there")
+            undoAcross(root, then: done)
+        }
+    }
+
+    /// 13b'. undoing a move from another disk copies, so it does not run on the main thread: it has a card and Stop, and a Stop
+    /// leaves the item whole in one place.
+    private static func undoAcross(_ root: URL, then done: @escaping () -> Void) {
+        let fm = FileManager.default, um = FileUndo.shared.manager
+        let image = root.appendingPathComponent("across.dmg"), volume = root.appendingPathComponent("across")
+        guard hdiutil(["create", "-size", "300m", "-fs", "ExFAT", "-volname", "RFACROSS", image.path]),
+              hdiutil(["attach", "-nobrowse", "-mountpoint", volume.path, image.path]) else {
+            check(false, "a test disk image mounts")
+            return done()
+        }
+        let dir = root.appendingPathComponent("across-from"), big = dir.appendingPathComponent("big.bin"), there = volume.appendingPathComponent("big.bin")
+        try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        let size = 200_000_000
+        try? Data(repeating: 7, count: size).write(to: big)
+        func bytes(_ u: URL) -> Int { ((try? fm.attributesOfItem(atPath: u.path))?[.size] as? Int) ?? -1 }
+        func until(_ ready: () -> Bool) async {
+            let end = Date().addingTimeInterval(20)
+            while !ready(), Date() < end { try? await Task.sleep(for: .milliseconds(20)) }
+        }
+        um.removeAllActions()
+        var moved = false
+        Transfer(.move, [big], into: volume).start(window: nil) { _ in moved = true }
+        Task { @MainActor in
+            await until { moved }
+            check(bytes(big) == -1 && bytes(there) == size, "a big file moves to another disk")
+            um.undo()
+            let card = StatusCenter.shared.cards.first
+            check(FileUndo.shared.running == 1 && bytes(there) == size, "an undo that goes to another disk does not hold up the window")
+            await until { StatusCenter.shared.cards.first !== card || FileUndo.shared.running == 0 }
+            let mine = StatusCenter.shared.cards.first
+            check(mine !== card && mine?.title.contains(um.redoActionName) == true, "it has a card (\(mine?.title ?? "none"))")
+            mine?.cancel?()
+            await until { FileUndo.shared.running == 0 }
+            check([bytes(big), bytes(there)].sorted() == [-1, size], "stopped, it leaves the file whole in one place (\(bytes(big)), \(bytes(there)))")
+            // (a Stop that came too late: the file is back already)
+            if bytes(big) == -1 {
+                um.removeAllActions()
+                FileUndo.shared.record(.moves([(from: there, to: big)]), title: "Move")
+                um.undo()
+            }
+            // asked for before the undo is through: it runs then
+            um.redo()
+            await until { FileUndo.shared.running == 0 && bytes(there) == size }
+            check(bytes(big) == -1 && bytes(there) == size, "a redo waits for the undo, and moves it again")
+            await until { FileUndo.shared.running == 0 }
+            um.undo()
+            await until { FileUndo.shared.running == 0 }
+            check(bytes(big) == size && bytes(there) == -1, "undone to its end, the file is back on its disk")
+            // two steps, the second one needs the first: asked for while the undo still copies, they keep their order
+            um.redo()
+            await until { FileUndo.shared.running == 0 }
+            let named = volume.appendingPathComponent("named.bin")
+            try? fm.moveItem(at: there, to: named)
+            FileUndo.shared.record(.moves([(from: named, to: there)]), title: "Rename")
+            for _ in 1...2 { um.undo() }
+            for _ in 1...2 { um.redo() }
+            await until { FileUndo.shared.running == 0 }
+            check([big, there, named].map(bytes) == [-1, -1, size], "redos asked for while an undo runs are done after it, in their order")
+            um.removeAllActions()
+            _ = hdiutil(["detach", "-force", volume.path])
             done()
         }
     }
