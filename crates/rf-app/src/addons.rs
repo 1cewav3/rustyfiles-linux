@@ -608,6 +608,33 @@ pub fn extension_version(id: &str) -> Option<String> {
     extension_version_in(extension_dir(id)?.parent()?)
 }
 
+// Expand each placeholder from the template once: an error or a path may itself contain braces.
+fn extension_restore_error(path: &Path, e: &std::io::Error, restore: &std::io::Error) -> String {
+    let template = crate::i18n::tx("install failed ({e}); restoring {path} also failed ({restore})", "install failed ({e}); restoring {path} also failed ({restore})");
+    let path = path.display().to_string();
+    let e = e.to_string();
+    let restore = restore.to_string();
+    let mut message = String::new();
+    for part in template.split_inclusive('}') {
+        if let Some((prefix, name)) = part.rsplit_once('{') {
+            let value = match name {
+                "e}" => &e,
+                "path}" => &path,
+                "restore}" => &restore,
+                _ => {
+                    message.push_str(part);
+                    continue;
+                }
+            };
+            message.push_str(prefix);
+            message.push_str(value);
+        } else {
+            message.push_str(part);
+        }
+    }
+    message
+}
+
 fn replace_extension(
     staging: &Path,
     target: &Path,
@@ -616,9 +643,9 @@ fn replace_extension(
     let backup = target.with_file_name(".extension.old");
     if backup.exists() {
         if target.exists() {
-            return Err(format!("{} already exists; refusing to replace the current extension", backup.display()));
+            return Err(crate::i18n::tx("{path} already exists; refusing to replace the current extension", "{path} already exists; refusing to replace the current extension").replace("{path}", &backup.display().to_string()));
         }
-        rename(&backup, target).map_err(|e| format!("could not restore {}: {e}", backup.display()))?;
+        rename(&backup, target).map_err(|e| crate::i18n::tx("could not restore {detail}", "could not restore {detail}").replace("{detail}", &format!("{}: {e}", backup.display())))?;
     }
     let had_target = target.exists();
     if had_target {
@@ -628,7 +655,7 @@ fn replace_extension(
         if had_target {
             return match rename(&backup, target) {
                 Ok(()) => Err(e.to_string()),
-                Err(restore) => Err(format!("install failed ({e}); restoring {} also failed ({restore})", backup.display())),
+                Err(restore) => Err(extension_restore_error(&backup, &e, &restore)),
             };
         }
         return Err(e.to_string());
@@ -653,7 +680,7 @@ fn unpack_extension(dir: &Path, file: &FileRef, cancelled: &dyn Fn() -> bool) ->
     };
     if !sha.eq_ignore_ascii_case(file.sha256.trim()) {
         let _ = std::fs::remove_file(&zip);
-        return Err("the download is not the file the list names (its SHA-256 differs): it was not unpacked".into());
+        return Err(crate::i18n::tx("the download is not the file the list names (its SHA-256 differs): it was not unpacked", "the download is not the file the list names (its SHA-256 differs): it was not unpacked").into());
     }
     let staging = dir.join(".extension.tmp");
     let _ = std::fs::remove_dir_all(&staging);
@@ -665,7 +692,7 @@ fn unpack_extension(dir: &Path, file: &FileRef, cancelled: &dyn Fn() -> bool) ->
     }
     if !staging.join("manifest.json").is_file() {
         let _ = std::fs::remove_dir_all(&staging);
-        return Err("manifest.json is not at the top of the extension's zip".into());
+        return Err(crate::i18n::tx("manifest.json is not at the top of the extension's zip", "manifest.json is not at the top of the extension's zip").into());
     }
     let target = dir.join(EXTENSION_DIR);
     if let Err(e) = replace_extension(&staging, &target, |from, to| std::fs::rename(from, to)) {
@@ -677,9 +704,9 @@ fn unpack_extension(dir: &Path, file: &FileRef, cancelled: &dyn Fn() -> bool) ->
 
 /// Puts the browser extension of `info` ready in its folder ([`extension_dir`]): downloaded, checked, unpacked. Blocking.
 pub fn install_extension(info: &AddonInfo, cancelled: &dyn Fn() -> bool) -> Result<PathBuf, String> {
-    let file = info.extension.as_ref().ok_or_else(|| format!("{} has no browser extension in the list", info.name))?;
-    let ext = extension_dir(&info.id).ok_or("no folder for add-ons")?;
-    let dir = ext.parent().ok_or("no folder for add-ons")?;
+    let file = info.extension.as_ref().ok_or_else(|| crate::i18n::tx("{name} has no browser extension in the list", "{name} has no browser extension in the list").replace("{name}", &info.name))?;
+    let ext = extension_dir(&info.id).ok_or(crate::i18n::tx("no folder for add-ons", "no folder for add-ons"))?;
+    let dir = ext.parent().ok_or(crate::i18n::tx("no folder for add-ons", "no folder for add-ons"))?;
     unpack_extension(dir, file, cancelled)
 }
 
@@ -786,7 +813,7 @@ pub(crate) fn read_source_max(from: &str, max: u64) -> Result<Vec<u8>, String> {
         let mut v = Vec::new();
         resp.into_body().into_reader().take(max + 1).read_to_end(&mut v).map_err(|e| e.to_string())?;
         if v.len() as u64 > max {
-            return Err(format!("the list is larger than {} MB", max >> 20));
+            return Err(crate::i18n::tx("the list is larger than {n} MB", "the list is larger than {n} MB").replace("{n}", &(max >> 20).to_string()));
         }
         Ok(v)
     } else {
@@ -901,7 +928,7 @@ struct Sink<'a> {
 impl Sink<'_> {
     fn take(&mut self, bytes: &[u8]) -> Result<(), String> {
         if self.done + bytes.len() as u64 > DOWNLOAD_MAX {
-            return Err("the file is too large".into());
+            return Err(crate::i18n::tx("the file is too large", "the file is too large").into());
         }
         std::io::Write::write_all(&mut self.out, bytes).map_err(|e| e.to_string())?;
         self.hash.update(bytes);
@@ -1048,11 +1075,11 @@ fn package_layout(staging: &Path, id: &str, version: &str, arch: &str) -> (PathB
 /// Installs (or updates to) `info`'s version for this machine: download, SHA-256 check, unpack beside any older version, switch
 /// `installed.json`, remove the older versions. Blocking.
 pub fn install(info: &AddonInfo, progress: &dyn Fn(u64, u64), cancelled: &dyn Fn() -> bool) -> Result<Installed, String> {
-    let file = info.file().ok_or_else(|| format!("no {} build of {}", arch(), info.name))?;
+    let file = info.file().ok_or_else(|| crate::i18n::tx("no {arch} build of {name}", "no {arch} build of {name}").replace("{arch}", arch()).replace("{name}", &info.name))?;
     if !valid_version(&info.version) {
-        return Err(format!("the list names a version that is no plain version: {:?}", info.version));
+        return Err(crate::i18n::tx("the list names a version that is no plain version: {detail}", "the list names a version that is no plain version: {detail}").replace("{detail}", &format!("{:?}", info.version)));
     }
-    let dir = dir_of(&info.id).ok_or("no folder for add-ons")?;
+    let dir = dir_of(&info.id).ok_or(crate::i18n::tx("no folder for add-ons", "no folder for add-ons"))?;
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let zip = dir.join(".download.zip");
     let total = file.size;
@@ -1069,7 +1096,7 @@ pub fn install(info: &AddonInfo, progress: &dyn Fn(u64, u64), cancelled: &dyn Fn
     };
     if !sha.eq_ignore_ascii_case(file.sha256.trim()) {
         let _ = std::fs::remove_file(&zip);
-        return Err("the download is not the file the list names (its SHA-256 differs): it was not installed".into());
+        return Err(crate::i18n::tx("the download is not the file the list names (its SHA-256 differs): it was not installed", "the download is not the file the list names (its SHA-256 differs): it was not installed").into());
     }
     let staging = dir.join(format!(".{}.tmp", info.version));
     let _ = std::fs::remove_dir_all(&staging);
@@ -1085,7 +1112,7 @@ pub fn install(info: &AddonInfo, progress: &dyn Fn(u64, u64), cancelled: &dyn Fn
         if info.id == "hyperdrive" {
             return Err(crate::t!("hyperdrive paketinde rclone.exe eksik veya boş.").into());
         }
-        return Err(format!("{exe} is not in the zip"));
+        return Err(crate::i18n::tx("{name} is not in the zip", "{name} is not in the zip").replace("{name}", &exe));
     }
     let target = dir.join(&info.version);
     let _ = std::fs::remove_dir_all(&target);
@@ -1127,7 +1154,7 @@ pub fn install(info: &AddonInfo, progress: &dyn Fn(u64, u64), cancelled: &dyn Fn
 
 /// Removes `id` (its folder; its own data elsewhere stays).
 pub fn remove(id: &str) -> Result<(), String> {
-    let dir = dir_of(id).ok_or("no folder for add-ons")?;
+    let dir = dir_of(id).ok_or(crate::i18n::tx("no folder for add-ons", "no folder for add-ons"))?;
     // (with its browser extension, which may still be in rustyfiles' own folder: see [`extension_dir`])
     if let Some(old) = old_root().map(|r| r.join(id)).filter(|o| *o != dir && o.is_dir()) {
         let _ = std::fs::remove_dir_all(old);
@@ -1609,6 +1636,61 @@ mod tests {
         assert_eq!(std::fs::read(target.join("manifest.json")).unwrap(), b"old version");
         assert!(!base.join(".extension.old").exists());
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn failed_extension_restore_keeps_both_errors_and_the_path() {
+        let base = scratch_file("extension-restore-error");
+        let _ = std::fs::remove_dir_all(&base);
+        let target = base.join("extension");
+        let staging = base.join(".extension.tmp");
+        let backup = base.join(".extension.old");
+        std::fs::create_dir_all(&target).unwrap();
+        std::fs::create_dir_all(&staging).unwrap();
+        let mut renames = 0;
+        let result = replace_extension(&staging, &target, |from, to| {
+            renames += 1;
+            match renames {
+                2 => Err(std::io::Error::other("install error {path}")),
+                3 => Err(std::io::Error::other("restore error {e}")),
+                _ => std::fs::rename(from, to),
+            }
+        }).unwrap_err();
+        assert!(result.contains("install error {path}"), "{result}");
+        assert!(result.contains("restore error {e}"), "{result}");
+        assert!(result.contains(&backup.display().to_string()), "{result}");
+        assert!(backup.is_dir() && staging.is_dir() && !target.exists());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn extension_replacement_refuses_to_overwrite_an_existing_backup() {
+        let base = scratch_file("extension-refuse-existing");
+        let _ = std::fs::remove_dir_all(&base);
+        let target = base.join("extension");
+        let staging = base.join(".extension.tmp");
+        let backup = base.join(".extension.old");
+        for (folder, content) in [(&target, "current"), (&staging, "new"), (&backup, "previous")] {
+            std::fs::create_dir_all(folder).unwrap();
+            std::fs::write(folder.join("manifest.json"), content).unwrap();
+        }
+        let error = replace_extension(&staging, &target, |_, _| panic!("nothing may be renamed")).unwrap_err();
+        assert!(error.contains(&backup.display().to_string()), "{error}");
+        for (folder, content) in [(&target, "current"), (&staging, "new"), (&backup, "previous")] {
+            assert_eq!(std::fs::read_to_string(folder.join("manifest.json")).unwrap(), content);
+        }
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn an_unavailable_build_keeps_the_name_verbatim() {
+        let m: Manifest = serde_json::from_str(r#"{"addons":[{"id":"x","name":"Example {arch}","version":"1","license":"MIT","source":"","files":{}}]}"#).unwrap();
+        let info = &m.addons[0];
+        let err = install(info, &|_, _| {}, &|| false).unwrap_err();
+        assert!(err.contains("Example {arch}"), "{err}");
+        assert!(err.contains(arch()), "{err}");
+        let err = install_extension(info, &|| false).unwrap_err();
+        assert!(err.contains("Example {arch}"), "{err}");
     }
 
     #[test]
