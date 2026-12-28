@@ -361,7 +361,8 @@ pub(crate) fn rename_all(dir: &std::path::Path, pairs: &[(String, String)]) -> (
         }
     };
     let temps = std::cell::RefCell::new(std::collections::HashMap::<usize, String>::new());
-    let steps = rename::plan(pairs, |i| temps.borrow_mut().entry(i).or_insert_with(|| tmp(i)).clone());
+    let (straight, circles) = rows_and_circles(pairs);
+    let steps = rename::plan(&circles, |i| temps.borrow_mut().entry(i).or_insert_with(|| tmp(i)).clone());
     let temp_names: HashSet<String> = temps.borrow().values().cloned().collect();
     let mut orig_of_tmp = std::collections::HashMap::<String, String>::new();
     for s in &steps {
@@ -389,7 +390,7 @@ pub(crate) fn rename_all(dir: &std::path::Path, pairs: &[(String, String)]) -> (
         }
     };
     let (mut moves_in, first): (Vec<_>, Vec<_>) = steps.into_iter().partition(|s| temp_names.contains(&s.from));
-    for s in first {
+    for s in straight.into_iter().chain(first) {
         run(s, &mut dead);
     }
     moves_in.retain(|s| !dead.contains(&s.from));
@@ -399,11 +400,41 @@ pub(crate) fn rename_all(dir: &std::path::Path, pairs: &[(String, String)]) -> (
     (done, errors)
 }
 
+/// A batch in the order that needs no temporary names: each file after the one whose name it takes. Second, what cannot do without:
+/// files that swap names in a circle (and a name whose letters only change case, which `rename::plan` does in one step).
+///
+/// WHY: the whole row of 001 to 500 going up by one went through temporary names, and closing the program or a power cut in the middle
+/// left files called `~rf….tmp`. Now every file has its old name or its new one at any moment.
+#[allow(clippy::type_complexity)]
+fn rows_and_circles(pairs: &[(String, String)]) -> (Vec<rename::Step>, Vec<(String, String)>) {
+    let pairs: Vec<&(String, String)> = pairs.iter().filter(|(old, new)| old != new).collect();
+    let owner: std::collections::HashMap<String, usize> = pairs.iter().enumerate().map(|(i, (old, _))| (old.to_lowercase(), i)).collect();
+    let mut seen = vec![false; pairs.len()];
+    let (mut rows, mut circles) = (Vec::new(), Vec::new());
+    for i in 0..pairs.len() {
+        if seen[i] {
+            continue;
+        }
+        let (mut chain, mut at) = (Vec::new(), Some(i));
+        while let Some(k) = at.filter(|&k| !seen[k]) {
+            seen[k] = true;
+            chain.push(k);
+            at = owner.get(&pairs[k].1.to_lowercase()).copied();
+        }
+        if at == Some(i) {
+            circles.extend(chain.into_iter().map(|k| pairs[k].clone()));
+        } else {
+            rows.extend(chain.into_iter().rev().map(|k| rename::Step { from: pairs[k].0.clone(), to: pairs[k].1.clone() }));
+        }
+    }
+    (rows, circles)
+}
+
 /// The moves out of the temporary names (`orig`: temporary name to old name), each after the one that has to leave its target free.
 ///
-/// WHY: with 001 to 005 going up by one and 004 held open in another program, 003 cannot become 004 and has to go back to its old name.
-/// In the batch's own order 002 had that name by then, and 003 was left under its temporary one. Now 003 goes first, and what
-/// cannot move finds its old name free. (Files that swap names in a circle, all of them out, can start anywhere.)
+/// WHY: 1, 2 and 3 change names in a circle, and 3 is held open in another program: 2 cannot become 3 and has to go back to its old
+/// name. In the batch's own order 1 had that name by then, and 2 was left under its temporary one. Now 2 goes first, and what
+/// cannot move finds its old name free. (When all of them are out, any can be the first.)
 fn targets_first(moves: Vec<rename::Step>, orig: &std::collections::HashMap<String, String>) -> Vec<rename::Step> {
     let owner: std::collections::HashMap<String, usize> = moves.iter().enumerate().filter_map(|(i, s)| Some((orig.get(&s.from)?.to_lowercase(), i))).collect();
     let mut seen = vec![false; moves.len()];
@@ -835,6 +866,20 @@ mod tests {
         assert!(holds(1));
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 80, "no temporary name is left");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Only files that swap names in a circle need temporary ones: cut off anywhere, the others have their old name or their new one.
+    #[test]
+    fn a_row_of_renames_needs_no_temporary_names() {
+        let pairs = |list: &[(&str, &str)]| list.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect::<Vec<_>>();
+        let (rows, circles) = super::rows_and_circles(&pairs(&[("1", "2"), ("2", "3"), ("x", "y"), ("B", "4"), ("3", "b"), ("same", "same")]));
+        let rows: Vec<_> = rows.iter().map(|s| (s.from.as_str(), s.to.as_str())).collect();
+        assert_eq!(rows, [("B", "4"), ("3", "b"), ("2", "3"), ("1", "2"), ("x", "y")]);
+        assert!(circles.is_empty());
+        let list = pairs(&[("a", "b"), ("1", "2"), ("b", "c"), ("c", "a"), ("n", "N")]);
+        let (rows, circles) = super::rows_and_circles(&list);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(circles, pairs(&[("a", "b"), ("b", "c"), ("c", "a"), ("n", "N")]));
     }
 
     /// With one file of a chain open in another program, the ones before it stay as they were and none is left under a temporary name.
