@@ -1427,6 +1427,9 @@ pub struct Settings {
     /// The file's details under its preview (type, size, dates, location, the hash button). Asked for on the rustyfiles Discord: "Hope
     /// the Properties can have an option to hide".
     pub preview_details: bool,
+    /// An RGB histogram of the picture displayed in the right pane.
+    #[serde(skip_serializing_if = "is_false")]
+    pub preview_histogram: bool,
     /// The preview pane lists what is in the selected folder (issue 4163). Off.
     pub preview_folder_contents: bool,
     pub preview_autoplay_video: bool,
@@ -1949,6 +1952,8 @@ pub struct Settings {
     pub windows_preview_icons: Option<PlaceholderIconsPref>,
     /// The bookmarks bar under the address bar (`bookmarks`, issue 694).
     pub bookmarks_bar: bool,
+    /// The bar in the Open / Save dialogs too (off; it needs `bookmarks_bar`).
+    pub bookmarks_bar_in_dialogs: bool,
     /// A bookmark dragged along the bar takes its new place while it is dragged, the others making room, as tabs do in a browser,
     /// instead of a line where it will go.
     pub bookmarks_live_drag: bool,
@@ -2625,6 +2630,10 @@ pub struct Settings {
     pub dock_icon_gap: u8,
     /// The size of the window previews over the Dock's icons, in percent of the normal (issue 463): 80, 100, 130 or 160.
     pub dock_preview_size: u8,
+    /// Time on a running app's icon before the first preview opens (0 to 500 ms).
+    pub dock_preview_open_ms: u16,
+    /// Time on another app's icon before the preview switches (0 to 200 ms).
+    pub dock_preview_switch_ms: u16,
     /// How long the hover preview stays after the pointer leaves the icon or the preview, in ms (220 to 500; default 300; issue 6202).
     /// Clamped above `SWAP_MS` (200) where it is applied so an open preview does not close before a swap.
     pub dock_preview_close_ms: u16,
@@ -3259,6 +3268,7 @@ impl Default for Settings {
             windows_placeholder_icons: PlaceholderIconsPref::Off,
             windows_preview_icons: None,
             bookmarks_bar: false,
+            bookmarks_bar_in_dialogs: false,
             bookmarks_live_drag: true,
             bookmarks_bar_tab_height: false,
             show_overlays: true,
@@ -3301,6 +3311,7 @@ impl Default for Settings {
             before_bundle: None,
             tab_terminal_button: true,
             preview_details: true,
+            preview_histogram: false,
             preview_folder_contents: false,
             preview_autoplay_video: false,
             preview_autoplay_audio: false,
@@ -3519,6 +3530,8 @@ impl Default for Settings {
             dock_edge_gap: 4,
             dock_icon_gap: 10,
             dock_preview_size: 100,
+            dock_preview_open_ms: 80,
+            dock_preview_switch_ms: 200,
             dock_preview_close_ms: 300,
             dock_preview_near: false,
             dock_ignored_apps: String::new(),
