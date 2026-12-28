@@ -312,7 +312,7 @@ impl StartView {
         if let Some(f) = self.folder_at(i).cloned() {
             return Some(self.folder_tile(i, &f, pal, theme, cx));
         }
-        let app = self.pin_cells.get(i).and_then(|&a| self.apps.get(a)).cloned()?;
+        let app = self.pin_cells.get(i).and_then(|&a| self.pin_apps.get(a)).cloned()?;
         Some(self.pin_tile(i, &app, pal, theme, cx))
     }
 

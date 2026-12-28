@@ -3827,7 +3827,7 @@ impl FolderView {
                         // (the menu waits for the release, as in the other layouts, so that the right button can drag too: issue 4254)
                         cx.listener(move |this, ev: &MouseDownEvent, window, cx| this.on_row_right_down(vi, ev.position, window, cx)),
                     )
-                    .on_mouse_down(MouseButton::Middle, cx.listener(move |this, ev: &MouseDownEvent, _, cx| this.middle_open(vi, ev.modifiers.shift, ev.position, cx)))
+                    .on_mouse_down(MouseButton::Middle, cx.listener(move |this, ev: &MouseDownEvent, _, cx| this.middle_open(vi, ev.modifiers, ev.position, cx)))
                     .when_some(self.path_of(ei), |d, path| file_drop_target(d, path, is_dir, &p, Some(cx.entity().downgrade())))
                     .map(|d| file_drag_source(d, self.own_drag(ei), cx))
                     .on_hover(cx.listener(move |this, on: &bool, window, cx| {
@@ -7812,6 +7812,10 @@ impl FolderView {
                 if d.x.abs() > px(0.5) || d.y.abs() < px(0.5) {
                     return;
                 }
+                // (the wheel held and moved is a hand on the list: down is not sideways)
+                if rf_ui::wheel_pan::sending() {
+                    return;
+                }
                 let base = this.scroll.0.borrow().base_handle.clone();
                 let most = base.max_offset().x;
                 let mut o = base.offset();
@@ -8779,7 +8783,7 @@ impl FolderView {
                 MouseButton::Right,
                 cx.listener(move |this, ev: &MouseDownEvent, window, cx| this.on_row_right_down(vi, ev.position, window, cx)),
             )
-            .on_mouse_down(MouseButton::Middle, cx.listener(move |this, ev: &MouseDownEvent, _, cx| this.middle_open(vi, ev.modifiers.shift, ev.position, cx)))
+            .on_mouse_down(MouseButton::Middle, cx.listener(move |this, ev: &MouseDownEvent, _, cx| this.middle_open(vi, ev.modifiers, ev.position, cx)))
             .when_some(self.path_of(ei), |d, path| file_drop_target(d, path, e.is_dir(), &p, Some(cx.entity().downgrade())))
             .map(|d| file_drag_source(d, self.own_drag(ei), cx))
             // Settings → "Select files and folders on hover"; in a sliced row the tile's fill follows the whole tile.
@@ -8918,7 +8922,7 @@ impl FolderView {
         let folderish = folderish || self.network_place_at(ei).is_some();
         match ctrl_double_action(self.ctrl_double_on(cx), ev.modifiers.control, double, self.picking, folderish) {
             CtrlDouble::NewTab => {
-                self.open_beside(vi, self.ctrl_double_to_other_pane(cx), ev.modifiers.shift, ev.position, cx);
+                self.open_beside(vi, self.ctrl_double_to_other_pane(cx), ev.modifiers, ev.position, cx);
                 return;
             }
             CtrlDouble::OpenEntry => {
@@ -10921,12 +10925,13 @@ impl FolderView {
     }
 
     /// A middle click on a file opens the convert ring around the pointer for it, or for the selection when the file is part of it
-    /// (the user, 2026-12-10: "mouse orta tık mı yapsak?"). `at` in window coordinates. False when the converter has nothing for them.
-    fn open_ring_by_click(&mut self, ei: u32, at: Point<Pixels>, cx: &mut Context<Self>) -> bool {
+    /// (the user, 2026-12-10: "mouse orta tık mı yapsak?"). `at` in window coordinates. False when the converter has nothing for them,
+    /// and when another click is chosen for it in Settings.
+    fn open_ring_by_click(&mut self, ei: u32, keys: Modifiers, at: Point<Pixels>, cx: &mut Context<Self>) -> bool {
         use crate::convert_ring as cr;
         let menu = &cx.global::<crate::settings::Settings>().menu;
         // (the ring has its own switch and the context menu Convert switch only hides the menu row so it must not stop the ring: issue 4056)
-        if !menu.convert_ring || self.ring.open.is_some() {
+        if !menu.convert_ring || !menu.convert_ring_click.is(keys.control, keys.shift, keys.alt) || self.ring.open.is_some() {
             return false;
         }
         let paths = if self.selected.contains(&ei) { self.selection_paths() } else { self.path_of(ei).into_iter().collect() };
@@ -11028,8 +11033,8 @@ impl FolderView {
     /// A wheel click on a folder opens it in a new tab, in front or behind as Settings › "Always switch to a folder opened in a new tab" says;
     /// with Shift held, the other way this once, as in browsers: a key that turns the choice
     /// round for one click.
-    fn middle_open(&mut self, vi: usize, shift: bool, at: Point<Pixels>, cx: &mut Context<Self>) {
-        self.open_beside(vi, false, shift, at, cx);
+    fn middle_open(&mut self, vi: usize, keys: Modifiers, at: Point<Pixels>, cx: &mut Context<Self>) {
+        self.open_beside(vi, false, keys, at, cx);
     }
 
     /// Whether Ctrl+double-click on a folder goes to the other pane (`ctrl_double_other_pane`) and not to a new tab.
@@ -11043,12 +11048,12 @@ impl FolderView {
     }
 
     /// Opens the item at `vi` in the other pane of a split tab (`other_pane`), or in a new tab.
-    fn open_beside(&mut self, vi: usize, other_pane: bool, shift: bool, at: Point<Pixels>, cx: &mut Context<Self>) {
+    fn open_beside(&mut self, vi: usize, other_pane: bool, keys: Modifiers, at: Point<Pixels>, cx: &mut Context<Self>) {
         let Some(&ei) = self.visible.get(vi) else {
             self.middle_item_hit = true;
             return;
         };
-        let front = cx.global::<crate::settings::Settings>().focus_new_tab != shift;
+        let front = cx.global::<crate::settings::Settings>().focus_new_tab != keys.shift;
         let tab: fn(Location) -> FolderEvent = match (other_pane, front) {
             (true, _) => FolderEvent::OpenInOtherPane,
             (false, true) => FolderEvent::OpenInFrontTab,
@@ -11080,7 +11085,7 @@ impl FolderView {
                 }
             })
             .detach();
-        } else if self.open_ring_by_click(ei, at, cx) {
+        } else if self.open_ring_by_click(ei, keys, at, cx) {
             // a file: its convert ring (the wheel's own auto-scroll is not started under it)
             cx.stop_propagation();
         } else {
@@ -12691,7 +12696,7 @@ impl FolderView {
                         window.focus(&this.focus, cx);
                         this.up(cx);
                     } else if !names_only || hit_name {
-                        this.middle_open(vi, ev.modifiers.shift, ev.position, cx);
+                        this.middle_open(vi, ev.modifiers, ev.position, cx);
                     }
                 }))
                 .child(
@@ -13288,7 +13293,8 @@ impl FolderView {
                                         // (a wheel set to one screen at a time: a page is the width and the height of the list)
                                     };
                                     let dx = if x != 0. { x } else if ev.modifiers.shift { y } else { 0. };
-                                    if dx == 0. {
+                                    // (the wheel held and moved down says a trace of sideways, see `rf_ui::wheel_pan`)
+                                    if dx.abs() < 0.01 {
                                         return;
                                     }
                                     let used = side
@@ -13296,7 +13302,7 @@ impl FolderView {
                                             if v.view_mode != ViewMode::Details || v.sideways_most(cx) < 1. {
                                                 return false;
                                             }
-                                            let to = v.h_off - dx;
+                                            let to = v.h_off + crate::rtl::scrolled_along(dx, ev.modifiers.shift, gpui::layout_rtl());
                                             v.scroll_sideways_to(to, cx);
                                             true
                                         })
@@ -14111,7 +14117,7 @@ impl FolderView {
                     .on_click(cx.listener(move |this, _, _, cx| this.navigate(Location::Tag(id), cx)))
                     .on_mouse_down(MouseButton::Right, move |_: &MouseDownEvent, window, cx| {
                         cx.stop_propagation();
-                        if let Some(items) = crate::tags::sidebar_menu(id, &cx.global::<crate::tags::Tags>().0) {
+                        if let Some(items) = crate::tags::place_menu(id, cx) {
                             crate::fluent_menu::show_context(crate::fluent_menu::Menu { quick: Vec::new(), items }, window.mouse_position(), window, cx);
                         }
                     }),
@@ -17133,6 +17139,12 @@ fn autoscroll_layer(anchor: Point<Pixels>, p: &Palette, cx: &mut Context<FolderV
                 if moved && a.began.elapsed() > Duration::from_millis(350) {
                     this.end_autoscroll(cx);
                 }
+            }
+        }))
+        // the wheel pressed again and moved, not clicked (Settings: it moves the list): the hand has it from here
+        .on_scroll(cx.listener(|this, _: &ScrollEvent, _, cx| {
+            if rf_ui::wheel_pan::sending() {
+                this.end_autoscroll(cx);
             }
         }))
         .child(mark)

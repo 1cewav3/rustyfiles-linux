@@ -3766,12 +3766,36 @@ fn general(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         sw("menu-side", p, s.menu_side_buttons, |s, v| s.menu_side_buttons = v),
     ));
     v.push(section(p, t!("Ekstralar")));
-    v.push(card(
+    let (pp, ring_click) = (*p, s.menu.convert_ring_click);
+    v.push(toggle_expander(
+        "convert-ring",
         p,
         L::Replace,
         t!("Dönüştürme halkası"),
         Some(t!("Bir dosyaya orta tıklayınca ya da dosyaları sürüklerken geldikleri klasörde bir an durunca biçimler imlecin çevresinde açılır. Bir biçimde uzun durunca dönüştürme ayarları açılır.")),
-        sw("convert-ring", p, s.menu.convert_ring, |s, v| s.menu.convert_ring = v),
+        s.menu.convert_ring,
+        |s, v| s.menu.convert_ring = v,
+        move || {
+            use crate::settings::RingClick as R;
+            vec![Kid::of(sub(
+                &pp,
+                t!("Halkayı açan tıklama"),
+                Some(t!("Bir tuş seçilince tek başına orta tıklama burada da öteki dosyalardaki işini yapar. Sürüklenen dosyalar halkayı her durumda açar.")),
+                dropdown(
+                    "convert-ring-click",
+                    &pp,
+                    ring_click,
+                    vec![
+                        (R::Wheel, t!("Orta tıklama").to_string()),
+                        (R::Ctrl, t!("Ctrl+orta tıklama").to_string()),
+                        (R::Shift, t!("Shift+orta tıklama").to_string()),
+                        (R::Alt, t!("Alt+orta tıklama").to_string()),
+                    ],
+                    |s, v| s.menu.convert_ring_click = v,
+                ),
+            ))]
+        },
+        cx,
     ));
     v.push(card(
         p,
@@ -7023,6 +7047,13 @@ fn files(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         t!("Orta tuşa tıklayınca üst klasöre çık"),
         Some(t!("Boş alana ya da Ayrıntılar görünümünde bir satırın ad dışındaki yerine orta tuşla tıklayınca üst klasöre çıkılır. Bir öğenin üstüne orta tuşla tıklamak onu yine yeni sekmede açar.")),
         sw("mid-up", p, s.middle_click_up, |s, v| s.middle_click_up = v),
+    ));
+    v.push(card(
+        p,
+        L::MoveVertical,
+        t!("Tekerleği basılı tutarak listeyi kaydır"),
+        Some(t!("Farenin orta tuşuna (tekerlek) basıp fareyi oynatın: imlecin altındaki liste ya da sayfa, Blender'daki gibi onunla birlikte kayar. Orta tıklama önceki işini yine yapar, ama tuş bırakılınca. Dönüştürme halkası o zaman basıp sürükleyerek değil, tıklayarak açılır.")),
+        sw("mid-drag", p, s.middle_drag_scroll, |s, v| s.middle_drag_scroll = v),
     ));
     v.push(card(
         p,
