@@ -21,7 +21,7 @@ use rf_ui::input::InputState;
 
 use crate::addons::{self, AddonInfo, Manifest};
 use crate::themes_market::{self, ThemeInfo, ThemeList};
-use crate::settings_view::{button, card};
+use crate::settings_view::{button, card, steps_card};
 use crate::t;
 use crate::theme::Palette;
 
@@ -1101,7 +1101,7 @@ fn extension_card(info: &AddonInfo, p: &Palette, cx: &mut App) -> Option<AnyElem
         }
         row.into_any_element()
     };
-    Some(card(p, L::Puzzle, t!("Tarayıcı uzantısı"), Some(&desc), control))
+    Some(steps_card(p, L::Puzzle, t!("Tarayıcı uzantısı"), &desc, control))
 }
 
 /// A browser's button of [`extension_card`]: the folder ready (as it is when it already is this version's), its path on the
@@ -1300,7 +1300,8 @@ fn has_settings(id: &str) -> bool {
 /// hypersnip's drawing tools as its card shows them: read from its file the first time (true, its default, until then).
 fn hypersnip_tools(cx: &mut App) -> bool {
     let st = state(cx);
-    if st.hypersnip_tools.is_none() && !st.hypersnip_tools_reading {
+    // (not for Settings' search, which only wants the card's name: it left hypersnip out for this, and found nothing of it, issue 7007)
+    if st.hypersnip_tools.is_none() && !st.hypersnip_tools_reading && !crate::settings_view::collecting() {
         st.hypersnip_tools_reading = true;
         cx.spawn(async move |cx| {
             let on = cx.background_spawn(async { addons::hypersnip_tools() }).await;
@@ -2321,8 +2322,7 @@ pub fn page(p: &Palette, cx: &mut App) -> Vec<AnyElement> {
     let mut out = if collecting { vec![auto_update_card(p, cx), start_menu_card(p, cx)] } else { store(p, cx) };
     let manifest = state(cx).manifest.clone().and_then(Result::ok);
     for (id, sub) in PAGES {
-        // (hypersnip's drawing tools are read from its own file: not for every search)
-        if !has_page(sub) || (collecting && id == "hypersnip") {
+        if !has_page(sub) {
             continue;
         }
         crate::settings_view::part_at(out.len(), sub);

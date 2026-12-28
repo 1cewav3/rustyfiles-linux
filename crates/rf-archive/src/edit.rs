@@ -16,7 +16,7 @@
 //! protected archive protected; an unprotected archive is never encrypted by an edit.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::{self, BufReader, BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -40,7 +40,8 @@ pub struct EditStats {
     pub added_files: u64,
     /// Folders added (including the ones inside added folders).
     pub added_dirs: u64,
-    /// Top-level added items that were auto-renamed (`name (2).ext`) because the name existed.
+    /// Added items that were auto-renamed (`name (2).ext`) because the name existed: top-level ones, and in a folder that went
+    /// into one that is there, a file whose name a folder has or the other way round.
     pub renamed: u64,
     /// Archive entries removed (a deleted folder counts all of its entries).
     pub removed: u64,
@@ -82,38 +83,113 @@ pub fn add(
     add_with(archive, sources, inner_dir, opts, &|_| crate::Taken::KeepBoth, progress, cancelled)
 }
 
+// The question and the rewrite must pick the same member. An archive can hold Readme.txt and README.txt
+// (#5103): prefer the exact name, and never remove both for one Replace. The parent is the folder being browsed.
+#[derive(Default)]
+struct AddTargets {
+    exact: HashMap<String, crate::ArchiveEntry>,
+    folded: HashMap<String, String>,
+    /// Everything below those names: the path as stored, and whether it is a folder.
+    below: Vec<(String, bool)>,
+}
+
+/// What the folders an added folder goes into hold already, by the path of each.
+#[derive(Default)]
+struct There {
+    /// Whether it is a folder (one with no entry of its own too).
+    dir: HashMap<String, bool>,
+    /// The stored path by its folder's path and its own name in lower case.
+    folded: HashMap<String, String>,
+}
+
+impl There {
+    fn of(targets: &AddTargets) -> There {
+        let mut there = There::default();
+        for (path, is_dir) in &targets.below {
+            there.put(path, *is_dir);
+            let mut up = path.as_str();
+            while let Some((dir, _)) = up.rsplit_once('/') {
+                if there.dir.insert(dir.to_string(), true) == Some(true) {
+                    break;
+                }
+                there.fold(dir);
+                up = dir;
+            }
+        }
+        there
+    }
+
+    fn put(&mut self, path: &str, is_dir: bool) {
+        *self.dir.entry(path.to_string()).or_default() |= is_dir;
+        self.fold(path);
+    }
+
+    fn fold(&mut self, path: &str) {
+        self.folded.entry(folded_name(path)).or_insert_with(|| path.to_string());
+    }
+
+    /// What `path` would meet: the exact name first, then one that differs only in case (as [`AddTargets::get`]).
+    fn get(&self, path: &str) -> Option<(&str, bool)> {
+        let (path, is_dir) = self.dir.get_key_value(path).or_else(|| self.dir.get_key_value(self.folded.get(&folded_name(path))?))?;
+        Some((path, *is_dir))
+    }
+}
+
+/// `path` with its last name in lower case.
+fn folded_name(path: &str) -> String {
+    match path.rsplit_once('/') {
+        Some((dir, name)) => format!("{dir}/{}", name.to_lowercase()),
+        None => path.to_lowercase(),
+    }
+}
+
+impl AddTargets {
+    fn get(&self, top: &str) -> Option<&crate::ArchiveEntry> {
+        self.exact.get(top).or_else(|| self.exact.get(self.folded.get(&top.to_lowercase())?))
+    }
+}
+
+fn add_targets(archive: &Path, inner: &str, opts: &Options) -> Result<AddTargets> {
+    let prefix = join(inner, "");
+    let mut targets = AddTargets::default();
+    for mut e in super::list_with(archive, opts)? {
+        let n = norm(&e.path);
+        let Some(rel) = n.strip_prefix(&prefix).filter(|r| !r.is_empty()) else { continue };
+        let top = rel.split('/').next().unwrap();
+        targets.folded.entry(top.to_lowercase()).or_insert_with(|| top.to_string());
+        if rel == top {
+            e.path = join(inner, top);
+            targets.exact.insert(top.to_string(), e);
+        } else {
+            targets.exact.entry(top.to_string()).or_insert_with(|| crate::ArchiveEntry {
+                path: join(inner, top), size: 0, packed: 0, is_dir: true, modified_ms: 0, encrypted: false, is_link: false,
+            });
+            targets.below.push((n, e.is_dir));
+        }
+    }
+    Ok(targets)
+}
+
 /// What is already in `inner_dir` of the archive under the top-level names that adding `sources` there would use: per source whose
 /// name is taken (case ignored), its name as added, and the entry that is there (an implied folder, with no entry of its own, is a
 /// folder of size 0 and no date). For asking the user before [`add_with`].
 pub fn add_clashes(archive: &Path, sources: &[PathBuf], inner_dir: &str, opts: &Options) -> Result<Vec<(String, crate::ArchiveEntry)>> {
-    let inner = norm(inner_dir);
-    let entries = super::list_with(archive, opts)?;
+    let targets = add_targets(archive, &norm(inner_dir), opts)?;
     let mut out = Vec::new();
     for src in sources {
         let Some(top) = src.file_name().map(|n| n.to_string_lossy().into_owned()) else { continue };
-        let at = join(&inner, &top).to_lowercase();
-        let below = format!("{at}/");
-        let mut found: Option<crate::ArchiveEntry> = None;
-        for e in &entries {
-            let n = norm(&e.path).to_lowercase();
-            if n == at {
-                found = Some(crate::ArchiveEntry { path: join(&inner, &top), ..e.clone() });
-                break;
-            }
-            if found.is_none() && n.starts_with(&below) {
-                found = Some(crate::ArchiveEntry { path: join(&inner, &top), size: 0, packed: 0, is_dir: true, modified_ms: 0, encrypted: false, is_link: false });
-            }
-        }
-        if let Some(e) = found {
-            out.push((top, e));
+        if let Some(e) = targets.get(&top) {
+            out.push((top, e.clone()));
         }
     }
     Ok(out)
 }
 
 /// [`add`], with `taken` saying what becomes of an added item whose top-level name is already in `inner_dir` (given that name as
-/// added): [`crate::Taken::Replace`] takes the old entry out (a folder with everything below it), [`crate::Taken::Skip`] leaves the
-/// item out, [`crate::Taken::As`] adds it under that name, [`crate::Taken::KeepBoth`] numbers it as [`add`] does.
+/// added): [`crate::Taken::Replace`] takes the old entry out, [`crate::Taken::Skip`] leaves the item out, [`crate::Taken::As`] adds
+/// it under that name, [`crate::Taken::KeepBoth`] numbers it as [`add`] does. A folder that replaces a folder goes into it, as on a
+/// disk: its files take the place of those of the same path, and what else the old one holds stays. A file never replaces a folder, or a
+/// folder a file: both stay. (It took all of the old one out, and an archive has no Recycle Bin and no Undo.)
 ///
 /// WHY (Discord thread 1584951157380485440): a file pasted into a .zip over one of the same name always came in as "name (2)", with
 /// no way to replace the one inside, as Explorer's ZIP folder and a plain folder ask.
@@ -147,8 +223,8 @@ impl Member {
 }
 
 /// The one file at `inner` (letter case ignored, as everywhere here). `None` when nothing is there, when it is no plain file, and
-/// when the name is not its alone (two members of one name, "a.txt" beside "A.TXT", a file and a folder): a replace takes out every
-/// member of the name, so with more than one of them it would take the others along.
+/// when the name is not its alone (two members of one name, "a.txt" beside "A.TXT", a file and a folder): a save back must be
+/// unambiguous.
 fn member_among(entries: &[crate::ArchiveEntry], inner: &str) -> Option<Member> {
     let at = norm(inner).to_lowercase();
     let below = format!("{at}/");
@@ -230,23 +306,17 @@ fn add_waited(
     let part = crate::part_path(archive);
     let mut items = collect(sources, &[archive.to_path_buf(), part])?;
 
-    // Names that already exist in the archive (files, folders and the folders they imply).
-    let mut taken: HashSet<String> = HashSet::new();
-    for e in super::list_with(archive, opts)? {
-        let n = norm(&e.path);
-        let mut acc = String::new();
-        for comp in n.split('/') {
-            acc = join(&acc, comp);
-            taken.insert(acc.to_lowercase());
-        }
-    }
+    let targets = add_targets(archive, &inner, opts)?;
+    let mut taken: HashSet<String> = targets.folded.keys().cloned().collect();
 
     // Resolve top-level collisions, then move everything under `inner`.
     let mut tops: Vec<(String, String)> = Vec::new(); // (old top, new top)
     let mut renamed = 0u64;
-    // the entries a replaced item takes the place of (lower case, under `inner`), and the items left out
+    // the entries a replaced item takes the place of (as stored, under `inner`), and the items left out
     let mut replaced: Vec<String> = Vec::new();
     let mut skipped: HashSet<String> = HashSet::new();
+    // the added folders that go into one that is there: where each of their folders goes
+    let mut merged: HashMap<String, String> = HashMap::new();
     for it in &items {
         let top = it.name.split('/').next().unwrap_or("").to_string();
         if tops.iter().any(|(o, _)| *o == top) || skipped.contains(&top) {
@@ -254,14 +324,21 @@ fn add_waited(
         }
         let is_dir = it.is_dir && !it.name.contains('/');
         let mut new = top.clone();
-        if taken.contains(&join(&inner, &top).to_lowercase()) {
+        if let Some(target) = targets.get(&top) {
             match taken_as(&top) {
                 crate::Taken::Skip => {
                     skipped.insert(top);
                     continue;
                 }
+                crate::Taken::Replace if is_dir && target.is_dir => {
+                    merged.insert(top.clone(), target.path.clone());
+                    tops.push((top, new));
+                    continue;
+                }
+                // (a file where a folder is, or the other way round: both stay, as on a disk)
+                crate::Taken::Replace if is_dir != target.is_dir => {}
                 crate::Taken::Replace => {
-                    replaced.push(join(&inner, &top).to_lowercase());
+                    replaced.push(target.path.clone());
                     tops.push((top, new));
                     continue;
                 }
@@ -271,7 +348,7 @@ fn add_waited(
         }
         let base = new.clone();
         let mut n = 2;
-        while taken.contains(&join(&inner, &new).to_lowercase()) {
+        while taken.contains(&new.to_lowercase()) {
             let (stem, ext) = if is_dir { (base.as_str(), "") } else { split_name(&base) };
             new = format!("{stem} ({n}){ext}");
             n += 1;
@@ -279,14 +356,50 @@ fn add_waited(
         if new != top {
             renamed += 1;
         }
-        taken.insert(join(&inner, &new).to_lowercase());
+        taken.insert(new.to_lowercase());
         tops.push((top, new));
     }
     items.retain(|it| !skipped.contains(it.name.split('/').next().unwrap_or("")));
     if items.is_empty() {
         return Ok(EditStats::default());
     }
-    for it in &mut items {
+    let mut replaced_files: HashSet<String> = HashSet::new();
+    let mut there = if merged.is_empty() { There::default() } else { There::of(&targets) };
+    // the names that come in: a number is free only when none of them has it either, before or after this one
+    let coming: HashSet<String> = if merged.is_empty() { HashSet::new() } else { items.iter().map(|it| folded_name(&it.name)).collect() };
+    items.retain_mut(|it| {
+        if merged.contains_key(&it.name) {
+            return false; // the folder that is there stays
+        }
+        // (a folder comes before what is in it)
+        if let Some((dir, name)) = it.name.rsplit_once('/')
+            && let Some(at) = merged.get(dir)
+        {
+            let mut new = join(at, name);
+            match there.get(&new).map(|(path, is_dir)| (path.to_string(), is_dir)) {
+                Some((path, true)) if it.is_dir => {
+                    merged.insert(it.name.clone(), path);
+                    return false;
+                }
+                Some((path, false)) if !it.is_dir => {
+                    replaced_files.insert(path);
+                }
+                // a file where a folder is, or the other way round: both stay, as on a disk
+                Some(_) => {
+                    let (stem, ext) = if it.is_dir { (name, "") } else { split_name(name) };
+                    let free = |name: &String| there.get(&join(at, name)).is_none() && !coming.contains(&folded_name(&format!("{dir}/{name}")));
+                    new = join(at, &(2..).map(|n| format!("{stem} ({n}){ext}")).find(free).expect("a free number"));
+                    there.put(&new, it.is_dir);
+                    renamed += 1;
+                }
+                None => {}
+            }
+            if it.is_dir {
+                merged.insert(it.name.clone(), new.clone());
+            }
+            it.name = new;
+            return true;
+        }
         let (top, rest) = match it.name.split_once('/') {
             Some((t, r)) => (t.to_string(), Some(r.to_string())),
             None => (it.name.clone(), None),
@@ -297,14 +410,18 @@ fn add_waited(
             None => new.clone(),
         };
         it.name = join(&inner, &name);
+        true
+    });
+    if items.is_empty() {
+        return Ok(EditStats::default());
     }
 
     let added_files = items.iter().filter(|i| !i.is_dir).count() as u64;
     let added_dirs = items.iter().filter(|i| i.is_dir).count() as u64;
     let below: Vec<String> = replaced.iter().map(|r| format!("{r}/")).collect();
     let removed = |name: &str| {
-        let n = norm(name).to_lowercase();
-        replaced.iter().zip(&below).any(|(r, b)| n == *r || n.starts_with(b.as_str()))
+        let n = norm(name);
+        replaced_files.contains(&n) || replaced.iter().zip(&below).any(|(r, b)| n == *r || n.starts_with(b.as_str()))
     };
     let info = rewrite(archive, opts, &removed, &|_| None, items, progress, cancelled)?;
     Ok(EditStats { added_files, added_dirs, renamed, removed: info.removed, archive_bytes: info.archive_bytes })
@@ -385,9 +502,12 @@ pub fn rename(
     if from.is_empty() {
         bail!(crate::tr::tr("Öğe bulunamadı"));
     }
-    let prefix = format!("{from}/");
     let (taken, raw) = existing_names(archive, opts)?;
-    if !raw.iter().any(|n| *n == from || n.starts_with(&prefix)) {
+    let exists = |path: &str| {
+        let prefix = format!("{path}/");
+        raw.iter().any(|n| n == path || n.starts_with(&prefix))
+    };
+    if !exists(&from) {
         bail!(crate::tr::tr("Öğe bulunamadı"));
     }
     let parent = from.rsplit_once('/').map(|(p, _)| p).unwrap_or("");
@@ -395,9 +515,14 @@ pub fn rename(
     if new_from == from {
         return Ok(EditStats { archive_bytes: fs::metadata(archive).map(|m| m.len()).unwrap_or(0), ..Default::default() });
     }
-    if new_from.to_lowercase() != from.to_lowercase() && taken.contains(&new_from.to_lowercase()) {
+    // Docs and docs can both be there (#5103), even with no entries of their own.
+    // A change of case must not merge one folder into the other.
+    let key = new_from.to_lowercase();
+    let occupied = if key == from.to_lowercase() { exists(&new_from) } else { taken.contains(&key) };
+    if occupied {
         bail!(crate::tr::tr("Bu adda bir öğe zaten var"));
     }
+    let prefix = format!("{from}/");
     let mapper = |name: &str| -> Option<String> {
         let n = norm(name);
         let slash = if name.ends_with('/') { "/" } else { "" };
@@ -1119,7 +1244,7 @@ mod tests {
     }
 
     /// A saved copy takes the place of the member it was taken from, again and again, and of nothing else: not of a member of
-    /// another archive at the same path, and not where two members share the name (both would be taken out for the one).
+    /// another archive at the same path, and not where two members share the name.
     #[test]
     fn a_copy_goes_back_only_to_its_own_member() {
         let (out, arch) = build(Some(Format::Zip), "a.zip", None);
@@ -1357,6 +1482,125 @@ mod tests {
     }
 
     #[test]
+    fn replace_keeps_archive_members_that_differ_only_in_case() {
+        let out = tmp("replace-case");
+        let arch = out.join("both.zip");
+        let mut zw = zip::ZipWriter::new(File::create(&arch).unwrap());
+        for (name, data) in [("README.txt", "first"), ("Readme.txt", "replace"), ("docs/old", "keep"), ("Docs/old", "stays"), ("docs/fresh", "keep too"), ("Docs/fresh", "replace")] {
+            zw.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+            zw.write_all(data.as_bytes()).unwrap();
+        }
+        zw.finish().unwrap();
+        let sources = [out.join("Readme.txt"), out.join("Docs")];
+        fs::write(&sources[0], b"new").unwrap();
+        fs::create_dir(&sources[1]).unwrap();
+        fs::write(sources[1].join("fresh"), b"added").unwrap();
+        let o = opts(None);
+        let clashes = add_clashes(&arch, &sources, "", &o).unwrap();
+        assert_eq!(clashes[0].1.size, 7, "the exact file is shown in the question");
+        assert_eq!(clashes[1].1.path, "Docs");
+        let st = add_with(&arch, &sources, "", &o, &|_| crate::Taken::Replace, &mut |_| {}, &|| false).unwrap();
+        assert_eq!(st.removed, 2);
+        let mut za = zip::ZipArchive::new(File::open(&arch).unwrap()).unwrap();
+        for (name, data) in [("README.txt", "first"), ("Readme.txt", "new"), ("docs/old", "keep"), ("Docs/old", "stays"), ("docs/fresh", "keep too"), ("Docs/fresh", "added")] {
+            let mut text = String::new();
+            za.by_name(name).unwrap().read_to_string(&mut text).unwrap();
+            assert_eq!(text, data, "{name}");
+        }
+        drop(za);
+        let _ = fs::remove_dir_all(&out);
+    }
+
+    /// "Replace" for a folder took everything out of the archive that the old folder held.
+    #[test]
+    fn a_folder_that_replaces_one_in_an_archive_goes_into_it() {
+        for ext in ["zip", "7z", "tar", "tar.gz"] {
+            let out = tmp(&format!("replace-folder-{}", ext.replace('.', "-")));
+            let arch = out.join(format!("backup.{ext}"));
+            let write = |rel: &str, text: &str| {
+                let p = out.join(rel);
+                fs::create_dir_all(p.parent().unwrap()).unwrap();
+                fs::write(p, text).unwrap();
+            };
+            let o = opts(None);
+            let read = || -> Vec<(String, String)> {
+                let dest = tmp("replace-folder-out");
+                extract_with(&arch, &dest, &o, &mut |_| {}, &|| false).unwrap();
+                let mut all: Vec<_> = collect(&[dest.join("Photos")], &[]).unwrap().into_iter()
+                    .filter(|i| !i.is_dir)
+                    .map(|i| (i.name.strip_prefix("Photos/").unwrap().to_string(), fs::read_to_string(&i.path).unwrap()))
+                    .collect();
+                all.sort();
+                let _ = fs::remove_dir_all(&dest);
+                all
+            };
+            let is = |want: &[(&str, &str)]| {
+                let want: Vec<(String, String)> = want.iter().map(|(n, t)| (n.to_string(), t.to_string())).collect();
+                assert_eq!(read(), want, "{ext}");
+            };
+            // what the archive has: "note" is a file there, "pic.txt" and "thing" are folders
+            for (rel, text) in [("1.jpg", "old"), ("2.jpg", "old"), ("Edited/1.jpg", "old"), ("Edited/3.jpg", "old"), ("note", "old"), ("pic.txt/x", "old"), ("thing/x", "old")] {
+                write(&format!("old/Photos/{rel}"), text);
+            }
+            if let Some(tar) = ext.strip_prefix("tar") {
+                // (folders with no entries of their own, as many programs write them)
+                let f = File::create(&arch).unwrap();
+                let w: Box<dyn Write> = if tar.is_empty() { Box::new(f) } else { Box::new(flate2::write::GzEncoder::new(f, flate2::Compression::new(3))) };
+                let mut tb = tar::Builder::new(w);
+                for i in collect(&[out.join("old/Photos")], &[]).unwrap().iter().filter(|i| !i.is_dir) {
+                    tb.append_path_with_name(&i.path, &i.name).unwrap();
+                }
+                tb.into_inner().unwrap().flush().unwrap();
+            } else {
+                let format = if ext == "7z" { Format::SevenZ } else { Format::Zip };
+                crate::compress(&[out.join("old/Photos")], &arch, format, 5, &mut |_| {}, &|| false).unwrap();
+            }
+            for (rel, text) in [("2.JPG", "new"), ("4.jpg", "new"), ("EDITED/3.jpg", "new"), ("EDITED/More/5.jpg", "new"), ("note/y", "new"), ("pic.txt", "new"), ("thing", "new")] {
+                write(&format!("new/Photos/{rel}"), text);
+            }
+            // the first free number is the name of another added one, which comes later ("thing") or came before ("pic.txt")
+            for rel in ["note (2)/z", "pic (2).txt", "thing (2)"] {
+                write(&format!("new/Photos/{rel}"), "new 2");
+            }
+            let src = [out.join("new/Photos")];
+            let put = |taken: crate::Taken, stop_at: u32| {
+                let asked = Cell::new(0);
+                add_with(&arch, &src, "", &o, &|_| taken.clone(), &mut |_| {}, &|| asked.replace(asked.get() + 1) >= stop_at)
+            };
+            let before = fs::read(&arch).unwrap();
+            // skipped, or stopped on the way: the archive stays as it was
+            put(crate::Taken::Skip, u32::MAX).unwrap();
+            assert!(put(crate::Taken::Replace, 4).unwrap_err().is::<Cancelled>());
+            assert_eq!(fs::read(&arch).unwrap(), before, "{ext}");
+            let st = put(crate::Taken::Replace, u32::MAX).unwrap();
+            assert_eq!((st.removed, st.renamed), (2, 3), "{ext}: {st:?}");
+            is(&[
+                ("1.jpg", "old"), ("2.JPG", "new"), ("4.jpg", "new"), ("Edited/1.jpg", "old"), ("Edited/3.jpg", "new"), ("Edited/More/5.jpg", "new"),
+                ("note", "old"), ("note (2)/z", "new 2"), ("note (3)/y", "new"), ("pic (2).txt", "new 2"), ("pic (3).txt", "new"), ("pic.txt/x", "old"),
+                ("thing (2)", "new 2"), ("thing (3)", "new"), ("thing/x", "old"),
+            ]);
+            // an archive's own spelling of a folder is kept, so there are not two of them
+            assert!(list_with(&arch, &o).unwrap().iter().all(|e| !e.path.contains("EDITED")), "{ext}");
+            // both kept: beside it, as before
+            assert_eq!(put(crate::Taken::KeepBoth, u32::MAX).unwrap().renamed, 1);
+            assert_eq!(read().len(), 15, "{ext}");
+            assert!(list_with(&arch, &o).unwrap().iter().any(|e| norm(&e.path) == "Photos (2)/EDITED/3.jpg"), "{ext}");
+            // a file never takes a folder's place, nor a folder a file's
+            write("list", "old");
+            write("odd/Photos", "new");
+            write("odd/list/z", "new");
+            add(&arch, &[out.join("list")], "", &o, &mut |_| {}, &|| false).unwrap();
+            let odd = [out.join("odd/Photos"), out.join("odd/list")];
+            let st = add_with(&arch, &odd, "", &o, &|_| crate::Taken::Replace, &mut |_| {}, &|| false).unwrap();
+            assert_eq!((st.removed, st.renamed), (0, 2), "{ext}: {st:?}");
+            assert_eq!(read().len(), 15, "{ext}");
+            let now: Vec<String> = list_with(&arch, &o).unwrap().iter().map(|e| norm(&e.path)).collect();
+            assert!(["Photos (3)", "list", "list (2)/z"].iter().all(|p| now.iter().any(|n| n == p)), "{ext}: {now:?}");
+            let _ = fs::remove_dir_all(&out);
+        }
+    }
+
+    #[test]
     fn edit_zip() {
         check_format(Some(Format::Zip), "t.zip");
     }
@@ -1470,6 +1714,27 @@ mod tests {
             assert!(extract_with(&arch, &out.join("no"), &opts(None), &mut |_| {}, &|| false).is_err(), "{name} is still protected");
             let _ = fs::remove_dir_all(&out);
         }
+    }
+
+    #[test]
+    fn changing_case_inside_a_zip_does_not_merge_two_folders() {
+        let out = tmp("case");
+        let arch = out.join("case.zip");
+        let mut zw = zip::ZipWriter::new(File::create(&arch).unwrap());
+        for name in ["Docs/a", "docs/b", "Readme", "README"] {
+            zw.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+            zw.write_all(name.as_bytes()).unwrap();
+        }
+        zw.finish().unwrap();
+        let o = opts(None);
+        let before = fs::read(&arch).unwrap();
+        for (from, to) in [("Docs", "docs"), ("Readme", "README")] {
+            assert!(err(run_rename(&arch, from, to, &o)).contains("zaten var"));
+            assert_eq!(fs::read(&arch).unwrap(), before);
+        }
+        run_rename(&arch, "Docs", "DOCS", &o).unwrap();
+        assert_eq!(names(&arch, &o), ["DOCS/a", "README", "Readme", "docs/b"]);
+        let _ = fs::remove_dir_all(&out);
     }
 
     #[test]

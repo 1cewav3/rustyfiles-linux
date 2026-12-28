@@ -88,6 +88,12 @@ impl DesktopView {
         self.say(text, cx);
     }
 
+    /// Tells the user that a new item, a pasted file or a shortcut could not be made, with Windows' reason.
+    pub(super) fn say_not_made(&mut self, e: &anyhow::Error, cx: &mut Context<Self>) {
+        let text = format!("{}: {}", t!("Yeni öğe oluşturulamadı"), crate::shellless::op_failure_text(e));
+        self.say(&text, cx);
+    }
+
     /// Whether the desktop's files may be changed now; says why not, when not. `ids`: the items the change is for.
     fn may_change(&mut self, ids: &[ItemId], cx: &mut Context<Self>) -> bool {
         // an item the model no longer knows is not ours to change either
@@ -298,7 +304,10 @@ impl DesktopView {
                             cx.notify();
                         });
                     }
-                    Err(e) => log::warn!("desktop paste as a file: {e:#}"),
+                    Err(e) => {
+                        log::warn!("desktop paste as a file: {e:#}");
+                        let _ = this.update(cx, |v, cx| v.say_not_made(&e, cx));
+                    }
                 }
                 return;
             }
@@ -537,8 +546,7 @@ impl DesktopView {
                 }
                 Err(e) => {
                     log::warn!("desktop new item: {e:#}");
-                    let text = format!("{}: {}", t!("Yeni öğe oluşturulamadı"), crate::shellless::op_failure_text(&e));
-                    let _ = this.update(cx, |v, cx| v.say(&text, cx));
+                    let _ = this.update(cx, |v, cx| v.say_not_made(&e, cx));
                 }
             }
         })
@@ -650,7 +658,10 @@ impl DesktopView {
             match rx.await.unwrap_or(Ok(false)) {
                 Ok(true) => {
                     crate::undo::push(crate::undo::UndoOp::Renamed { from: from.clone(), to: to.clone() });
-                    cx.update(|cx| crate::tags::update(cx, |t| t.moved(&from, &to)));
+                    cx.update(|cx| {
+                        crate::tags::update(cx, |t| t.moved(&from, &to));
+                        crate::places::pins_follow(cx, &from, Some(&to));
+                    });
                     // the cell goes with the item; the folder watcher shows the new name a moment later
                     let _ = this.update(cx, |v, cx| {
                         v.store.edit().rename(&old_id, &new_id);
@@ -729,7 +740,12 @@ impl DesktopView {
                     let dest_public = self.public_dir().is_some_and(|p| policy::is_under(&dest, &p));
                     match policy::links_into_folder(self.read_only(), dest_public) {
                         Ok(()) => {
-                            cx.background_spawn(async move { crate::ops::make_shortcuts(&sources, &dest) }).detach();
+                            cx.spawn(async move |this, cx| {
+                                if let Err(e) = cx.background_spawn(async move { crate::ops::make_shortcuts(&sources, &dest) }).await {
+                                    let _ = this.update(cx, |v, cx| v.say_not_made(&e, cx));
+                                }
+                            })
+                            .detach();
                         }
                         Err(why) => self.refuse(why, cx),
                     }
@@ -803,7 +819,7 @@ impl DesktopView {
         self.refresh_peers(cx);
     }
 
-    /// "Sort by": the icons are laid out once in that order from the top-left and stay where they are put from then on.
+    /// "Sort by": the icons of each monitor are laid out there once in that order from the top-left and stay where they are put from then on.
     pub(super) fn sort_by(&mut self, key: SortName, descending: bool, cx: &mut Context<Self>) {
         let Some(b) = self.backend.clone() else { return };
         self.touch_layout();
@@ -819,9 +835,7 @@ impl DesktopView {
         rf_core::desktop::items::sort_items(&mut items, key.key(), pref.dir());
         let shown: Vec<ItemId> = items.iter().map(|i| i.id.clone()).collect();
         let model = b.items.listing();
-        self.store.edit().set_auto_arrange(true);
-        let resolved = self.store.edit().resolve(&b.specs, rf_core::desktop::layout::Listing { shown: &shown, kept: &model.kept, complete: model.complete }, chrono::Utc::now().timestamp_millis());
-        self.store.edit().freeze(&b.specs, &resolved);
+        self.store.edit().sort_in_place(&b.specs, rf_core::desktop::layout::Listing { shown: &shown, kept: &model.kept, complete: model.complete }, chrono::Utc::now().timestamp_millis());
         self.recompute(cx);
         self.refresh_peers(cx);
     }
@@ -923,7 +937,9 @@ fn give_to_program(program: PathBuf, files: Vec<PathBuf>, rules: FolderRules, cx
                 }
                 match policy::links_into_folder(rules.read_only, dest_public) {
                     Ok(()) => {
-                        cx.background_spawn(async move { crate::ops::make_shortcuts(&files_for_folder, &dest) }).await;
+                        if let Err(e) = cx.background_spawn(async move { crate::ops::make_shortcuts(&files_for_folder, &dest) }).await {
+                            let _ = this.update(cx, |v, cx| v.say_not_made(&e, cx));
+                        }
                     }
                     Err(why) => {
                         let _ = this.update(cx, |v, cx| v.refuse(why, cx));

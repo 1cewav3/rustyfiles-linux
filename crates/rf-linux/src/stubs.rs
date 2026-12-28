@@ -814,6 +814,7 @@ pub mod keys {
     pub fn ctrl_down() -> bool { false }
     pub fn alt_down() -> bool { false }
     pub fn left_button_down() -> bool { false }
+    pub fn let_go_of_stale_modifiers() -> bool { false }
     pub fn shifted_char(_vk: u16) -> Option<String> { None }
     pub fn unshifted_char(_vk: u16) -> Option<String> { None }
 }
@@ -943,6 +944,7 @@ pub mod overlays {
     use std::sync::Arc;
     use std::sync::atomic::AtomicBool;
     pub fn indexes(_dir: &Path, _names: Vec<String>, _cancel: Arc<AtomicBool>) -> Vec<(String, i32)> { Vec::new() }
+    pub fn is_shortcut_arrow(_index: i32) -> bool { false }
     pub fn picture(_index: i32, _size: u32) -> Option<crate::thumbs::Bgra> { None }
 }
 
@@ -1418,7 +1420,7 @@ pub mod switcher {
     pub mod source {
         use std::path::PathBuf;
         pub fn exe_of(_pid: u32) -> Option<PathBuf> { None }
-        pub fn is_on_current_virtual_desktop(_h: isize) -> bool { true }
+        pub fn launch_may_use(_h: isize) -> bool { true }
     }
 }
 
@@ -1453,11 +1455,7 @@ pub mod taskbar_autohide {
 }
 pub mod taskbar_hide {}
 
-pub mod taskbar_progress {
-    #[derive(Debug, Clone, Copy, PartialEq)]
-    pub enum State { None, Busy, Normal(f32), Paused(f32), Error(f32) }
-    pub fn set(_hwnd: isize, _state: State) {}
-}
+pub use crate::dbus::taskbar_progress;
 
 pub mod tasklist {}
 pub mod toasts {}

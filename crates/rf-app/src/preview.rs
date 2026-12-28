@@ -104,6 +104,12 @@ pub struct Preview {
     #[cfg(windows)]
     settle_jpeg: Option<Task<()>>,
     #[cfg(windows)]
+    adjacent: Option<Entry>,
+    #[cfg(windows)]
+    warm: Option<Task<()>>,
+    #[cfg(windows)]
+    power_watch: Option<rf_win::sysstatus::Subscription>,
+    #[cfg(windows)]
     draft: Option<std::sync::Arc<RenderImage>>,
     #[cfg(windows)]
     draft_task: Option<(u32, Task<()>)>,
@@ -153,6 +159,12 @@ enum OwnPdf {
 /// Whether the pane draws this file as a PDF itself.
 fn own_pdf_for(on: bool, e: &Entry) -> bool {
     on && !e.is_dir() && !e.is_cloud_placeholder() && e.ext.eq_ignore_ascii_case("pdf")
+}
+
+/// Files with a picture saved in them whose preview handler goes first, if one is installed: Adobe's for Illustrator and EPS draws the
+/// artwork itself, and a G-code file may have no picture at all.
+fn handler_before_saved_picture(ext: &str) -> bool {
+    matches!(ext, "ai" | "eps" | "epsf" | "gcode" | "gco" | "bgcode")
 }
 
 /// How long the previous picture may stand in for one that is still loading.
@@ -322,7 +334,31 @@ fn is_playable_entry(path: &Path, e: &Entry, ts_video: Option<&(PathBuf, bool)>)
 fn is_text_like(e: &Entry) -> bool {
     // code and text by their kind, and every other type DirectLook knows as text (a `.conf`, a `.diff`, a `.csproj`): those showed
     // an icon here and their text there
-    matches!(icons::category(e), Category::Code | Category::Text) || is_table(e) || crate::look::viewers::text::EXTENSIONS.contains(&&*e.ext)
+    if matches!(icons::category(e), Category::Code | Category::Text) || is_table(e) || crate::look::viewers::text::EXTENSIONS.contains(&&*e.ext) {
+        return true;
+    }
+    let lower = e.name.to_ascii_lowercase();
+    matches!(
+        lower.as_str(),
+        "makefile"
+            | "gnumakefile"
+            | "dockerfile"
+            | "license"
+            | "copying"
+            | "readme"
+            | "changelog"
+            | "authors"
+            | "notice"
+            | ".bashrc"
+            | ".profile"
+            | ".zshrc"
+            | ".bash_profile"
+            | ".gitconfig"
+            | ".vimrc"
+            | "fstab"
+            | "hosts"
+            | "resolv.conf"
+    )
 }
 
 /// Separated values, shown as a table (the user, 2026-12-10: "our preview pane doesn't support CSV": it showed the raw lines).
@@ -384,7 +420,8 @@ fn hold_between_same_kind(shown: &Option<(PathBuf, Entry)>, next: &Option<(PathB
     match (shown, next) {
         (Some((old, a)), Some((new, b))) => {
             let kind = icons::category(a);
-            kind == icons::category(b) && (kind != Category::Image || old != new
+            kind == icons::category(b) && (old != new || a.is_cloud_placeholder() == b.is_cloud_placeholder())
+                && (kind != Category::Image || old != new
                 || (a.size == b.size && a.modified_ms == b.modified_ms && a.created_ms == b.created_ms))
         }
         _ => false,
@@ -413,6 +450,8 @@ enum TargetDecision {
 fn target_decision(shown: &Option<(PathBuf, Entry)>, next: &Option<(PathBuf, Entry)>) -> TargetDecision {
     match (shown, next) {
         (Some((a, ea)), Some((b, eb))) if a == b && ea.modified_ms == eb.modified_ms && ea.size == eb.size
+            // Downloading or freeing a cloud file can leave both dates and its size unchanged (#1745).
+            && ea.is_cloud_placeholder() == eb.is_cloud_placeholder()
             && (ea.created_ms == eb.created_ms || icons::category(eb) != Category::Image) => {
             if ea.shown() == eb.shown() { TargetDecision::Same } else { TargetDecision::Renamed }
         }
@@ -460,6 +499,12 @@ impl Preview {
             resume: None,
             #[cfg(windows)]
             settle_jpeg: None,
+            #[cfg(windows)]
+            adjacent: None,
+            #[cfg(windows)]
+            warm: None,
+            #[cfg(windows)]
+            power_watch: None,
             #[cfg(windows)]
             draft: None,
             #[cfg(windows)]
@@ -552,6 +597,27 @@ impl Preview {
                     self.free_draft(cx);
                 }
                 self.trace.shown();
+                // Only warm one adjacent JPEG after the selected photo has settled.
+                // A selection change drops the timer before it submits more work.
+                #[cfg(windows)]
+                if want <= 1024 && copy_dir.is_none() && let Some(next) = self.adjacent.take() {
+                    self.power_watch.get_or_insert_with(rf_win::sysstatus::power::watch_energy_saver);
+                    let directory = dir.to_path_buf();
+                    self.warm = Some(cx.spawn(async move |this, cx| {
+                        cx.background_executor().timer(std::time::Duration::from_millis(110)).await;
+                        let drive = directory.clone();
+                        if !cx.background_executor().spawn(async move {
+                            rf_win::sysstatus::power::can_prefetch() && rf_win::organize::on_fixed_drive(&drive)
+                        }).await {
+                            return;
+                        }
+                        let _ = this.update(cx, |pv, cx| {
+                            if cx.global::<crate::settings::Settings>().preview_prefetch_jpeg && !pv.images.read(cx).pane_photo_cached(&directory, &next, want) {
+                                pv.images.update(cx, |cache, cx| { let _ = cache.pane_picture(&directory, &next, want, cx); });
+                            }
+                        });
+                    }));
+                }
                 self.last_thumb = Some((im.clone(), hold_generation(dir, e)));
                 Some(im)
             }
@@ -1321,9 +1387,8 @@ impl Preview {
             return false;
         }
         // Design files show the picture saved inside them (their thumbnail): CorelDRAW's preview
-        // handler draws only the page, an empty sheet when the design sits beside it. Adobe's
-        // handler for Illustrator / EPS draws the artwork itself, so it stays when installed.
-        if rf_win::design::is_design_ext(&ext) && !matches!(ext.as_str(), "ai" | "eps" | "epsf") {
+        // handler draws only the page, an empty sheet when the design sits beside it.
+        if rf_win::design::is_design_ext(&ext) && !handler_before_saved_picture(&ext) {
             return false;
         }
         let playable = self.playable(path, e);
@@ -1398,7 +1463,7 @@ impl Preview {
     fn property_rows(&self, path: &Path, e: &Entry, cx: &App) -> Vec<(&'static str, String)> {
         // (on request and not asked for yet: no size line, the button below asks for it)
         let waits = cx.global::<crate::settings::Settings>().preview_folder_size_on_request && self.folder_size.as_ref().is_none_or(|(fp, _)| fp != path);
-        let folder_size = if e.is_dir() && !crate::archive_view::is_browsable_path(path) && !waits {
+        let folder_size = if e.is_dir() && crate::archive_view::folder_has_size(path) && !waits {
             let on_disk = cx.global::<crate::settings::Settings>().folder_size_on_disk;
             Some(match &self.folder_size {
                 Some((fp, Some(fs))) if fp == path => {
@@ -1425,6 +1490,33 @@ impl Preview {
     /// The listing was refreshed. Nothing is measured here: a closed pane is not fed, and walks the folder once it is shown again.
     pub fn listing_refreshed(&mut self) {
         self.refreshed = true;
+    }
+
+    pub(crate) fn set_browsing_target(&mut self, target: Option<(PathBuf, Entry)>, _folder: &Entity<crate::folder_view::FolderView>, cx: &mut Context<Self>) {
+        #[cfg(windows)]
+        let enabled = cx.global::<crate::settings::Settings>().preview_prefetch_jpeg && std::env::var_os("RUSTYFILES_NO_PREFETCH").is_none();
+        #[cfg(windows)]
+        if !enabled {
+            self.warm = None;
+            self.adjacent = None;
+            self.power_watch = None;
+        }
+        #[cfg(windows)]
+        let next = if enabled && matches!(target_decision(&self.target, &target), TargetDecision::New) {
+            target.as_ref().and_then(|(path, entry)| {
+                if !(entry.ext.eq_ignore_ascii_case("jpg") || entry.ext.eq_ignore_ascii_case("jpeg"))
+                    || path.starts_with(r"\") || crate::nav_touch::may_hold_archive(path)
+                    || rf_win::ftp::is_remote(path) || rf_win::sftp::is_sftp(path) || entry.is_cloud_placeholder() { return None; }
+                let [before, after] = _folder.read(cx).photo_neighbours(path)?;
+                let backward = after.as_ref().is_some_and(|e| self.target.as_ref().is_some_and(|(old, _)| {
+                    old.parent() == path.parent() && old.file_name() == Some(std::ffi::OsStr::new(&*e.name))
+                }));
+                if backward { before } else { after }
+            })
+        } else { None };
+        self.set_target(target, cx);
+        #[cfg(windows)]
+        if next.is_some() { self.adjacent = next; }
     }
 
     /// Called by the workspace whenever the focused item may have changed.
@@ -1469,6 +1561,8 @@ impl Preview {
         {
             self.draft_task = None;
             self.free_draft(cx);
+            self.adjacent = None;
+            self.warm = None;
             // Dropping the timer on a new selection cancels the previous request.
             let repeat = self.changed_at.elapsed() < std::time::Duration::from_millis(100)
                 && matches!((&self.target, &target), (Some((old, _)), Some((path, e)))
@@ -1607,7 +1701,7 @@ impl Preview {
             // a folder inside an archive has no size on disk to walk; with "on request" set, it waits for the pane's button
             // (discussion 1127: a big folder or a share was walked just by being selected)
             let on_request = cx.global::<crate::settings::Settings>().preview_folder_size_on_request;
-            if e.is_dir() && !crate::archive_view::is_browsable_path(path) && !on_request {
+            if e.is_dir() && crate::archive_view::folder_has_size(path) && !on_request {
                 self.start_folder_size(path.clone(), cx);
             }
         }
@@ -1738,7 +1832,7 @@ pub(crate) fn item_property_rows(
 ) -> Vec<(&'static str, String)> {
     let dir = path.parent().map(Path::to_path_buf).unwrap_or_default();
     let mut rows: Vec<(&'static str, String)> = vec![(t!("Tür"), icons::type_label(e).to_string())];
-    if e.is_dir() && !crate::archive_view::is_browsable_path(path) {
+    if e.is_dir() && crate::archive_view::folder_has_size(path) {
         if let Some(size) = folder_size {
             rows.push((t!("Boyut"), size));
         }
@@ -1815,6 +1909,10 @@ fn read_text_head(path: &Path) -> Option<String> {
     let s = if buf.starts_with(&[0xFF, 0xFE]) {
         let u: Vec<u16> = buf[2..].chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
         String::from_utf16_lossy(&u)
+    } else if buf.starts_with(&[0xFE, 0xFF]) {
+        // (the same with the bytes of each letter the other way round)
+        let u: Vec<u16> = buf[2..].chunks_exact(2).map(|c| u16::from_be_bytes([c[0], c[1]])).collect();
+        String::from_utf16_lossy(&u)
     } else if buf.iter().take(4096).filter(|&&b| b == 0).count() > 2 {
         return None; // binary
     } else {
@@ -1841,7 +1939,7 @@ fn render_extra_sized(p: &Palette, x: &Extra, tall: bool) -> AnyElement {
                     .items_center()
                     .text_xs()
                     .child(Icon::new(if *dir { L::Folder } else { L::File }).size(icon::XS).text_color(p.text_secondary))
-                    .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().child(crate::rtl::display_text(&name)))
+                    .child(crate::rtl::cut_name(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap(), crate::rtl::display_text(&name)))
                     .children((!*dir).then(|| div().text_color(p.text_tertiary).child(format::size(*size))))
             });
             v_flex()
@@ -1978,7 +2076,7 @@ impl Preview {
             cx.background_executor().timer(std::time::Duration::from_millis(400)).await;
             let _ = cx.update(|cx| {
                 let snapshot = cx.global::<crate::settings::Settings>().clone();
-                std::thread::spawn(move || snapshot.save());
+                snapshot.save_in_background(|_| {});
             });
         }));
         cx.notify();
@@ -2175,7 +2273,7 @@ impl Preview {
         let hash_section: Option<AnyElement> = if e.is_dir() {
             // a folder's size on request (discussion 1127): the button until it is asked for
             let asked = self.folder_size.as_ref().is_some_and(|(fp, _)| *fp == path);
-            (cx.global::<crate::settings::Settings>().preview_folder_size_on_request && !asked && !crate::archive_view::is_browsable_path(&path)).then(|| {
+            (cx.global::<crate::settings::Settings>().preview_folder_size_on_request && !asked && crate::archive_view::folder_has_size(&path)).then(|| {
                 let path2 = path.clone();
                 div()
                     .id("folder-size-btn")
@@ -2477,6 +2575,23 @@ mod clear_tip_tests {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn common_extensionless_text_files_are_text_like() {
+        let entry = |name: &str| rf_core::Entry::new(name, rf_core::EntryKind::File, 256, 0, 0, 0);
+        for name in ["Makefile", "Dockerfile", "LICENSE", "README", ".bashrc", ".gitconfig", "hosts"] {
+            assert!(super::is_text_like(&entry(name)), "expected {name} to preview as text");
+        }
+        assert!(!super::is_text_like(&entry("archive.zip")));
+        assert!(!super::is_text_like(&entry("photo.png")));
+    }
+
+    /// A G-code file without a picture keeps the preview it had; a CorelDRAW drawing its saved picture.
+    #[test]
+    fn a_handler_goes_before_the_saved_picture_only_for_some_types() {
+        assert!(["ai", "eps", "gcode", "gco", "bgcode"].into_iter().all(super::handler_before_saved_picture));
+        assert!(!["cdr", "kra", "pdn", "sketch"].into_iter().any(super::handler_before_saved_picture));
+    }
+
     /// Issue 5047: only a PDF, only with the setting, and never one whose contents are still in the cloud (it would be fetched).
     #[test]
     fn a_pdf_is_drawn_here_only_with_the_setting() {
@@ -2700,6 +2815,19 @@ mod tests {
         }
     }
 
+    #[test]
+    fn online_only_changes_reload_the_selected_photo() {
+        use rf_core::{Entry, EntryKind, attrs};
+        let photo = |flags| Some((std::path::PathBuf::from("a.jpg"), Entry::new("a.jpg", EntryKind::File, 4096, 0, 0, flags)));
+        let local = photo(0);
+        let cloud = photo(attrs::RECALL_ON_DATA_ACCESS);
+        for (old, new) in [(&local, &cloud), (&cloud, &local)] {
+            assert_eq!(super::target_decision(old, new), super::TargetDecision::New);
+            assert!(!super::hold_between_same_kind(old, new));
+        }
+        assert_eq!(super::target_decision(&cloud, &photo(attrs::OFFLINE)), super::TargetDecision::Same);
+    }
+
     /// Issue 3526: after a rename the listing arrives under the new name at the same path, size and time.
     /// The pane must refresh its stored entry there instead of dropping it, or its name line stays one
     /// rename behind (the old comparison ignored the name); the picture and text stay, so no reload.
@@ -2828,6 +2956,9 @@ mod tests {
 
         let bin = dir.join("sample.bin");
         std::fs::write(&bin, [0u8, 1, 0, 2, 0, 3, 4]).unwrap();
+        let be = dir.join("be.txt");
+        std::fs::write(&be, "\u{feff}Merhaba dünya\nikinci".encode_utf16().flat_map(u16::to_be_bytes).collect::<Vec<u8>>()).unwrap();
+        assert_eq!(super::read_text_head(&be).as_deref(), Some("Merhaba dünya\nikinci"));
         assert_eq!(super::read_text_head(&bin), None);
         let _ = std::fs::remove_dir_all(&dir);
     }
