@@ -3693,6 +3693,8 @@ pub const EN: &[(&str, &str)] = &[
     ("Windows masaüstünün yerleşimini kopyala", "Copy the Windows desktop layout"),
     ("rustyfiles masaüstü bir sonraki açılışında, simgelerin Windows masaüstündeki yerlerini yeniden alır; böylece simgeleriniz karışmaz. Windows'un masaüstü kullanılırken bu anahtarı ve \"rustyfiles masaüstü\"nü açın. Kopyalanınca kendiliğinden kapanır; rustyfiles masaüstündeki mevcut yerleşimin yerini alır.", "The next time the rustyfiles desktop starts, it takes the icon positions from the Windows desktop again, so your icons are not mixed up. While Windows' desktop is in use, turn this and \"rustyfiles desktop\" on. It turns itself off once copied, and replaces the layout the rustyfiles desktop has now."),
     ("Sürücüleri gruplara ayır", "Split the drives into groups"),
+    ("Aç satırında sade simge", "Plain icon beside Open"),
+    ("Dosya Gezgini görünümünde \"Aç\" satırı, dosyanın ya da klasörün kendi simgesi yerine diğer satırlardaki gibi sade bir simge gösterir. rustyfiles'ın kendi görünümünde zaten böyledir.", "In the File Explorer look, \"Open\" shows a plain icon like the other rows instead of the file's or folder's own icon. rustyfiles' own look does this already."),
     ("Simge düğmeleri yerine satırlar", "Rows instead of icon buttons"),
     ("Menünün üstündeki simge düğmeleri (kes, kopyala, yapıştır, yeniden adlandır, sil…) gösterilmez; bu komutlar menünün başında adları ve kısayollarıyla satır olarak listelenir.", "The icon buttons at the top of the menu (cut, copy, paste, rename, delete…) are not shown; those commands are listed as rows at the start of the menu, with their names and shortcuts."),
     ("Vurgu rengi pencerenin üstünde", "Accent colour at the top of the window"),
