@@ -8,6 +8,7 @@
 //! non-interactive way it offers), so it is visible in the process list of the same user
 //! session while the child runs. The child is never started through a shell.
 
+use std::borrow::Cow;
 use std::ffi::OsString;
 use std::io::{BufRead, BufReader, Read};
 #[cfg(windows)]
@@ -28,7 +29,7 @@ use windows::Win32::System::Registry::{
 #[cfg(windows)]
 use windows::core::PCWSTR;
 
-use super::{Cancelled, CompressCtx, CompressStats, Progress, collect};
+use super::{Cancelled, CompressCtx, CompressStats, Progress, collect, exact, misread};
 
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -217,6 +218,11 @@ fn run_rar(
     }
     // Used for the statistics and the progress total; also validates the sources.
     let items = collect(sources, &[dest.to_path_buf()])?;
+    // `Rar.exe` reads the paths itself, and might pack the item beside the one that was picked (see `exact`): better none than that.
+    let paths = sources.iter().map(PathBuf::as_path).chain([dest]).filter(|p| matches!(exact(p), Cow::Owned(_))).map(|p| p.display().to_string());
+    if let Some(name) = paths.chain(items.iter().filter(|i| i.name.split('/').any(misread)).map(|i| i.name.clone())).next() {
+        bail!(crate::tr::tr("WinRAR could take another item for “{name}”: a name in it ends with a dot or a space, or belongs to a device. Rename it, or make a ZIP or 7z archive.").replace("{name}", &name));
+    }
     let total: u64 = items.iter().map(|i| i.size).sum();
     let mut ctx = CompressCtx {
         progress,
@@ -350,6 +356,21 @@ mod tests {
         assert!(format!("{e:#}").contains("Dosya zaten var"));
         assert_eq!(std::fs::read(&dest).unwrap(), b"x");
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// `Rar.exe` would be given the path of "Studio Inc." and read "Studio Inc": it says so instead, wherever the name is.
+    #[cfg(windows)]
+    #[test]
+    fn a_name_windows_misreads_is_not_handed_to_rar() {
+        let d = scratch("dot");
+        for name in ["Studio Inc", "Studio Inc."] {
+            std::fs::create_dir_all(format!(r"\\?\{}", d.join("job").join(name).display())).unwrap();
+        }
+        for src in [d.join("job"), d.join("job").join("Studio Inc.")] {
+            let e = run_rar(Path::new("nonexistent-rar.exe"), &[src], &d.join("x.rar"), 3, None, &mut |_| {}, &|| false).unwrap_err();
+            assert!(format!("{e:#}").contains("Studio Inc.”"), "{e:#}");
+        }
+        let _ = std::fs::remove_dir_all(format!(r"\\?\{}", d.display()));
     }
 
     #[test]

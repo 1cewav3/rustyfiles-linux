@@ -92,6 +92,7 @@ pub use winrar::{compress_rar, rar_exe};
 pub use collision::{CaseConflict, CollisionChoice, ConflictEntry, plan as plan_case_conflicts};
 use volume::{open_source, source_len};
 
+use std::borrow::Cow;
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
@@ -712,6 +713,46 @@ fn legal_chars(comp: &str) -> String {
         out.push_str(&"_".repeat(tail));
     }
     out
+}
+
+/// Whether Windows takes a file of this name for another item: it drops a dot or a space at the end, and a device's name is the device.
+fn misread(name: &str) -> bool {
+    cfg!(windows) && (name.ends_with(['.', ' ']) || windows_safe(name) != name)
+}
+
+/// `p` as a file call has to get it to reach the item of exactly that name: with a name Windows misreads in it the `\\?\` form, any
+/// other path as it is. (`rf_win::wide::exact` does the same; this crate cannot use it.)
+///
+/// WHY: `Studio Inc.` was looked for as `Studio Inc`. The folder beside it was packed under its name, and with none beside it, it was
+/// taken for one deleted since the listing and left out without a word.
+fn exact(p: &Path) -> Cow<'_, Path> {
+    use std::path::{Component, Prefix};
+    if !p.is_absolute() || !p.components().any(|c| matches!(c, Component::Normal(n) if misread(&n.to_string_lossy()))) {
+        return p.into();
+    }
+    let mut out = std::ffi::OsString::from(r"\\?\");
+    for c in p.components() {
+        match c {
+            Component::Prefix(prefix) => match prefix.kind() {
+                Prefix::Disk(d) => out.push(format!("{}:", char::from(d))),
+                Prefix::UNC(server, share) => {
+                    out.push(r"UNC\");
+                    out.push(server);
+                    out.push(r"\");
+                    out.push(share);
+                }
+                _ => return p.into(),
+            },
+            Component::Normal(name) => {
+                out.push(r"\");
+                out.push(name);
+            }
+            // (that form does not know `..`)
+            Component::ParentDir => return p.into(),
+            Component::RootDir | Component::CurDir => {}
+        }
+    }
+    PathBuf::from(out).into()
 }
 
 /// Validates an archive member name and turns it into a relative path. `Ok(None)` for names
@@ -2254,7 +2295,10 @@ fn collect(sources: &[PathBuf], skip: &[PathBuf]) -> Result<Vec<Item>> {
             .with_context(|| crate::tr::tr("Klasör okunamadı: {path}").replace("{path}", &dir.display().to_string()))?;
         children.sort_by_key(|e| e.file_name());
         for c in children {
-            let p = c.path();
+            let mut p = c.path();
+            if misread(&c.file_name().to_string_lossy()) {
+                p = exact(&p).into_owned();
+            }
             let m = match fs::symlink_metadata(&p) {
                 Ok(m) => m,
                 // (deleted since the folder was listed)
@@ -2277,6 +2321,7 @@ fn collect(sources: &[PathBuf], skip: &[PathBuf]) -> Result<Vec<Item>> {
     }
 
     for src in sources {
+        let src = &exact(src).into_owned();
         let m = fs::symlink_metadata(src).with_context(|| crate::tr::tr("Kaynak bulunamadı: {path}").replace("{path}", &src.display().to_string()))?;
         if is_skipped(src, &m) {
             continue;
@@ -2399,6 +2444,7 @@ pub fn compress_with(
     if password.is_some() && !format.encrypts() {
         bail!(crate::tr::tr("Bu biçim parolayı desteklemiyor"));
     }
+    let dest_archive = &*exact(dest_archive);
     let level = level.min(9);
     let volume = opts.volume_size.filter(|v| *v > 0);
     let final_path = match volume {
@@ -4011,6 +4057,63 @@ mod tests {
         texts.sort();
         assert_eq!(texts, ["one", "there", "two"]);
         let _ = fs::remove_dir_all(&out);
+    }
+
+    /// "Studio Inc." beside "Studio Inc", alone in its folder, and picked itself: what is packed is what was picked. The same for a file.
+    #[cfg(windows)]
+    #[test]
+    fn a_name_that_ends_with_a_dot_or_a_space_is_packed_and_not_the_one_beside_it() {
+        // (names as they are written, whatever they end with)
+        let long = |p: &Path| PathBuf::from(format!(r"\\?\{}", p.display()));
+        let d = tmp("dot");
+        let job = d.join("job");
+        let files = [
+            ("Studio Inc/a.txt", "beside"),
+            ("Studio Inc./a.txt", "picked"),
+            ("Studio Inc./sub /b.txt", "deeper"),
+            ("alone/Only./c.txt", "alone"),
+            ("alone/note.", "a file alone"),
+            ("data", "beside"),
+            ("data.", "the longer one"),
+            ("nul", "no device"),
+        ];
+        for (name, text) in files {
+            let to = long(&job.join(name.replace('/', r"\")));
+            fs::create_dir_all(to.parent().unwrap()).unwrap();
+            fs::write(to, text).unwrap();
+        }
+        let packed = |sources: &[PathBuf], format: Format, tag: &str, want: &[(&str, &str)]| {
+            let made = compress(sources, &d.join(format!("{tag}.{}", format.extension())), format, 5, &mut |_| {}, &|| false).unwrap();
+            assert_eq!(made.files as usize, want.len(), "{tag} {}", format.extension());
+            let out = d.join(format!("{tag}-{}", format.extension()));
+            extract(&made.path, &out, &mut |_| {}, &|| false).unwrap();
+            for (name, text) in want {
+                assert_eq!(fs::read_to_string(out.join(name)).unwrap(), *text, "{tag} {}: {name}", format.extension());
+            }
+        };
+        for format in [Format::Zip, Format::SevenZ, Format::TarZst, Format::Tar, Format::TarGz] {
+            packed(
+                &[job.clone()],
+                format,
+                "all",
+                &[
+                    ("job/Studio Inc/a.txt", "beside"),
+                    ("job/Studio Inc_/a.txt", "picked"),
+                    ("job/Studio Inc_/sub_/b.txt", "deeper"),
+                    ("job/alone/Only_/c.txt", "alone"),
+                    ("job/alone/note_", "a file alone"),
+                    ("job/data", "beside"),
+                    ("job/data_", "the longer one"),
+                    ("job/nul_", "no device"),
+                ],
+            );
+            packed(&[job.join("Studio Inc.")], format, "one", &[("Studio Inc_/a.txt", "picked"), ("Studio Inc_/sub_/b.txt", "deeper")]);
+        }
+        // the archive itself is made in the folder that is open, not in the one beside it
+        let inside = compress(&[job.join("data")], &job.join("Studio Inc.").join("x.zip"), Format::Zip, 5, &mut |_| {}, &|| false).unwrap();
+        assert!(long(&job.join("Studio Inc.").join("x.zip")).is_file(), "{}", inside.path.display());
+        assert!(!job.join("Studio Inc").join("x.zip").exists());
+        let _ = fs::remove_dir_all(long(&d));
     }
 
     #[test]
