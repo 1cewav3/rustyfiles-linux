@@ -1595,8 +1595,9 @@ pub(crate) fn reread_touched(touched: &rf_core::touched::Touched, cx: &mut App) 
     let list = cx.try_global::<OpenWorkspaces>().map(|g| g.0.clone()).unwrap_or_default();
     // the sizes remembered for the changed folders and every folder above them, also where no pane shows them now (issue 965: a
     // deletion in a subfolder, then Back, showed the parent's old size)
-    for d in touched.all_dirs() {
-        rf_win::foldersize::shared_cache().invalidate_up(&d);
+    let all = touched.all_dirs();
+    for d in &all {
+        rf_win::foldersize::shared_cache().invalidate_up(d);
     }
     let dirs = touched.remote_dirs();
     for (_, ws) in list {
@@ -1609,8 +1610,11 @@ pub(crate) fn reread_touched(touched: &rf_core::touched::Touched, cx: &mut App) 
         for v in views {
             v.update(cx, |v, cx| v.reread_touched(touched, cx));
         }
-        if let Some(tree) = tree.filter(|_| !dirs.is_empty()) {
-            tree.update(cx, |t, cx| t.reread(&dirs, cx));
+        if let Some(tree) = tree {
+            tree.update(cx, |t, cx| {
+                t.reread(&dirs, cx);
+                t.look_into_again(&all, cx);
+            });
         }
     }
 }
