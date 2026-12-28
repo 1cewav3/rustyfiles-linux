@@ -777,7 +777,7 @@ enum SelfTest {
                             ArchiveDrag.current = nil
                             DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
                                 check(fm.fileExists(atPath: d.appendingPathComponent("inner/note.txt").path), "a folder dragged out of an archive arrives whole")
-                                unreadable(root) { links(root) { inside(root) { symlinkBadge(root) { dualPaneMove(root) { closedWindowFreed(root) { besideName(root) { replacedPicture(root) { folderAlias(root) { ownFolderIcon(root) { listWheel(root) { hyperSearch(root) { columnsRows(root) { scrollBars(root) { dropOnPicture(root) { dropInGap(root) { showInOpenTab(root) { searchText(root) { foreignDropPromises(root) { tagDots(root) { finish(root) } } } } } } } } } } } } } } } } } } } }
+                                unreadable(root) { links(root) { inside(root) { symlinkBadge(root) { dualPaneMove(root) { closedWindowFreed(root) { besideName(root) { replacedPicture(root) { folderAlias(root) { ownFolderIcon(root) { listWheel(root) { hyperSearch(root) { columnsRows(root) { scrollBars(root) { dropOnPicture(root) { dropInGap(root) { showInOpenTab(root) { searchText(root) { foreignDropPromises(root) { tagDots(root) { renameTarget(root) { finish(root) } } } } } } } } } } } } } } } } } } } } }
                             }
                         }
                         DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
@@ -2231,6 +2231,48 @@ enum SelfTest {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { MainActor.assumeIsolated { poll() } }
         }
         poll()
+    }
+
+    /// The rows change while a name is being edited: the file now in that row got the name.
+    private static func renameTarget(_ root: URL, then done: @escaping () -> Void) {
+        let dir = root.appendingPathComponent("rename-target"), fm = FileManager.default, grouped = withoutGroups()
+        func names() -> [String] { ((try? fm.contentsOfDirectory(atPath: dir.path)) ?? []).sorted() }
+        /// `files`, with "mine.md" typed as the new name of `file` and not yet confirmed.
+        func typing(_ files: [String], renaming file: String, _ mode: ViewMode) -> (FileListController, NSWindow, Bool) {
+            try? fm.removeItem(at: dir)
+            try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+            for f in files { fm.createFile(atPath: dir.appendingPathComponent(f).path, contents: Data(f.utf8)) }
+            let (list, window) = dropList(dir, mode)
+            if let folder = list.folder { list.show(folder, at: dir, selecting: [file]) }
+            list.beginRename()
+            let editor = window.firstResponder as? NSTextView
+            editor?.insertText("mine.md", replacementRange: NSRange(location: 0, length: (file as NSString).length))
+            return (list, window, editor?.string == "mine.md")
+        }
+        func content(_ name: String) -> String? { try? String(contentsOf: dir.appendingPathComponent(name), encoding: .utf8) }
+        for mode in [ViewMode.details, .columns, .tiles] {
+            var (list, window, typed) = typing(["b.md"], renaming: "b.md", mode)
+            fm.createFile(atPath: dir.appendingPathComponent("a.md").path, contents: Data("a.md".utf8))
+            if let now = try? Folder.open(path: dir.path, column: .name, ascending: true, foldersFirst: true, showHidden: false) {
+                list.show(now, at: dir, selecting: ["a.md"])
+            }
+            check(list.selectedNames == ["a.md"], "\(mode): listing the folder again during a rename selects what it should (got \(list.selectedNames))")
+            list.focus()
+            pump(until: { names().contains("mine.md") }, seconds: 2)
+            check(typed && names() == ["a.md", "mine.md"] && content("mine.md") == "b.md" && !list.isRenaming,
+                  "\(mode): a new file above does not take the name typed for another (got \(names()))")
+            window.orderOut(nil)
+
+            (list, window, typed) = typing(["a.md", "xb.md", "xc.md"], renaming: "xb.md", mode)
+            list.filter = "x"
+            list.focus()
+            pump(until: { names().contains("mine.md") }, seconds: 2)
+            check(typed && names() == ["a.md", "mine.md", "xc.md"] && content("mine.md") == "xb.md" && !list.isRenaming,
+                  "\(mode): rows that change places do not move the name typed to another file (got \(names()))")
+            window.orderOut(nil)
+        }
+        grouped()
+        done()
     }
 
     private static func pump(until ready: () -> Bool, seconds: TimeInterval = 4) {
