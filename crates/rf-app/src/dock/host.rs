@@ -147,6 +147,8 @@ pub struct Prefs {
     pub autohide: bool,
     /// ... and its band stays reserved meanwhile (`Settings::dock_autohide_keep_room`).
     pub keep_room: bool,
+    /// Screens whose dock does not hide (`Settings::dock_autohide_shown_on`).
+    pub shown_on: Vec<String>,
     /// The islands on a solid fill, without glass.
     pub opaque: bool,
     /// The One bar's task buttons with window titles (`thin::titles_wanted`): the middle islands lay their items out again.
@@ -223,6 +225,7 @@ impl Prefs {
             start_main_only: s.dock_start_main_only,
             autohide: s.dock_autohide && !s.desktop_only,
             keep_room: s.dock_autohide_keep_room,
+            shown_on: s.dock_autohide_shown_on.clone(),
             opaque: s.dock_opaque || s.dock_performance,
             window_titles: super::thin::titles_wanted(s),
             opacity: s.dock_opacity.map(|v| v.min(100)),
@@ -252,7 +255,17 @@ impl Prefs {
 
     /// Whether the dock keeps windows from going under it: never while it hides itself (it comes up over them), unless its room is to be kept.
     pub fn reserves(&self) -> bool {
-        self.reserve && (!self.autohide || self.keep_room) && !self.desktop_only
+        self.reserves_on(None)
+    }
+
+    /// [`Self::reserves`] for one screen (`name`: a secondary dock's device name, `None` for the home dock).
+    pub fn reserves_on(&self, name: Option<&str>) -> bool {
+        self.reserve && (!self.hides_on(name) || self.keep_room) && !self.desktop_only
+    }
+
+    /// Whether the dock of this screen hides itself.
+    pub fn hides_on(&self, name: Option<&str>) -> bool {
+        self.autohide && !self.shown_on.iter().any(|n| n == name.unwrap_or(MAIN_SCREEN))
     }
 
     /// The side of an island (as `DockEdge::inward_margin` counts them) on which its own fill starts one pixel further in. A solid
@@ -352,7 +365,7 @@ pub fn changes(old: &Prefs, new: &Prefs) -> Changes {
         side_size: old.side_same != new.side_same || old.side_size != new.side_size,
         status: old.status != new.status || old.position != new.position,
         search: old.search != new.search || old.start_main_only != new.start_main_only || old.position != new.position,
-        autohide: old.autohide != new.autohide,
+        autohide: old.autohide != new.autohide || old.shown_on != new.shown_on,
         opaque: old.effective_plain() != new.effective_plain(),
         magnify: old.magnify != new.magnify,
         opacity: old.opacity != new.opacity,
@@ -2195,13 +2208,14 @@ pub(super) fn apply_reserve(cx: &mut App) {
 pub(super) fn apply_secondary_bands(cx: &mut App) {
     let list: Vec<(String, i32)> = {
         let Some(host) = cx.try_global::<Host>() else { return };
-        if !host.prefs.reserves() {
-            Vec::new()
-        } else {
+        {
             host.docks
                 .iter()
                 .filter_map(|d| {
                     let name = d.name.clone()?;
+                    if !host.prefs.reserves_on(Some(&name)) {
+                        return None;
+                    }
                     let (scale, size) = host.scale_size_of(d)?;
                     let unit = rf_win::dock::size::unit(scale, size);
                     let side_unit = host.scale_side_size_of(d).map_or(unit, |(s, z)| rf_win::dock::size::unit(s, z));
@@ -2795,9 +2809,30 @@ const AUTOHIDE_AFTER: Duration = Duration::from_millis(900);
 /// Auto-hide: how often the pointer is looked at (only while the setting is on).
 const AUTOHIDE_EVERY: Duration = Duration::from_millis(80);
 
+/// The key of `monitor`'s screen in `Settings::dock_autohide_shown_on`.
+pub(super) fn screen_key(mon: MonId, cx: &App) -> Option<String> {
+    let dock = cx.try_global::<Host>()?.dock(mon)?;
+    Some(dock.name.clone().unwrap_or_else(|| MAIN_SCREEN.to_string()))
+}
+
+const MAIN_SCREEN: &str = "main";
+
 /// Auto-hide (Settings > Dock, issue 112): the watch runs only while the setting is on. Turned on, the docks stay up until the pointer
 /// has been away from them for [`AUTOHIDE_AFTER`]; turned off, every dock comes back up.
 fn sync_autohide(cx: &mut App) {
+    let Some(host) = cx.try_global::<Host>() else { return };
+    // a screen just set to "always shown" brings its dock back up
+    let back: Vec<MonId> = host.docks.iter().filter(|d| d.tucked && !host.prefs.hides_on(d.name.as_deref())).map(|d| d.id).collect();
+    if let Some(h) = host_mut(cx) {
+        for d in h.docks.iter_mut().filter(|d| back.contains(&d.id)) {
+            d.tucked = false;
+            d.inside_at = None;
+            d.edge_since = None;
+        }
+    }
+    for id in back {
+        apply_visibility(id, cx);
+    }
     let Some(host) = cx.try_global::<Host>() else { return };
     let want = host.prefs.autohide;
     if want == host.autohide_watch.is_some() {
@@ -3160,6 +3195,7 @@ fn autohide_step(cx: &mut App) -> bool {
     let looks: Vec<(MonId, rf_win::dock::layout::Rect, i32, bool, bool)> = host
         .docks
         .iter()
+        .filter(|d| host.prefs.hides_on(d.name.as_deref()))
         .map(|d| {
             let unit = host.scale_size_of(d).map_or(1.0, |(s, z)| rf_win::dock::size::unit(s, z));
             let side_unit = host.scale_side_size_of(d).map_or(unit, |(s, z)| rf_win::dock::size::unit(s, z));
@@ -4723,7 +4759,7 @@ mod tests {
     }
 
     fn prefs(reserve: bool, city: &str) -> Prefs {
-        Prefs { desktop_only: false, reserve, maximized_backdrop: Default::default(), backdrop_always: false, hide_maximized: false, position: rf_win::dock::layout::DockEdge::Bottom, city: city.into(), location: false, fahrenheit: false, size: Default::default(), all_monitors: true, apps_where: crate::settings::DockAppsWhere::All, pins_left: false, apps_left: false, left_centre: None, low: false, side_tall: false, side_same: true, side_size: 100, other_same: true, other_size: 100, status: Default::default(), search: Default::default(), start_main_only: false, autohide: false, keep_room: false, opaque: false, window_titles: false, opacity: None, app_theme: false, theme_solid: false, popup_no_glass: false, radius: 24, edge_gap: 4, icon_gap: 10, magnify: crate::settings::DockMagnify::Full, text_color: None, active_accent: false, weather_colors: false, font: None, pins_main_only: false, app_icon: None, all_desktops: false, unified: false, merge_left: false }
+        Prefs { desktop_only: false, reserve, maximized_backdrop: Default::default(), backdrop_always: false, hide_maximized: false, position: rf_win::dock::layout::DockEdge::Bottom, city: city.into(), location: false, fahrenheit: false, size: Default::default(), all_monitors: true, apps_where: crate::settings::DockAppsWhere::All, pins_left: false, apps_left: false, left_centre: None, low: false, side_tall: false, side_same: true, side_size: 100, other_same: true, other_size: 100, status: Default::default(), search: Default::default(), start_main_only: false, autohide: false, keep_room: false, shown_on: Vec::new(), opaque: false, window_titles: false, opacity: None, app_theme: false, theme_solid: false, popup_no_glass: false, radius: 24, edge_gap: 4, icon_gap: 10, magnify: crate::settings::DockMagnify::Full, text_color: None, active_accent: false, weather_colors: false, font: None, pins_main_only: false, app_icon: None, all_desktops: false, unified: false, merge_left: false }
     }
 
     fn monitor(rect: Rect, work: Rect) -> rf_win::dock::MonitorInfo {
@@ -4876,6 +4912,9 @@ mod tests {
         assert!(changes(&hidden, &p).reserve);
         p.reserve = false;
         assert!(!p.reserves(), "windows may go under the dock: there is no room to keep");
+        p.shown_on = vec!["main".into()];
+        assert!(!p.hides_on(None), "the main screen's dock stays shown");
+        assert!(p.hides_on(Some("other")), "the other screens still hide theirs");
     }
 
     #[test]
