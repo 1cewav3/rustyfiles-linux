@@ -478,10 +478,7 @@ fn show_tab_drag_popup(
         });
         // Win32 SetWindowPos synchronously dispatches WM_MOVE/WM_SIZE to GPUI's WndProc, so keep it outside cx.update.
         rf_win::window::set_dark_mode(hwnd, dark);
-        // On first creation only, let the popup paint its first frame before revealing the HWND.
-        if created {
-            cx.background_executor().timer(std::time::Duration::from_millis(17)).await;
-        }
+        let mut drawn = false;
         let mut snapped_hwnd: isize = 0;
         let mut button_up_since: Option<std::time::Instant> = None;
         let mut saw_owner_fg = false;
@@ -667,6 +664,21 @@ fn show_tab_drag_popup(
                 TabDragStep::SnapTarget(target_hwnd) => {
                     rf_win::dock::panel::hide(hwnd);
                     rf_win::window::raise_no_activate(target_hwnd);
+                }
+                TabDragStep::ShowPill(rect) if !drawn => {
+                    // (the pill is used again: without this it came up with the name of the tab dragged before)
+                    rf_win::window::draw_cloaked_at(hwnd, rect);
+                    cx.background_executor().spawn(async { rf_win::window::wait_until_composed() }).await;
+                    // (let go meanwhile: the label stays under its cloak, the drag's end hides it)
+                    if rf_win::dock::panel::any_button_down() {
+                        // (the pointer went on meanwhile)
+                        if let (Some(was), Some(now)) = (cursor, rf_win::dock::panel::cursor()) {
+                            let (x, y) = (rect.left + now.0 - was.0, rect.top + now.1 - was.1);
+                            rf_win::dock::panel::show_at(hwnd, rf_win::dock::layout::Rect::from_xywh(x, y, rect.width(), rect.height()));
+                        }
+                        rf_win::window::set_cloaked(hwnd, false);
+                        drawn = true;
+                    }
                 }
                 TabDragStep::ShowPill(rect) => {
                     rf_win::dock::panel::show_at(hwnd, rect);

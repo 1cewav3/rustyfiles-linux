@@ -6606,6 +6606,8 @@ pub mod window {
     pub fn exists(_hwnd: isize) -> bool { false }
     pub fn foreground() -> isize { 0 }
     pub fn set_cloaked(_hwnd: isize, _cloaked: bool) {}
+    pub fn draw_cloaked_at(_hwnd: isize, _r: crate::dock::layout::Rect) {}
+    pub fn wait_until_composed() {}
     pub fn set_click_through(_hwnd: isize) {}
     pub fn rect_of(_hwnd: isize) -> Option<[i32; 4]> { None }
     pub fn look_active(_hwnd: isize) {}
