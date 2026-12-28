@@ -249,9 +249,13 @@ pub struct NavTree {
 }
 
 /// The key a path is compared by: lower case, backslashes, no verbatim prefix, no trailing
-/// separator (a drive root keeps one: `c:\`).
+/// separator (a drive root keeps one: `c:\`). A path of a Linux disk keeps its letters: "Work" and
+/// "work" are two folders there.
 pub fn norm(p: &Path) -> String {
     let s = p.to_string_lossy();
+    if cfg!(target_os = "linux") && s.starts_with('/') {
+        return s.replace('/', "\\").trim_end_matches('\\').to_string();
+    }
     let s = s.strip_prefix(r"\\?\").filter(|r| !r.starts_with("UNC\\")).unwrap_or(&s);
     let t = s.replace('/', "\\").to_lowercase();
     let t = t.trim_end_matches('\\');
@@ -262,8 +266,15 @@ pub fn norm(p: &Path) -> String {
     }
 }
 
+/// A name in the folder whose key is `parent_key`, as [`norm`] writes it. (Of the keys, only those of a Linux disk are empty,
+/// for its root, or begin with one backslash: a share's begins with two.)
+fn name_in(parent_key: &str, name: &str) -> String {
+    let linux_disk = parent_key.is_empty() || parent_key.starts_with('\\') && !parent_key.starts_with(r"\\");
+    if cfg!(target_os = "linux") && linux_disk { name.to_string() } else { name.to_lowercase() }
+}
+
 fn child_key(parent_key: &str, name: &str) -> String {
-    format!("{}\\{}", parent_key.trim_end_matches('\\'), name.to_lowercase())
+    format!("{}\\{}", parent_key.trim_end_matches('\\'), name_in(parent_key, name))
 }
 
 /// Is `key` the folder `root` or somewhere below it?
@@ -851,11 +862,12 @@ impl NavTree {
     /// (open, listed), new ones appear, missing ones go with everything below them.
     fn merge(&mut self, id: NodeId, items: Vec<DirItem>) {
         let old = std::mem::take(&mut self.nodes[id as usize].children);
-        let mut by_name: HashMap<String, NodeId> = old.iter().map(|&c| (self.nodes[c as usize].name.to_lowercase(), c)).collect();
+        let parent_key = self.nodes[id as usize].key.clone();
+        let mut by_name: HashMap<String, NodeId> = old.iter().map(|&c| (name_in(&parent_key, &self.nodes[c as usize].name), c)).collect();
         let mut kids = Vec::with_capacity(items.len());
         let mut seen = HashSet::new();
         for it in &items {
-            let lk = it.name.to_lowercase();
+            let lk = name_in(&parent_key, &it.name);
             if !seen.insert(lk.clone()) {
                 continue;
             }
@@ -1426,6 +1438,25 @@ mod tests {
         assert!(!is_under(r"c:\users", r"c:\users2"));
         assert_eq!(child_key(r"c:\", "Users"), r"c:\users");
         assert_eq!(child_key(r"c:\users", "Ali"), r"c:\users\ali");
+    }
+
+    /// Linux has "Work" and "work" side by side: the tree showed only the first of them.
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn folders_that_differ_in_case_are_two_on_linux() {
+        let mut t = NavTree::new();
+        t.set_roots(vec![root("/", "Computer", RootKind::Fixed), root("/home/ali", "ali", RootKind::Profile)], 0);
+        for (path, names) in [("/", ["Data", "data"]), ("/home/ali", ["Work", "work"])] {
+            let id = id_of(&t, path);
+            let req = t.toggle(id, 0).remove(0);
+            t.apply_listing(&req, Ok(items(&names)), 0);
+        }
+        let shown = |t: &NavTree| labels(t).into_iter().filter(|(d, _)| *d == 1).map(|(_, n)| n).collect::<Vec<_>>();
+        assert_eq!(shown(&t).len(), 4, "{:?}", shown(&t));
+        assert_ne!(id_of(&t, "/home/ali/Work"), id_of(&t, "/home/ali/work/"));
+        // one of them deleted: the other stays
+        t.apply_changes(Path::new("/home/ali"), vec![Change { name: "work".into(), item: None }]);
+        assert!(shown(&t).contains(&"Work".to_string()) && !shown(&t).contains(&"work".to_string()), "{:?}", shown(&t));
     }
 
     #[test]
