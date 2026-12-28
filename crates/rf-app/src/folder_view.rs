@@ -3844,12 +3844,13 @@ impl FolderView {
         // `cursor_next` alone would make the right-hand column vanish. Keep the last shown child
         // folder while the current folder is unchanged.
         // (nothing selected, that is: beside a selected file no folder's column stands)
-        let nothing_selected = self.cursor_entry().is_none();
+        // (with Settings → "Keep the next columns open" on only: off, an empty click closes them, as it says there; issue 7353)
+        let keep = self.cursor_entry().is_none() && cx.global::<crate::settings::Settings>().column_view_keep_open;
         let next_dir = cursor_next.clone().or_else(|| {
             self.col_blank_next
                 .as_ref()
                 // (nor after the last item is gone: the folder shown there was one of them)
-                .filter(|_| nothing_selected && !self.visible.is_empty())
+                .filter(|_| keep && !self.visible.is_empty())
                 .filter(|(parent, _)| Some(parent.as_path()) == cur.as_deref())
                 .map(|(_, child)| child.clone())
         });
@@ -9337,13 +9338,6 @@ impl FolderView {
             self.clear_reselect();
             self.place_back = self.col_scrolls.get(&dir).map(|h| (dir.clone(), h.0.borrow().base_handle.offset().y));
             self.col_no_autoselect = Some(dir.clone());
-            // Activating an ancestor column by clicking its empty space clears the selection;
-            // keep the folder that was shown to its right (the previous current folder).
-            if let Some(c) = self.current_dir()
-                && c.parent() == Some(dir.as_path())
-            {
-                self.col_blank_next = Some((dir.clone(), c));
-            }
             self.navigate(Location::Path(dir), cx);
         } else if !double {
             self.finish_col_pick(cx);
@@ -13554,6 +13548,15 @@ impl FolderView {
             .cloned()
             .collect();
         sort_recent(&mut recent, self.recent_sort);
+        // A settings change in another tab can remove a checked file from Recent.
+        self.recent_selected.retain(|path| all_recent.iter().any(|r| r.target == *path));
+        if self.home_selected.as_ref().is_some_and(|path| {
+            self.home_groups.iter().any(|g| g.kind == 5 && g.items.iter().any(|(p, _)| p == path))
+                && !all_recent.iter().any(|r| r.target == *path)
+        }) {
+            self.home_selected = None;
+            self.home_tile = None;
+        }
         // the ticked rows as the removal will store them: path and the moment it was used
         let selected_removals: Vec<(String, i64)> = all_recent
             .iter()

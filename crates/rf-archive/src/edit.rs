@@ -312,8 +312,7 @@ fn add_waited(
     // Resolve top-level collisions, then move everything under `inner`.
     let mut tops: Vec<(String, String)> = Vec::new(); // (old top, new top)
     let mut renamed = 0u64;
-    // the entries a replaced item takes the place of (as stored, under `inner`), and the items left out
-    let mut replaced: Vec<String> = Vec::new();
+    let mut replaced_files: HashSet<String> = HashSet::new();
     let mut skipped: HashSet<String> = HashSet::new();
     // the added folders that go into one that is there: where each of their folders goes
     let mut merged: HashMap<String, String> = HashMap::new();
@@ -338,7 +337,7 @@ fn add_waited(
                 // (a file where a folder is, or the other way round: both stay, as on a disk)
                 crate::Taken::Replace if is_dir != target.is_dir => {}
                 crate::Taken::Replace => {
-                    replaced.push(target.path.clone());
+                    replaced_files.insert(target.path.clone());
                     tops.push((top, new));
                     continue;
                 }
@@ -363,7 +362,6 @@ fn add_waited(
     if items.is_empty() {
         return Ok(EditStats::default());
     }
-    let mut replaced_files: HashSet<String> = HashSet::new();
     let mut there = if merged.is_empty() { There::default() } else { There::of(&targets) };
     // the names that come in: a number is free only when none of them has it either, before or after this one
     let coming: HashSet<String> = if merged.is_empty() { HashSet::new() } else { items.iter().map(|it| folded_name(&it.name)).collect() };
@@ -418,11 +416,8 @@ fn add_waited(
 
     let added_files = items.iter().filter(|i| !i.is_dir).count() as u64;
     let added_dirs = items.iter().filter(|i| i.is_dir).count() as u64;
-    let below: Vec<String> = replaced.iter().map(|r| format!("{r}/")).collect();
-    let removed = |name: &str| {
-        let n = norm(name);
-        replaced_files.contains(&n) || replaced.iter().zip(&below).any(|(r, b)| n == *r || n.starts_with(b.as_str()))
-    };
+    // A ZIP can hold "Photos", "Photos/" and "Photos/one.jpg". Replacing the file must leave the other two alone.
+    let removed = |name: &str| !name.ends_with(['/', '\\']) && replaced_files.contains(&norm(name));
     let info = rewrite(archive, opts, &removed, &|_| None, items, progress, cancelled)?;
     Ok(EditStats { added_files, added_dirs, renamed, removed: info.removed, archive_bytes: info.archive_bytes })
 }
@@ -1503,6 +1498,35 @@ mod tests {
         assert_eq!(st.removed, 2);
         let mut za = zip::ZipArchive::new(File::open(&arch).unwrap()).unwrap();
         for (name, data) in [("README.txt", "first"), ("Readme.txt", "new"), ("docs/old", "keep"), ("Docs/old", "stays"), ("docs/fresh", "keep too"), ("Docs/fresh", "added")] {
+            let mut text = String::new();
+            za.by_name(name).unwrap().read_to_string(&mut text).unwrap();
+            assert_eq!(text, data, "{name}");
+        }
+        drop(za);
+        let _ = fs::remove_dir_all(&out);
+    }
+
+    #[test]
+    fn replacing_a_file_keeps_the_folder_of_the_same_name() {
+        let out = tmp("replace-file");
+        let arch = out.join("both.zip");
+        let mut zw = zip::ZipWriter::new(File::create(&arch).unwrap());
+        zw.add_directory("Photos/", zip::write::SimpleFileOptions::default()).unwrap();
+        for (name, data) in [("Photos", "old"), ("Photos/one.jpg", "keep"), ("Photos/Trip/two.jpg", "keep too")] {
+            zw.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+            zw.write_all(data.as_bytes()).unwrap();
+        }
+        zw.finish().unwrap();
+        let sources = [out.join("Photos")];
+        fs::write(&sources[0], b"new").unwrap();
+        let o = opts(None);
+        let clashes = add_clashes(&arch, &sources, "", &o).unwrap();
+        assert!(!clashes[0].1.is_dir);
+        let st = add_with(&arch, &sources, "", &o, &|_| crate::Taken::Replace, &mut |_| {}, &|| false).unwrap();
+        assert_eq!(st.removed, 1);
+        let mut za = zip::ZipArchive::new(File::open(&arch).unwrap()).unwrap();
+        assert!(za.by_name("Photos/").unwrap().is_dir());
+        for (name, data) in [("Photos", "new"), ("Photos/one.jpg", "keep"), ("Photos/Trip/two.jpg", "keep too")] {
             let mut text = String::new();
             za.by_name(name).unwrap().read_to_string(&mut text).unwrap();
             assert_eq!(text, data, "{name}");
