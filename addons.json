@@ -841,6 +841,37 @@
       "screenshots": [
         "https://raw.githubusercontent.com/maximemchlt/dockplay/v0.1.1/assets/screenshot.png"
       ]
+    },
+    {
+      "id": "rfgenie",
+      "name": "rfgenie",
+      "version": "0.3.0",
+      "license": "GPL-3.0-or-later",
+      "by": "community",
+      "author": "maximemchlt",
+      "experimental": true,
+      "source": "https://github.com/maximemchlt/rfgenie",
+      "files": {
+        "x64": {
+          "url": "https://github.com/maximemchlt/rfgenie/releases/download/v0.3.0/rfgenie-0.3.0-x64.zip",
+          "sha256": "5b2114f1dd47e727349315cf4c208bdfe95281baacde520736ac2419ec85fdb4",
+          "size": 4420304
+        },
+        "arm64": {
+          "url": "https://github.com/maximemchlt/rfgenie/releases/download/v0.3.0/rfgenie-0.3.0-arm64.zip",
+          "sha256": "e231598aefc74ecae439fa6e02814de8214f9887918890cb29db36233c81a09e",
+          "size": 4130438
+        }
+      },
+      "uninstall": "--uninstall",
+      "icon": "https://github.com/maximemchlt/rfgenie/releases/download/v0.3.0/rfgenie-256.png",
+      "summary": "Window animations: the genie into the Dock, fire, broken glass and 30 more",
+      "description": "Plays an animation when a window is minimized or closed, and backwards when it returns or opens: macOS' genie, which pours the window into its icon in the Dock, or one of the 32 effects of Burn-My-Windows, the GNOME extension by Simon Schneegans and contributors (fire, matrix, broken glass, portal...). Each effect has its options and a preview, and profiles use other effects for some apps, for dialogs or on battery. The settings window follows rustyfiles' theme, colours, accent, font, text size and language (English and French); with HyperGlass it has Acrylic. To show a window that is already closed, it pictures the windows used last while they are in front: the pictures stay in memory, are never saved, and nothing goes over the network. Windows 11, with the Dock at the bottom.",
+      "usage": "Install it and press Open: the animations begin, and the settings show. Turn on an effect, and press its eye to preview it. Start with Windows is at the bottom of the settings, off until you turn it on. Keep Windows' own animation effects off, or both play.",
+      "screenshots": [
+        "https://raw.githubusercontent.com/maximemchlt/rfgenie/v0.3.0/assets/settings.png",
+        "https://raw.githubusercontent.com/maximemchlt/rfgenie/v0.3.0/assets/effects.png"
+      ]
     }
   ]
 }
