@@ -1765,6 +1765,9 @@ pub struct Settings {
     /// rows next to each other are told apart.
     #[serde(default)]
     pub alternating_rows: bool,
+    /// The shading of "Alternating row colors" goes on in the empty space below the last item (off; issue 7292, the Mac app's option).
+    #[serde(default)]
+    pub alternating_rows_fill: bool,
     /// Thin lines between the rows and columns of Details, in every folder (issue 3063). None by default.
     #[serde(default)]
     pub grid_lines: GridLines,
@@ -3200,6 +3203,7 @@ impl Default for Settings {
             command_bar_height: 0,
             compact_items: false,
             alternating_rows: false,
+            alternating_rows_fill: false,
             grid_lines: GridLines::Off,
             size_column_unit: SizeUnit::Auto,
             selection_accent: 0,

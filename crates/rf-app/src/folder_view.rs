@@ -572,6 +572,39 @@ fn list_stripe(p: &Palette, row_h: Pixels) -> Div {
     div().absolute().h(row_h - px(4.)).rounded(theme::RADIUS_SM).bg(p.stripe())
 }
 
+/// Whether the shading goes on below the last item (Settings › "Extend stripes to empty space", issue 7292).
+fn stripes_go_on(cx: &App) -> bool {
+    let s = cx.global::<crate::settings::Settings>();
+    s.alternating_rows && s.alternating_rows_fill
+}
+
+/// The tops of the shaded lines below the last one, for a last line from `top` that is `line` high, down to `end`. `odd`: the last line
+/// is a shaded one, so the first below it is not.
+fn stripe_tops(top: f32, line: f32, end: f32, odd: bool) -> Vec<f32> {
+    if line < 1. {
+        return Vec::new();
+    }
+    (if odd { 2 } else { 1 }..).step_by(2).map(|i| top + line * i as f32).take_while(|y| *y < end).collect()
+}
+
+/// The shaded lines of the empty space below a list (issue 7292), drawn by the last line: they are as wide as it is, stand where the next
+/// lines would and move with it as the list scrolls. The list cuts them off at its own edge. `gap`: what a stripe is lower than its line.
+fn stripes_below(p: &Palette, odd: bool, gap: f32) -> impl IntoElement {
+    let color = p.stripe();
+    canvas(
+        |_, _, _| (),
+        move |bounds, _, window, _| {
+            let end = f32::from(window.content_mask().bounds.bottom());
+            for y in stripe_tops(f32::from(bounds.top()), f32::from(bounds.size.height), end, odd) {
+                let stripe = Bounds::new(point(bounds.left(), px(y)), size(bounds.size.width, bounds.size.height - px(gap)));
+                window.paint_quad(fill(stripe, color).corner_radii(theme::RADIUS_SM));
+            }
+        },
+    )
+    .absolute()
+    .inset_0()
+}
+
 /// For a line of the List (`striped`: it is one of the shaded lines): whether it gets the stripe and the fill of its hovered tiles.
 /// A hovered tile is as dark as a hovered tile of a shaded line, on either line: the plain hover was the stripe's own shade, and a
 /// hovered tile on a plain line looked like a shaded one.
@@ -946,6 +979,15 @@ fn marquee_pitch(contents_h: Option<f32>, lines: usize, nominal: f32) -> f32 {
 
 #[cfg(test)]
 mod marquee_ctrl_tests {
+    #[test]
+    fn the_stripes_go_on_below_the_last_line_in_turn() {
+        // the last line from 100 to 130, the list down to 230
+        assert_eq!(super::stripe_tops(100., 30., 230., false), [130., 190.], "after a plain line the next one is shaded");
+        assert_eq!(super::stripe_tops(100., 30., 230., true), [160., 220.], "after a shaded line the next one is plain");
+        assert!(super::stripe_tops(210., 30., 230., false).is_empty(), "no room below");
+        assert!(super::stripe_tops(0., 0., 230., false).is_empty(), "not laid out yet");
+    }
+
     use super::{marquee_pitch, marquee_selection, tail_lines};
     use std::collections::HashSet;
 
@@ -3682,6 +3724,7 @@ impl FolderView {
         let hover_select = cx.global::<crate::settings::Settings>().select_on_hover;
         let ext = ExtDisplay::from_settings(cx.global::<crate::settings::Settings>());
         let alternating = cx.global::<crate::settings::Settings>().alternating_rows;
+        let go_on = stripes_go_on(cx);
         let heat_now = cx.global::<crate::settings::Settings>().heatmap.then(now_ms);
         let p = Palette::for_window(window);
         let row_icons = icons::RowIcons::new(cx.global::<crate::settings::Settings>(), p.dark, px(COL_ROW_H));
@@ -3760,6 +3803,7 @@ impl FolderView {
                     .when(selected, |d| d.bg(theme::selected_item(&p, cx)).child(theme::selection_pill(&p)))
                     // Settings → "Alternating row colors", as in Details
                     .when(!selected && alternating && vi % 2 == 1, |d| d.bg(p.stripe()))
+                    .when(go_on && vi + 1 == self.visible.len(), |d| d.child(stripes_below(&p, vi % 2 == 1, 0.)))
                     // the "Recent changes heatmap" (Sort and group menu), as in Details
                     .when_some(heat.filter(|_| !selected), |d, h| d.bg(h))
                     .when(!selected, |d| d.hover(|s| s.bg(if alternating { p.stripe_hover() } else { p.hover })))
@@ -7738,7 +7782,7 @@ impl FolderView {
         // last column's end or the view's right edge
         let alternating = cx.global::<crate::settings::Settings>().alternating_rows;
         let stripe_w = px(total.max(width) - 2. * LIST_PAD_LEFT);
-        let stripes: Vec<Div> = (1..rows.min(count))
+        let stripes: Vec<Div> = (1..if stripes_go_on(cx) && count > 0 { rows } else { rows.min(count) })
             .step_by(2)
             .filter(|_| alternating)
             .map(|line| list_stripe(&g.p, row_h).top(px(LIST_PAD_TOP) + row_h * line as f32).left(px(LIST_PAD_LEFT)).w(stripe_w))
@@ -8080,6 +8124,7 @@ impl FolderView {
         let mut g = GridCellCtx { hover_select, p, tile_w, row_h, thumb_px, style, visual_px, ext, renamed, hover: p.hover, compare_marks, heat_now: cx.global::<crate::settings::Settings>().heatmap.then(now_ms), a11y: window.is_a11y_active() };
         // the row of tiles (by its first tile) that the lines above have drawn already
         let mut drawn = None;
+        let go_on = style == GridStyle::List && stripes_go_on(cx);
         for row in range {
             // (start, how many, the slice of the row) in the grouped Grid; a whole row of `cols` otherwise
             let (start, len, part) = match units.as_ref().map(|u| u.0.get(row).cloned()) {
@@ -8112,7 +8157,8 @@ impl FolderView {
                 .h(self.grid_row_h())
                 .gap(GRID_GAP)
                 .items_start()
-                .when(striped, |d| d.child(list_stripe(&p, row_h).top_0().left_0().right_0()));
+                .when(striped, |d| d.child(list_stripe(&p, row_h).top_0().left_0().right_0()))
+                .when(go_on && start + len >= self.visible.len(), |d| d.child(stripes_below(&p, (start / cols) % 2 == 1, 4.)));
             for c in 0..len {
                 let Some(cell) = self.grid_cell(start + c, part, &g, window, cx) else { break };
                 r = r.child(cell);
@@ -12304,6 +12350,7 @@ impl FolderView {
             self.name_targets.clear();
         }
         let alternating = prefs.alternating_rows;
+        let go_on = stripes_go_on(cx);
         let grid_lines = prefs.grid_lines;
         let size_step = prefs.size_column_unit.step();
         let single_click = prefs.single_click;
@@ -12366,6 +12413,8 @@ impl FolderView {
                                 .child(crate::i18n::td(&label))
                                 .child(div().text_color(p.text_tertiary).child(format!("{n}")))
                                 .child(div().flex_1().h(px(1.)).bg(p.divider))
+                                // (the last group is folded)
+                                .when(go_on && r + 1 == total, |d| d.relative().child(stripes_below(&p, false, 0.)))
                                 .into_any_element(),
                         );
                         continue;
@@ -12588,6 +12637,7 @@ impl FolderView {
                 // (any hovered row takes the stripe's hover: the plain hover was the stripe's own shade, a hovered plain row looked
                 // like a striped one)
                 .when(!selected && alternating && vi % 2 == 1, |d| d.bg(p.stripe()))
+                .when(go_on && r + 1 == total, |d| d.child(stripes_below(&p, vi % 2 == 1, 0.)))
                 // the "Recent changes heatmap" (Sort and group menu): over the stripe, under the hover
                 .when_some(heat.filter(|_| !selected), |d, h| d.bg(h))
                 .when(!selected, |d| d.hover(|s| s.bg(if alternating { p.stripe_hover() } else { p.hover })))
@@ -15980,6 +16030,7 @@ fn static_column(
                 // Settings → "Alternating row colors", as in Details; the folder on the path is as dark as a hovered row, so that it
                 // still stands out from the shaded rows
                 let alternating = cx.global::<crate::settings::Settings>().alternating_rows;
+                let go_on = stripes_go_on(cx);
                 let single_click = cx.global::<crate::settings::Settings>().single_click;
                 let hover = if alternating { pal.stripe_hover() } else { pal.hover };
                 let row_icons = icons::RowIcons::new(cx.global::<crate::settings::Settings>(), pal.dark, px(COL_ROW_H));
@@ -16009,6 +16060,7 @@ fn static_column(
                             .when(on, |d| d.bg(hover))
                             .when(on && !crate::settings::explorer_metrics(), |d| d.font_weight(FontWeight::MEDIUM))
                             .when(!on && alternating && i % 2 == 1, |d| d.bg(pal.stripe()))
+                            .when(go_on && i + 1 == n, |d| d.relative().child(stripes_below(&pal, i % 2 == 1, 0.)))
                             .when(!on, |d| d.hover(|s| s.bg(hover)).text_color(pal.text_secondary))
                             .child(row_icons.render(&images, Some(&dir), e, None, cx))
                             .children(view.update(cx, |v, cx| v.side_sync_icon(&dir, e, &pal, cx)))
