@@ -1229,18 +1229,22 @@ enum SelfTest {
         AppSettings.setShowsColumn(.tags, false)
         let wc = AppDelegate.shared.openWindow(at: dir)
         wc.list.setViewMode(.details)
-        @MainActor func dots(_ row: Int) -> Int? { (wc.list.table.view(atColumn: 0, row: row, makeIfNecessary: true) as? NameCellView)?.tagDots.count }
+        // (by name: the window does not always list the two files in this order)
+        @MainActor func dots(_ name: String) -> Int? {
+            guard let row = wc.list.folder?.rowOf(name: name) else { return nil }
+            return (wc.list.table.view(atColumn: 0, row: Int(row), makeIfNecessary: true) as? NameCellView)?.tagDots.count
+        }
         func later(_ then: @escaping @MainActor () -> Void) { DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { MainActor.assumeIsolated(then) } }
         later {
-            check(tags.count == 2 && dots(0) == 2 && dots(1) == 0, "a file's two tags are two dots beside its name (got \(String(describing: dots(0))))")
+            check(tags.count == 2 && dots("a.txt") == 2 && dots("b.txt") == 0, "a file's two tags are two dots beside its name (got \(String(describing: dots("a.txt"))))")
             let b = MenuBuilder()
             MenuActions.tagsMenu([files[1]], b)
             if let i = b.menu.items.firstIndex(where: { $0.title == tags.first }) { b.menu.performActionForItem(at: i) }
             later {
-                check(dots(1) == 1 && dots(0) == 2, "a tag given from the menu shows at once (got \(String(describing: dots(1))))")
+                check(dots("b.txt") == 1 && dots("a.txt") == 2, "a tag given from the menu shows at once (got \(String(describing: dots("b.txt"))))")
                 AppSettings.setShowsColumn(.tags, true)
                 later {
-                    check(dots(0) == 0, "with the Tags column on the names carry no dots")
+                    check(dots("a.txt") == 0, "with the Tags column on the names carry no dots")
                     for (k, v) in zip(keys, was) { d.set(v, forKey: k) }
                     wc.close()
                     done()
