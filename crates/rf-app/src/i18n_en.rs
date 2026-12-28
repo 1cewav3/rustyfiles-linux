@@ -2454,6 +2454,7 @@ pub const EN: &[(&str, &str)] = &[
     ("Esc: temizle", "Esc: clear"),
     ("Sabitlemeyi kaldır", "Unpin"),
     ("Başlat'a sabitle", "Pin to Start"),
+    ("Başlat'a sabitlenemedi.", "Could not pin to Start."),
     ("Emin misiniz?", "Are you sure?"),
     ("Hayır", "No"),
     ("Evet", "Yes"),
