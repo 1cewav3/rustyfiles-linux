@@ -1454,6 +1454,11 @@ pub(crate) fn can_paste() -> bool {
     PENDING.load(std::sync::atomic::Ordering::SeqCst) > 0 || rf_win::clipboard::can_paste()
 }
 
+/// [`can_paste`] for a place that takes files only (a cloud folder): text or a picture on the clipboard does not count.
+pub(crate) fn can_paste_files() -> bool {
+    PENDING.load(std::sync::atomic::Ordering::SeqCst) > 0 || rf_win::clipboard::has_files()
+}
+
 /// Ctrl+C on items inside an archive: the clipboard is emptied at once (a quick paste must not
 /// paste what was there before), the items are extracted, then the copies go on the clipboard
 /// unless something else was copied meanwhile. Cut copies: the archive is left as it is.
@@ -1614,7 +1619,7 @@ mod tests {
     #[test]
     fn paste_is_offered_while_a_copy_fetches_its_files() {
         let pending = super::Pending::begin();
-        assert!(super::can_paste());
+        assert!(super::can_paste() && super::can_paste_files());
         drop(pending);
     }
 
