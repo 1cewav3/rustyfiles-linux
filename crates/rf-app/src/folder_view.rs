@@ -13486,7 +13486,7 @@ impl FolderView {
                                     cx.notify();
                                 }))
                             })
-                            .child(r.render(p, point(px(half), px(half)))),
+                            .child(r.render(p, point(px(half), px(half)), &cx.global::<rf_ui::Theme>().font_family, window)),
                         ))
                         .with_priority(2)
                     }))
