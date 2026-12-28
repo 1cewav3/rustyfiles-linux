@@ -3960,7 +3960,7 @@ pub const EN: &[(&str, &str)] = &[
     ("Izgarada, kutucuğundan küçük olan resimler büyütülmez, kutucuğun ortasında kendi boyutunda gösterilir", "In the grid, pictures smaller than their tile are not enlarged but shown at their own size in the middle of it"),
     ("Izgarada küçük resmin köşesinde, dosyayı açan uygulamanın küçük simgesi", "In the grid, the small icon of the app that opens the file, in the corner of its thumbnail"),
     ("Videoların üzerinde kaydırarak gezin", "Scrub through videos on hover"),
-    ("Izgarada işaretçiyi bir videonun kutucuğu üzerinde kaydırınca videoda ileri geri gidilir.", "Move the mouse over a video in the grid to scrub through it."),
+    ("Izgarada işaretçiyi bir videonun kutucuğu üzerinde kaydırınca videoda ileri geri gidilir. MP4, M4V, MOV, 3GP, 3G2, MKV, WebM, TS, M2TS, MTS, AVI, MPG, MPEG, M2V, VOB ve MXF dosyalarında çalışır, WMV'de çalışmaz; Xvid ve DivX gibi eski kodlamalarda da resim gelmez.", "Move the mouse over a video in the grid to scrub through it. Works with MP4, M4V, MOV, 3GP, 3G2, MKV, WebM, TS, M2TS, MTS, AVI, MPG, MPEG, M2V, VOB and MXF files, not with WMV; older codecs such as Xvid and DivX give no pictures either."),
     ("Sabitlenen klasör takımları; her seferinde biri gösterilir. Değiştirmek için sabitlenenlerin başlığına tıklayın.", "Keep separate sets of pinned folders and show one at a time. Click the heading of the pinned folders to switch."),
     ("Proje kenar çubuğundan kaldırılır. Klasörleri diskte kalır.", "Removes the project from the sidebar. Its folders stay on your disk."),
     ("Projeyi kaldır", "Remove project"),
