@@ -841,6 +841,31 @@
       "screenshots": [
         "https://raw.githubusercontent.com/maximemchlt/dockplay/v0.1.1/assets/screenshot.png"
       ]
+    },
+    {
+      "id": "kinoplay",
+      "name": "KinoPlay",
+      "version": "0.1.0",
+      "license": "MIT",
+      "by": "community",
+      "author": "leonsivanaDev",
+      "experimental": true,
+      "source": "https://github.com/leonsivanaDev/kinoplay",
+      "files": {
+        "x64": {
+          "url": "https://github.com/leonsivanaDev/kinoplay/releases/download/v0.1.0/kinoplay-0.1.0-x64.zip",
+          "sha256": "3cbbea4971f952b6785d5db1cf0fd9349c95d9d94cbac714071ac588d4842e6a",
+          "size": 8151963
+        }
+      },
+      "icon": "https://raw.githubusercontent.com/leonsivanaDev/kinoplay/main/assets/app_icon.png",
+      "summary": "Fast native Rust & GPUI video and audio player with Blurred glass UI.",
+      "description": "KinoPlay is a lightweight, native media player for Windows built with Rust and GPUI. It provides instant cached library startup, responsive uniform grid cards, sorting and grouping by date, name, and size, full-canvas video playback with auto-hiding controls, a docked Mini-Player, and Windows / RustyFiles Open With integration.",
+      "usage": "Install it, then press Open to browse your Music and Videos or pass any media file path on the command line. Use Configuracion -> Asociar con RustyFiles / Windows to register KinoPlay in Open With.",
+      "screenshots": [
+        "https://raw.githubusercontent.com/leonsivanaDev/kinoplay/main/docs/screenshots/home.png",
+        "https://raw.githubusercontent.com/leonsivanaDev/kinoplay/main/docs/screenshots/miniplayer.png"
+      ]
     }
   ]
 }
