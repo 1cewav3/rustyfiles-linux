@@ -131,19 +131,28 @@ fn srgb_byte(v: f32) -> u8 {
     }
 }
 
+/// The byte of an alpha from 0 to 1, the same as `(a * 255.).round()` gives.
+///
+/// WHY not `round`: in the C runtime we build in it is a slow call, and a 4K picture has 8 million alphas.
+fn alpha_byte(a: f32) -> u8 {
+    // (half itself would take the number just below a half up)
+    const HALF: f32 = 0.5f32.next_down();
+    (a.clamp(0., 1.) * 255. + HALF) as u8
+}
+
 /// OpenEXR and Radiance pictures keep light as it is (linear), the screen wants sRGB: put on it unchanged, a render looks far too
 /// dark. An EXR's colours are also already multiplied by its alpha, which our pictures are not.
 fn linear_to_srgb(img: DynamicImage) -> RgbaImage {
     let (w, h) = (img.width(), img.height());
     let mut out = Vec::with_capacity(w as usize * h as usize * 4);
-    let mut put = |r: f32, g: f32, b: f32, a: f32| {
-        out.extend_from_slice(&[srgb_byte(r), srgb_byte(g), srgb_byte(b), (a.clamp(0., 1.) * 255.).round() as u8]);
+    let mut put = |r: f32, g: f32, b: f32, a: u8| {
+        out.extend_from_slice(&[srgb_byte(r), srgb_byte(g), srgb_byte(b), a]);
     };
     match &img {
-        DynamicImage::ImageRgb32F(img) => img.pixels().for_each(|p| put(p[0], p[1], p[2], 1.)),
+        DynamicImage::ImageRgb32F(img) => img.pixels().for_each(|p| put(p[0], p[1], p[2], 255)),
         DynamicImage::ImageRgba32F(img) => img.pixels().for_each(|p| {
             let k = if p[3] > 0. && p[3] < 1. { 1. / p[3] } else { 1. };
-            put(p[0] * k, p[1] * k, p[2] * k, p[3]);
+            put(p[0] * k, p[1] * k, p[2] * k, alpha_byte(p[3]));
         }),
         _ => return img.into_rgba8(),
     }
@@ -1240,6 +1249,21 @@ mod tests {
             assert!((s * 255. - f32::from(srgb_byte(v))).abs() < 0.6, "{v}");
         }
         assert_eq!([-1., f32::NAN, 0., 1., 40., f32::INFINITY, f32::NEG_INFINITY].map(srgb_byte), [0, 0, 0, 255, 255, 255, 0]);
+    }
+
+    #[test]
+    fn an_alpha_becomes_the_nearest_byte() {
+        let round = |a: f32| (a.clamp(0., 1.) * 255.).round() as u8;
+        // the numbers around every border between two bytes, where the rounding decides
+        for i in 0..255u32 {
+            let border = ((i as f32 + 0.5) / 255.).to_bits();
+            for a in (border - 8..=border + 8).map(f32::from_bits) {
+                assert_eq!(alpha_byte(a), round(a), "{a:?}");
+            }
+        }
+        let odd = [-0., -1., f32::MIN_POSITIVE, 1f32.next_down(), 1., 1f32.next_up(), 40., f32::INFINITY, f32::NEG_INFINITY, f32::NAN];
+        assert_eq!(odd.map(alpha_byte), odd.map(round));
+        assert_eq!(odd.map(alpha_byte), [0, 0, 0, 255, 255, 255, 255, 255, 0, 0]);
     }
 
     #[test]
