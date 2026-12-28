@@ -522,7 +522,7 @@
     {
       "id": "atonacht",
       "name": "Atonacht",
-      "version": "0.1.7",
+      "version": "0.1.8",
       "license": "MIT",
       "by": "community",
       "author": "pham-noah",
@@ -530,29 +530,29 @@
       "source": "https://github.com/pham-noah/atonacht-revival",
       "files": {
         "x64": {
-          "url": "https://github.com/pham-noah/atonacht-revival/releases/download/v0.1.7/atonacht-0.1.7-x64.zip",
-          "sha256": "b7465ddf06b2af77af8497d7497ea54fe611200e4a210ae3d243d3cd7f01126d",
-          "size": 29030681
+          "url": "https://github.com/pham-noah/atonacht-revival/releases/download/v0.1.8/atonacht-0.1.8-x64.zip",
+          "sha256": "84041c467330b44e52119b81ad15b95317456cd4ba900676c1d0727ba7a33203",
+          "size": 29566638
         }
       },
-      "icon": "https://raw.githubusercontent.com/pham-noah/atonacht-revival/v0.1.7/assets/branding/app-icon-352.png",
+      "icon": "https://raw.githubusercontent.com/pham-noah/atonacht-revival/v0.1.8/assets/branding/app-icon-352.png",
       "summary": "Notes in plain Markdown folders, with to-dos, whiteboards and version history, on a native Rust window",
-      "description": "Atonacht keeps every note as an ordinary .md file in folders on your disk, and adds to-dos, databases, a whiteboard inside a note (.excalidraw files too) and version history. Any folder on the computer can be added where it sits, and a Markdown file opened on its own is edited in place. The interface is English. What it sends over the network: web images shown in notes (Settings > Network & Privacy turns them off), GitHub sync to a repository you set up, and the update check (off while RustyFiles runs it, since RustyFiles updates it).",
+      "description": "Atonacht keeps every note as an ordinary .md file in folders on your disk, and adds to-dos, databases, a whiteboard inside a note (.excalidraw files too) and version history. Any folder on the computer can be added where it sits, and a Markdown file opened on its own is edited in place. The interface is available in nine languages (English, Korean, Arabic, Spanish, French, Japanese, Turkish, Vietnamese and Traditional Chinese). What it sends over the network: web images shown in notes (Settings > Network & Privacy turns them off), GitHub sync to a repository you set up, and the update check (off while RustyFiles runs it, since RustyFiles updates it).",
       "usage": "Install it and press Open: Atonacht opens on a notes folder in Documents with a Getting started guide, or on your library if you used it before. Add folders from the File menu. Settings live in Settings and in the library's .atonacht folder; notes stay as plain files where you keep them.",
       "screenshots": [
-        "https://raw.githubusercontent.com/pham-noah/atonacht-revival/v0.1.7/docs/screenshots/addon-home-dark.png",
-        "https://raw.githubusercontent.com/pham-noah/atonacht-revival/v0.1.7/docs/screenshots/addon-home-light.png"
+        "https://raw.githubusercontent.com/pham-noah/atonacht-revival/v0.1.8/docs/screenshots/addon-home-dark.png",
+        "https://raw.githubusercontent.com/pham-noah/atonacht-revival/v0.1.8/docs/screenshots/addon-home-light.png"
       ],
       "uninstall": "--uninstall",
       "locales": {
         "zh-Hans": {
           "summary": "原生 Rust Markdown 笔记工具：直接管理本地文件夹，支持待办、白板与版本历史",
-          "description": "Atonacht 将每篇笔记以普通 .md 文件保存在磁盘文件夹中，并提供待办事项、数据库、笔记内嵌白板（兼容 .excalidraw 文件）与版本历史。电脑上的任意文件夹都可原地添加，单独打开的 Markdown 文件也会直接原地编辑。界面语言为英语。联网行为仅包括：加载笔记中的网络图片（可在“Settings > Network & Privacy”中关闭）、向你配置的仓库进行 GitHub 同步，以及更新检查（通过 RustyFiles 启动时会自动关闭，改由 RustyFiles 统一更新）。",
+          "description": "Atonacht 将每篇笔记以普通 .md 文件保存在磁盘文件夹中，并提供待办事项、数据库、笔记内嵌白板（兼容 .excalidraw 文件）与版本历史。电脑上的任意文件夹都可原地添加，单独打开的 Markdown 文件也会直接原地编辑。界面语言共九种（英语、韩语、阿拉伯语、西班牙语、法语、日语、土耳其语、越南语和繁体中文），可在设置中选择或跟随系统。联网行为仅包括：加载笔记中的网络图片（可在“Settings > Network & Privacy”中关闭）、向你配置的仓库进行 GitHub 同步，以及更新检查（通过 RustyFiles 启动时会自动关闭，改由 RustyFiles 统一更新）。",
           "usage": "安装后点击“打开”，首次启动会打开“文档”中的笔记文件夹并附带入门指南；若此前使用过，则会直接打开原有笔记库。可通过“File”菜单添加文件夹。设置保存在“设置”与笔记库的 .atonacht 文件夹中，笔记始终以普通文件留在原位置。"
         },
         "ko-KR": {
           "summary": "기본 Rust 창에서 할 일, 화이트보드, 버전 기록을 제공하는 일반 Markdown 폴더 기반 메모",
-          "description": "Atonacht는 모든 메모를 디스크의 폴더에 일반 .md 파일로 보관하며, 할 일, 데이터베이스, 메모 내부의 화이트보드(.excalidraw 파일 포함) 및 버전 기록을 제공합니다. 컴퓨터의 임의 폴더를 기존 위치 그대로 추가할 수 있고 개별 Markdown 파일을 열면 해당 파일을 직접 편집합니다. 인터페이스는 영어입니다. 네트워크로 전송되는 데이터는 메모에 표시되는 웹 이미지 요청(Settings > Network & Privacy에서 끌 수 있음), 직접 설정한 저장소에 대한 GitHub 동기화 및 업데이트 확인입니다(RustyFiles에서 실행 중이면 RustyFiles가 업데이트하므로 꺼집니다).",
+          "description": "Atonacht는 모든 메모를 디스크의 폴더에 일반 .md 파일로 보관하며, 할 일, 데이터베이스, 메모 내부의 화이트보드(.excalidraw 파일 포함) 및 버전 기록을 제공합니다. 컴퓨터의 임의 폴더를 기존 위치 그대로 추가할 수 있고 개별 Markdown 파일을 열면 해당 파일을 직접 편집합니다. 인터페이스는 영어, 한국어, 아랍어, 스페인어, 프랑스어, 일본어, 터키어, 베트남어, 중국어 번체의 아홉 가지 언어를 지원합니다. 네트워크로 전송되는 데이터는 메모에 표시되는 웹 이미지 요청(Settings > Network & Privacy에서 끌 수 있음), 직접 설정한 저장소에 대한 GitHub 동기화 및 업데이트 확인입니다(RustyFiles에서 실행 중이면 RustyFiles가 업데이트하므로 꺼집니다).",
           "usage": "설치 후 열기를 누르세요. Atonacht는 문서 폴더 안의 메모 폴더에서 Getting started 안내와 함께 열리거나 이전에 사용한 라이브러리에서 열립니다. File(파일) 메뉴로 폴더를 추가하세요. 설정은 Settings 및 라이브러리의 .atonacht 폴더에 저장되고, 메모는 원하는 위치에 일반 파일로 유지됩니다."
         }
       }
