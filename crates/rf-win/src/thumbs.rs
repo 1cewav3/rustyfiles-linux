@@ -585,6 +585,11 @@ fn shell_image(path: &Path, size: u32, kind: Kind) -> anyhow::Result<Bgra> {
     let folder = matches!(kind, Kind::Thumbnail) && path.is_dir();
     let thumb_px = thumbnail_ask_px(size, folder);
     let thumb_sz = SIZE { cx: thumb_px as i32, cy: thumb_px as i32 };
+    // A folder's preview is made anew, not taken from the copy Windows keeps (issue 7296): that copy is not made again when files
+    // are moved out of the folder or added to it, F5 included, and it was then kept here under the folder's new date too.
+    if folder && let Some(b) = remade_folder_preview(&factory, thumb_px) {
+        return Ok(b);
+    }
     // An icon asked at a size it has no image for (53, 105 px: a tile at 175 %) is stretched by the shell itself, with a dark rim
     // around its edges; it is asked at the next size icons are drawn at and brought down here with a proper filter (issue 253).
     let icon_px = icon_step(size);
@@ -623,13 +628,9 @@ fn shell_image(path: &Path, size: u32, kind: Kind) -> anyhow::Result<Bgra> {
     }
     // A folder's preview is the folder drawn with its first pictures in it, on a transparent ground. For some folders (a hidden one,
     // some with programs' pictures in them) the shell hands it over with no alpha at all, and it came out as a black square with the
-    // folder in it; for others it hands over a small icon in the middle of a big empty picture (see `is_folder_preview`). The first
-    // is often only the copy Windows keeps, written down as a picture without alpha, while a new one is right (issue 4116); so a new
-    // one is asked for once, and only a folder that has none gets its icon instead.
+    // folder in it; for others it hands over a small icon in the middle of a big empty picture (see `is_folder_preview`). A new one
+    // was asked for above (issue 4116: often only the copy Windows keeps is wrong), so such a folder gets its icon instead.
     if folder && !icon && r.as_ref().is_ok_and(|b| !is_folder_preview(b)) {
-        if let Some(b) = remade_folder_preview(&factory, thumb_px) {
-            return Ok(b);
-        }
         let hbmp = get_icon()?;
         let r = hbitmap_to_bgra(hbmp, true);
         unsafe {
@@ -1524,10 +1525,11 @@ pub fn has_own_picture(name: &str) -> bool {
 
 // Pictures kept under 4 and 5 had the colours of straight-alpha icons divided by their alpha a second time.
 // Pictures kept under 6 could be .url shortcut icons framed in a 1 px gray square by the shell above 48 px (issue 6472).
-// (7 was the previous KEPT_FOLDER; 8 is KEPT_VIDEO; 9 is KEPT_FOLDER.)
+// (7 and 9 were earlier KEPT_FOLDER; 8 is KEPT_VIDEO; 11 is KEPT_FOLDER.)
 const KEPT_ICON: u8 = 10;
 // Folders kept under 7 could be the plain folder, where the shell had kept their preview without alpha (issue 4116).
-const KEPT_FOLDER: u8 = 9;
+// Folders kept under 9 could be Windows' copy from before the folder's files changed (issue 7296).
+const KEPT_FOLDER: u8 = 11;
 // Videos kept under 1 that start black had Windows' choice: the player's icon, or the same intro on every episode (issue 5878).
 const KEPT_VIDEO: u8 = 8;
 

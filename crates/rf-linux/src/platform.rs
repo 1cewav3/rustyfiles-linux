@@ -2322,7 +2322,7 @@ pub mod foldersize {
                         s.done.store(true, Ordering::Release);
                         s
                     } else {
-                        Slot { seed: shared_cache().provisional(d), ..Default::default() }
+                        Slot { seed: shared_cache().last_known(d), ..Default::default() }
                     }
                 })
                 .collect();
@@ -2464,6 +2464,12 @@ pub mod foldersize {
         pub fn provisional(&self, dir: &Path) -> Option<FolderSize> {
             let g = self.inner.lock().ok()?;
             g.map.get(dir).filter(|e| e.provisional).map(|e| e.size)
+        }
+
+        /// The last size known for `dir`, measured or remembered (issue 7295).
+        pub fn last_known(&self, dir: &Path) -> Option<FolderSize> {
+            let g = self.inner.lock().ok()?;
+            g.map.get(dir).map(|e| e.size)
         }
 
         pub fn insert(&self, dir: &Path, size: FolderSize) {
