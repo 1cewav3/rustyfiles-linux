@@ -836,11 +836,16 @@ impl StartView {
                     me.apps = Arc::new(v);
                     me.rows = rows;
                 }
+                let first = pins.is_some();
                 if let Some(p) = pins {
                     me.pins = p;
                     me.pins_loaded = true;
                 }
                 me.rebuild_pin_cells();
+                // (typed before the pins were there: searched again, with them)
+                if first && !me.query.trim().is_empty() {
+                    me.run_local(cx);
+                }
                 cx.notify();
                 if newer && me.open() {
                     me.load_data(cx);
@@ -951,7 +956,9 @@ impl StartView {
         let query = self.query.clone();
         let s = cx.global::<Settings>();
         let (engine, bookmarks) = (s.web_search, s.quick_search_bookmarks);
-        let work = cx.background_spawn(async move { quick_search::search_local(&query, engine, bookmarks) });
+        // (the pinned shortcuts are in no app list: they are looked through beside it, issue 4730)
+        let pinned: Vec<AppEntry> = self.pin_apps.iter().filter(|a| startpins::own_link(&a.id).is_some()).cloned().collect();
+        let work = cx.background_spawn(async move { quick_search::search_local_with(&query, engine, bookmarks, &pinned) });
         self._search = Some(cx.spawn(async move |this, cx| {
             let local = work.await;
             let _ = this.update(cx, |me, cx| {
@@ -1027,7 +1034,8 @@ impl StartView {
         if reply.id != self.files_req || !self.shown {
             return;
         }
-        self.files = reply.hits.iter().map(search::item_of).collect();
+        // (our own copies of pinned shortcuts are no files of the user's: with hidden items shown, the index has them)
+        self.files = reply.hits.iter().filter(|h| startpins::own_link(&h.path.to_string_lossy()).is_none()).map(search::item_of).collect();
         self.files_state = Files::Done(reply.index);
         self.rebuild_entries();
         cx.notify();
@@ -1193,6 +1201,10 @@ impl StartView {
             self.pins.pin(app);
         }
         self.rebuild_pin_cells();
+        // (a shortcut unpinned from its search result starts nothing any more: its row goes)
+        if startpins::own_link(&app.id).is_some() && !self.query.trim().is_empty() {
+            self.run_local(cx);
+        }
         save_unpinned(self.pins.clone(), app.id.clone());
         cx.notify();
     }
