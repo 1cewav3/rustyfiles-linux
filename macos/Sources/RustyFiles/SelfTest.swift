@@ -768,7 +768,7 @@ enum SelfTest {
                             ArchiveDrag.current = nil
                             DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
                                 check(fm.fileExists(atPath: d.appendingPathComponent("inner/note.txt").path), "a folder dragged out of an archive arrives whole")
-                                unreadable(root) { links(root) { inside(root) { symlinkBadge(root) { dualPaneMove(root) { closedWindowFreed(root) { besideName(root) { replacedPicture(root) { folderAlias(root) { ownFolderIcon(root) { listWheel(root) { hyperSearch(root) { columnsRows(root) { scrollBars(root) { dropOnPicture(root) { dropInGap(root) { showInOpenTab(root) { searchText(root) { foreignDropPromises(root) { finish(root) } } } } } } } } } } } } } } } } } } }
+                                unreadable(root) { links(root) { inside(root) { symlinkBadge(root) { dualPaneMove(root) { closedWindowFreed(root) { besideName(root) { replacedPicture(root) { folderAlias(root) { ownFolderIcon(root) { listWheel(root) { hyperSearch(root) { columnsRows(root) { scrollBars(root) { dropOnPicture(root) { dropInGap(root) { showInOpenTab(root) { searchText(root) { foreignDropPromises(root) { tagDots(root) { finish(root) } } } } } } } } } } } } } } } } } } } }
                             }
                         }
                         DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
@@ -1203,6 +1203,39 @@ enum SelfTest {
                       "a right-click on a name opens the item's menu")
                 wc.close()
                 done()
+            }
+        }
+    }
+
+    /// tags show as dots beside the name while the Tags column is off, at once when given from the
+    /// menu (issue 7148)
+    private static func tagDots(_ root: URL, then done: @escaping () -> Void) {
+        let dir = root.appendingPathComponent("tag-dots")
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let files = ["a.txt", "b.txt"].map { dir.appendingPathComponent($0) }
+        for f in files { FileManager.default.createFile(atPath: f.path, contents: Data("a".utf8)) }
+        let tags = TagStore.all.filter { TagStore.color($0.color) != nil }.prefix(2).map(\.name)
+        try? (files[0] as NSURL).setResourceValue(tags, forKey: .tagNamesKey)
+        let d = UserDefaults.standard, keys = ["viewMode", "columns"], was = keys.map { d.object(forKey: $0) }
+        AppSettings.setShowsColumn(.tags, false)
+        let wc = AppDelegate.shared.openWindow(at: dir)
+        wc.list.setViewMode(.details)
+        @MainActor func dots(_ row: Int) -> Int? { (wc.list.table.view(atColumn: 0, row: row, makeIfNecessary: true) as? NameCellView)?.tagDots.count }
+        func later(_ then: @escaping @MainActor () -> Void) { DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { MainActor.assumeIsolated(then) } }
+        later {
+            check(tags.count == 2 && dots(0) == 2 && dots(1) == 0, "a file's two tags are two dots beside its name (got \(String(describing: dots(0))))")
+            let b = MenuBuilder()
+            MenuActions.tagsMenu([files[1]], b)
+            if let i = b.menu.items.firstIndex(where: { $0.title == tags.first }) { b.menu.performActionForItem(at: i) }
+            later {
+                check(dots(1) == 1 && dots(0) == 2, "a tag given from the menu shows at once (got \(String(describing: dots(1))))")
+                AppSettings.setShowsColumn(.tags, true)
+                later {
+                    check(dots(0) == 0, "with the Tags column on the names carry no dots")
+                    for (k, v) in zip(keys, was) { d.set(v, forKey: k) }
+                    wc.close()
+                    done()
+                }
             }
         }
     }
