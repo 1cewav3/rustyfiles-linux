@@ -1757,6 +1757,12 @@ fn render_names(op: &OpState, p: &Palette) -> AnyElement {
 /// A copy or move cut off by a crash or a shutdown: asked about once the main window is up
 /// (Resume / Discard / Later), one job at a time.
 pub fn offer_resume(cx: &mut App) {
+    offer_resume_but(Vec::new(), cx);
+}
+
+/// [`offer_resume`] without the jobs already carried on since the program started: one whose source is away keeps its journal, and
+/// "Devam et" would bring the same question back at once, for as long as the source is away. It is asked about at the next start.
+fn offer_resume_but(tried: Vec<std::path::PathBuf>, cx: &mut App) {
     let found = cx.background_spawn(async {
         // let the window settle first; the scan itself is a directory listing
         std::thread::sleep(std::time::Duration::from_millis(700));
@@ -1764,16 +1770,16 @@ pub fn offer_resume(cx: &mut App) {
     });
     cx.spawn(async move |cx| {
         let list = found.await;
-        let Some(job) = list.into_iter().next() else { return };
+        let Some(job) = list.into_iter().find(|j| !tried.contains(&j.journal)) else { return };
         cx.update(|cx| {
             let Some(w) = cx.active_window().or_else(|| cx.windows().first().copied()) else { return };
-            let _ = w.update(cx, |_, window, cx| ask_resume(job, window, cx));
+            let _ = w.update(cx, |_, window, cx| ask_resume(job, tried, window, cx));
         });
     })
     .detach();
 }
 
-fn ask_resume(job: rf_win::fastcopy::Interrupted, window: &mut gpui::Window, cx: &mut App) {
+fn ask_resume(job: rf_win::fastcopy::Interrupted, tried: Vec<std::path::PathBuf>, window: &mut gpui::Window, cx: &mut App) {
     use crate::prompt::{Button, Kind};
     let title = match job.kind {
         Transfer::Copy => t!("Yarıda kalan bir kopyalama var"),
@@ -1788,6 +1794,8 @@ fn ask_resume(job: rf_win::fastcopy::Interrupted, window: &mut gpui::Window, cx:
         t!("Kaldığı yerden devam edilsin mi? Tamamlanan dosyalar kaynaklarıyla yeniden karşılaştırılır, yarım kalanlar baştan kopyalanır.")
     );
     let (j1, j2) = (job.clone(), job.clone());
+    let (mut t1, t2) = (tried.clone(), tried);
+    t1.push(job.journal.clone());
     crate::prompt::show(
         title,
         Some(msg),
@@ -1795,13 +1803,13 @@ fn ask_resume(job: rf_win::fastcopy::Interrupted, window: &mut gpui::Window, cx:
         vec![
             Button::new(t!("Devam et"), Kind::Primary, move |_, _, cx| {
                 resume_job(cx, j1.clone());
-                offer_resume(cx);
+                offer_resume_but(t1.clone(), cx);
                 Ok(())
             }),
             Button::new(t!("Vazgeç"), Kind::Normal, move |_, _, cx| {
                 // what was copied stays where it is
                 rf_win::fastcopy::discard(&j2.journal);
-                offer_resume(cx);
+                offer_resume_but(t2.clone(), cx);
                 Ok(())
             }),
             Button::new(t!("Sonra"), Kind::Normal, |_, _, _| Ok(())),
@@ -1811,7 +1819,8 @@ fn ask_resume(job: rf_win::fastcopy::Interrupted, window: &mut gpui::Window, cx:
     );
 }
 
-/// Carries a cut-off job on in the Status Center, with its original plan.
+/// Carries a cut-off job on in the Status Center, with its original plan. When its source is away the job is kept, and its row gets
+/// "Yeniden dene" for when the drive is connected again.
 pub fn resume_job(cx: &mut App, job: rf_win::fastcopy::Interrupted) {
     let verb = match job.kind {
         Transfer::Copy => t!("Kopyalanıyor"),
@@ -1820,12 +1829,25 @@ pub fn resume_job(cx: &mut App, job: rf_win::fastcopy::Interrupted) {
     let title = format!("{verb}: {} → {}", named(&job.sources), short(&job.dest));
     let limit = u64::from(cx.global::<crate::settings::Settings>().copy_speed_limit) << 20;
     let (reread, noted) = reread_after();
-    let on_done: OnDone = Box::new(move |_, cx: &mut App| reread(cx));
-    start_with(cx, title, move |t| {
+    let away = Arc::new(AtomicBool::new(false));
+    let row = std::rc::Rc::new(std::cell::Cell::new(0));
+    let (again, was_away, id) = (job.clone(), away.clone(), row.clone());
+    let on_done: OnDone = Box::new(move |_, cx: &mut App| {
+        reread(cx);
+        if was_away.load(Ordering::Relaxed) {
+            let id = id.get();
+            let run: std::rc::Rc<dyn Fn(&mut App)> = std::rc::Rc::new(move |cx: &mut App| {
+                remove(cx, id);
+                resume_job(cx, again.clone());
+            });
+            set_result(cx, id, None, Some((t!("Yeniden dene").to_string(), run)));
+        }
+    });
+    row.set(start_with_id(cx, title, move |t| {
         noted.note(job.kind, &job.sources, &job.dest);
         t.limit.store(limit, Ordering::Relaxed);
-        rf_win::fastcopy::resume(&job.journal, t)
-    }, Some(on_done));
+        rf_win::fastcopy::resume(&job.journal, t).inspect_err(|e| away.store(e.is::<rf_win::fastcopy::SourceAway>(), Ordering::Relaxed))
+    }, Some(on_done)));
 }
 
 pub fn archive_progress_pub(t: &Tracker) -> impl FnMut(rf_archive::Progress) + '_ {

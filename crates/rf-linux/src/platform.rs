@@ -1446,6 +1446,31 @@ pub mod fastcopy {
         pub done: usize,
     }
 
+    /// The two answers of a job that is carried on, as on Windows ([`resume`] does nothing here yet).
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    pub struct SourceAway {
+        pub at: PathBuf,
+    }
+    impl std::fmt::Display for SourceAway {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            write!(f, "{} is not there; the job is kept", self.at.display())
+        }
+    }
+    impl std::error::Error for SourceAway {}
+
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    pub struct ItemsGone {
+        pub kind: Transfer,
+        pub items: Vec<PathBuf>,
+        pub maybe_cut: Vec<PathBuf>,
+    }
+    impl std::fmt::Display for ItemsGone {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            write!(f, "{} items are no longer at the source, the rest was done", self.items.len())
+        }
+    }
+    impl std::error::Error for ItemsGone {}
+
     pub fn on_wsl(_p: &Path) -> bool { false }
     pub fn set_journal_dir(_dir: PathBuf) {}
     pub fn interrupted() -> Vec<Interrupted> { Vec::new() }
