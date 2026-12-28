@@ -326,8 +326,8 @@ ten times faster than UnRAR.
 
 **Convert.** Right-click › Convert writes pictures (JPEG, PNG, WebP, AVIF, GIF, ICO, JPEG XL, SVG
 and camera RAW in), sound (MP3, AAC, FLAC, WAV, AIFF, OGG, Opus in), video (MP4, sound only, an
-animated GIF, a frame as a picture), documents (Markdown, HTML and text to PDF and DOCX, pictures
-into one PDF, PDF pages to pictures), tables (CSV, TSV, XLSX, ODS, JSON, HTML, Markdown) and archives
+animated GIF, a frame as a picture), documents (Markdown, HTML and text to PDF and DOCX; DOCX,
+ODT and EPUB to PDF, text, Markdown and HTML; pictures into one PDF, PDF pages to pictures), tables (CSV, TSV, XLSX, ODS, JSON, HTML, Markdown) and archives
 (into ZIP, 7z or tar.zst) as other formats, next to the originals. The code is ours; for AAC and video
 it uses Windows' own encoders. A middle click on a file opens a ring of the formats it can become;
 <kbd>Shift</kbd>+click asks for the format's options (quality, bitrate and so on) and can keep them
@@ -362,7 +362,8 @@ same letters before is the first row.
 **Languages.** 49 of them, following the system's display language (or pick one in Settings ›
 System). The interface is written in Turkish and English; the other languages started from the Files
 community's wording and are machine-translated from there on. Right-to-left names and text read right
-to left (thanks to @ialhabbal); the interface itself is not mirrored yet. Corrections are welcome:
+to left (thanks to @ialhabbal); in Arabic, Hebrew and Persian the windows are mirrored too, all but
+the Dock's islands, and you can choose the side yourself. Corrections are welcome:
 each language is one JSON file in `crates/rf-app/locales/`.
 
 </details>
@@ -624,9 +625,9 @@ Every shortcut can be changed in Settings › Keyboard and mouse: click a comman
 | `crates/rustdecoder` | Our own video engine, work in progress: MP4/MOV and MKV/WebM; H.264, HEVC, VP9 and AV1 decoded on the graphics card through D3D11 Video, bit-exact with ffmpeg / dav1d in its tests; ProRes and DNxHR on the CPU; audio and A/V sync ([design](docs/design/rustdecoder.md)) |
 | `macos/`, `crates/rf-mac` | The macOS app (AppKit) and its bridge to the Rust core |
 
-The Windows interface is built with [GPUI](https://gpui.rs), the framework behind the Zed editor. Its
-Windows layer is a fork that adds the GPU/CPU switch:
-[gelenmedya/gpui-pre-windows](https://github.com/gelenmedya/gpui-pre-windows).
+The Windows interface is built with [GPUI](https://gpui.rs), the framework behind the Zed editor. It
+is used through our own fork; what the fork adds is in its FORK.md:
+[gelenmedya/rf-gpui](https://github.com/gelenmedya/rf-gpui).
 
 </details>
 
@@ -638,7 +639,7 @@ Windows layer is a fork that adds the GPU/CPU switch:
 | `RUSTYFILES_RENDERER` = `gpu`, `cpu` or `auto` | Force where the window is drawn |
 | `RUSTYFILES_CONFIG_DIR` = folder | Keep settings in another folder (portable use) |
 | `RUSTYFILES_MULTI_INSTANCE=1` | Allow several copies at once (tests) |
-| `RUSTYFILES_FRAME_LOG=1` | Log frame times |
+| `GPUI_FRAME_LOG` = file | Log frame times to that file |
 | `RUSTYFILES_LOOK_TRACE=1` | Log DirectLook's timings to stderr |
 | `RUSTYFILES_MUTE=1` | DirectLook plays without sound (tests) |
 
