@@ -3795,12 +3795,24 @@ fn general(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
     // HyperMouse: the pointer's motion blur and shake to find, both drawn by the `--cursor-blur` helper (cursor_blur)
     part_at(v.len(), Sub::HyperMouse);
     v.push(cursor_blur_card(p, s, cx));
-    v.push(card(
+    let (pp, shake_size) = (*p, s.cursor_shake_size);
+    v.push(toggle_expander(
+        "cursor-shake",
         p,
         L::ScanEye,
         t!("Sallayınca imleci büyüt"),
         Some(t!("Mac'teki gibi: fareyi hızlıca sağa sola sallayınca imleç büyür, kaybolduğunda kolayca bulunur; durunca eski boyutuna döner.")),
-        sw("cursor-shake", p, s.cursor_shake, |s, v| s.cursor_shake = v),
+        s.cursor_shake,
+        |s, v| s.cursor_shake = v,
+        move || {
+            vec![Kid::of(sub(
+                &pp,
+                t!("Büyüyen imlecin boyutu"),
+                Some(t!("Sallanırken imlecin kendi boyutunun kaç katına büyüyeceği. En büyük boyutta kenarları biraz yumuşak görünebilir.")),
+                dropdown("cursor-shake-size", &pp, shake_size, vec![(35, "3.5×".into()), (50, "5×".into()), (80, "8×".into())], |s, v| s.cursor_shake_size = v),
+            ))]
+        },
+        cx,
     ));
     // the season's decorations (seasonal.rs): the switch is always here; what it says follows the season an update turned on
     part_at(v.len(), Sub::GeneralSeasonal);

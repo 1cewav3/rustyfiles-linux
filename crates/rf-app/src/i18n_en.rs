@@ -4236,6 +4236,8 @@ pub const EN: &[(&str, &str)] = &[
     ("İmleç hareket bulanıklığı", "Pointer motion blur"),
     ("Hızlıyken gerçek imleci gizle", "Hide the real pointer when fast"),
     ("Sallayınca imleci büyüt", "Shake the pointer to make it bigger"),
+    ("Büyüyen imlecin boyutu", "Size of the grown pointer"),
+    ("Sallanırken imlecin kendi boyutunun kaç katına büyüyeceği. En büyük boyutta kenarları biraz yumuşak görünebilir.", "How many times its own size the pointer grows to while shaken. At the largest size its edges can look a little soft."),
     ("İmleç hareket bulanıklığı, sallayınca büyüyen imleç", "Pointer motion blur, a pointer that grows when shaken"),
     ("Mac'teki gibi: fareyi hızlıca sağa sola sallayınca imleç büyür, kaybolduğunda kolayca bulunur; durunca eski boyutuna döner.", "As on a Mac: shake the mouse quickly from side to side and the pointer grows, so it is easy to find when lost; it goes back to its size when you stop."),
     ("Fare çok hızlı giderken imleç gizlenir, yalnızca bulanıklık görünür; yavaşlayınca ya da durunca hemen geri gelir.", "While the mouse moves very fast the pointer is hidden and only the blur shows; it comes back as soon as the mouse slows or stops."),
