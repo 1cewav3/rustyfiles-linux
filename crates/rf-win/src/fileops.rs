@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use windows::Win32::Foundation::ERROR_CANCELLED;
 use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance};
 use windows::Win32::UI::Shell::{
-    COPYENGINE_E_ACCESS_DENIED_DEST, COPYENGINE_E_ACCESS_DENIED_SRC, COPYENGINE_E_REQUIRES_ELEVATION, COPYENGINE_E_USER_CANCELLED, FILEOPERATION_FLAGS, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOCONFIRMMKDIR, FOF_NOERRORUI,
+    COPYENGINE_E_ACCESS_DENIED_DEST, COPYENGINE_E_ACCESS_DENIED_SRC, COPYENGINE_E_REQUIRES_ELEVATION, COPYENGINE_E_USER_CANCELLED, COPYENGINE_S_MERGE, FILEOPERATION_FLAGS, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOCONFIRMMKDIR, FOF_NOERRORUI,
     FOF_RENAMEONCOLLISION, FOFX_ADDUNDORECORD, FOFX_RECYCLEONDELETE, FOFX_SHOWELEVATIONPROMPT, FileOperation, IFileOperation,
     IShellItem, IShellItemArray, SHCreateItemFromParsingName,
 };
@@ -277,7 +277,7 @@ pub(crate) fn delete_array_pass(items: &IShellItemArray, flags: u32) -> anyhow::
     let op = new_op(flags)?;
     let tracker = quiet_tracker();
     let life = Life::new();
-    let sink: IFileOperationProgressSink = Sink { tracker: tracker.clone(), last: std::sync::Mutex::new((0, 0)), life }.into();
+    let sink: IFileOperationProgressSink = Sink { tracker: tracker.clone(), last: std::sync::Mutex::new((0, 0)), brought: Default::default(), life }.into();
     let cookie = unsafe { op.Advise(&sink)? };
     let res = (|| -> anyhow::Result<DeleteArrayPass> {
         unsafe { op.DeleteItems(items)? };
@@ -952,6 +952,8 @@ fn item_path(it: &IShellItem) -> Option<PathBuf> {
 struct Sink {
     tracker: Arc<Tracker>,
     last: std::sync::Mutex<(u32, u32)>,
+    /// Where the items this job brought are now ([`Sink::arrived`]).
+    brought: std::sync::Mutex<std::collections::HashSet<PathBuf>>,
     /// Raised at the engine's first sign of life (see `engine_guard::supervise`).
     life: Arc<Life>,
 }
@@ -979,6 +981,24 @@ impl Sink {
             }
         }
     }
+    /// [`Sink::record`] for a copy or a move: only what is new at the destination, as Undo takes all of it away. A folder that was
+    /// there and took the new items in is told as done like them, with a code of its own, and the items in it follow one by one: undone
+    /// with them, it took the files along that had been there before. What lies in a folder that arrived as a whole goes with that one.
+    fn arrived(&self, hr: HRESULT, src: Ref<IShellItem>, created: Ref<IShellItem>) {
+        if hr == COPYENGINE_S_MERGE {
+            return;
+        }
+        if hr.is_ok()
+            && let Some(to) = created.as_ref().and_then(item_path)
+        {
+            let mut brought = self.brought.lock().unwrap();
+            if to.ancestors().skip(1).any(|d| brought.contains(d)) {
+                return;
+            }
+            brought.insert(to);
+        }
+        self.record(hr, src, created);
+    }
     fn item(&self, item: Ref<IShellItem>) {
         if let Some(it) = item.as_ref() {
             if let Ok(name) = unsafe { it.GetDisplayName(SIGDN_NORMALDISPLAY) } {
@@ -1003,9 +1023,9 @@ impl IFileOperationProgressSink_Impl for Sink_Impl {
         self.check()
     }
     fn PreMoveItem(&self, _f: u32, item: Ref<IShellItem>, _d: Ref<IShellItem>, _n: &PCWSTR) -> windows_core::Result<()> { self.item(item); self.check() }
-    fn PostMoveItem(&self, _f: u32, i: Ref<IShellItem>, _d: Ref<IShellItem>, _n: &PCWSTR, hr: HRESULT, c: Ref<IShellItem>) -> windows_core::Result<()> { self.record(hr, i, c); self.check() }
+    fn PostMoveItem(&self, _f: u32, i: Ref<IShellItem>, _d: Ref<IShellItem>, _n: &PCWSTR, hr: HRESULT, c: Ref<IShellItem>) -> windows_core::Result<()> { self.arrived(hr, i, c); self.check() }
     fn PreCopyItem(&self, _f: u32, item: Ref<IShellItem>, _d: Ref<IShellItem>, _n: &PCWSTR) -> windows_core::Result<()> { self.item(item); self.check() }
-    fn PostCopyItem(&self, _f: u32, i: Ref<IShellItem>, _d: Ref<IShellItem>, _n: &PCWSTR, hr: HRESULT, c: Ref<IShellItem>) -> windows_core::Result<()> { self.record(hr, i, c); self.check() }
+    fn PostCopyItem(&self, _f: u32, i: Ref<IShellItem>, _d: Ref<IShellItem>, _n: &PCWSTR, hr: HRESULT, c: Ref<IShellItem>) -> windows_core::Result<()> { self.arrived(hr, i, c); self.check() }
     fn PreDeleteItem(&self, f: u32, item: Ref<IShellItem>) -> windows_core::Result<()> {
         // an item the bin will not take is not deleted for good here: it is noted and the pass ends (`recycle_asking`). Ends: the
         // whole operation is CANCELLED, and so is every item after it. A plain failure (E_FAIL) let the engine go on and try the same
@@ -1044,7 +1064,10 @@ impl IFileOperationProgressSink_Impl for Sink_Impl {
 
 /// Performs the operation with the progress sink attached. Ok(true) when everything completed, Ok(false) when the user cancelled part of it.
 fn perform_tracked(op: &IFileOperation, tracker: Arc<Tracker>, life: Arc<Life>) -> anyhow::Result<bool> {
-    let sink: IFileOperationProgressSink = Sink { tracker: tracker.clone(), last: std::sync::Mutex::new((0, 0)), life: life.clone() }.into();
+    // (what an earlier pass of the same job brought counts too, by the long names, which are what this engine reports)
+    let earlier: Vec<PathBuf> = tracker.results.lock().unwrap().iter().map(|(_, to)| to.clone()).collect();
+    let brought = std::sync::Mutex::new(crate::wide::long_names(&earlier).into_iter().collect());
+    let sink: IFileOperationProgressSink = Sink { tracker: tracker.clone(), last: std::sync::Mutex::new((0, 0)), brought, life: life.clone() }.into();
     let cookie = unsafe { op.Advise(&sink)? };
     let r = life.while_working(&tracker.cancel, || -> anyhow::Result<bool> {
         unsafe {
@@ -1138,6 +1161,7 @@ pub fn refuse_into_own_folder(sources: &[PathBuf], dest_dir: &Path) -> anyhow::R
 /// `transfer` with in-app progress (no shell progress window).
 pub fn transfer_tracked(kind: Transfer, sources: &[PathBuf], dest_dir: &Path, tracker: Arc<Tracker>) -> anyhow::Result<bool> {
     refuse_into_own_folder(sources, dest_dir)?;
+    crate::fastcopy::make_again(dest_dir);
     let same_dir = sources.iter().all(|s| s.parent() == Some(dest_dir));
     if kind == Transfer::Move && same_dir {
         return Ok(true);
@@ -1504,6 +1528,60 @@ mod tests {
             std::fs::create_dir_all(d.join("dst")).unwrap();
         }
         std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// Ctrl+Z after a folder went into one of its name took the whole folder away, with the files that were there before.
+    #[test]
+    fn undo_knows_only_what_a_merge_brought() {
+        if guard::not_run_without_shell("fileops::tests::undo_knows_only_what_a_merge_brought") {
+            return;
+        }
+        let write = |p: PathBuf| {
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(&p, "x").unwrap();
+        };
+        // (with a junction in the folder our own engine leaves it to Windows' engine)
+        for (kind, own) in [(Transfer::Copy, false), (Transfer::Move, false), (Transfer::Copy, true), (Transfer::Move, true)] {
+            // (Windows' engine reports long names, and TEMP can be a short one)
+            let d = crate::wide::long_names(&[scratch(&format!("merge-{kind:?}-{own}"))]).remove(0);
+            let (from, to) = (d.join("from").join("Photos"), d.join("to").join("Photos"));
+            ["new.txt", r"both\new.txt", r"fresh\a.txt", r"fresh\in\b.txt"].map(|f| write(from.join(f)));
+            ["old.txt", r"both\old.txt"].map(|f| write(to.join(f)));
+            write(d.join("elsewhere").join("c.txt"));
+            let mut brought = vec![r"both\new.txt", "fresh", "new.txt"];
+            if own {
+                let made = std::process::Command::new("cmd").args(["/C", "mklink", "/J"]).arg(from.join("link")).arg(d.join("elsewhere")).output();
+                assert!(made.unwrap().status.success());
+                brought.insert(2, "link");
+            }
+            let engine = if own { crate::fastcopy::transfer } else { transfer_tracked };
+            let t = quiet_tracker();
+            assert!(engine(kind, std::slice::from_ref(&from), &d.join("to"), t.clone()).unwrap());
+            let mut pairs = t.results.lock().unwrap().clone();
+            pairs.sort();
+            assert_eq!(pairs, brought.iter().map(|f| (from.join(f), to.join(f))).collect::<Vec<_>>(), "{kind:?}, our own engine: {own}");
+            let new = ["new.txt", r"both\new.txt", r"fresh\a.txt", r"fresh\in\b.txt"];
+            let old_there = || to.join("old.txt").exists() && to.join("both").join("old.txt").exists() && d.join("elsewhere").join("c.txt").exists();
+            assert!(new.iter().all(|f| to.join(f).exists()) && old_there());
+            // Undo: a copy goes away, a move goes back, into folders it has removed
+            for (was, is) in &pairs {
+                match kind {
+                    Transfer::Move => assert!(engine(kind, std::slice::from_ref(is), was.parent().unwrap(), quiet_tracker()).unwrap()),
+                    // (not by the bin, which is the user's own)
+                    _ if is.is_symlink() => std::fs::remove_dir(is).unwrap(),
+                    _ if is.is_dir() => std::fs::remove_dir_all(is).unwrap(),
+                    _ => std::fs::remove_file(is).unwrap(),
+                }
+            }
+            assert!(new.iter().all(|f| from.join(f).exists()) && old_there(), "{kind:?}, our own engine: {own}");
+            assert!(brought.iter().all(|f| !to.join(f).exists()));
+            // Redo: the same items once more
+            for (was, is) in &pairs {
+                assert!(engine(kind, std::slice::from_ref(was), is.parent().unwrap(), quiet_tracker()).unwrap());
+            }
+            assert!(new.iter().all(|f| to.join(f).exists() && from.join(f).exists() == (kind == Transfer::Copy)) && old_there());
+            std::fs::remove_dir_all(&d).unwrap();
+        }
     }
 
     /// A file called `nul` (made by its `\\?\` name) was listed and could not be deleted: its plain path means the NUL device.
