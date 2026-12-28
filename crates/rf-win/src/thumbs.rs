@@ -463,7 +463,7 @@ fn sourced_image(path: &Path, size: u32, kind: Kind) -> anyhow::Result<SourcedIm
         && is_own_picture(path)
         && let Some(b) = OUTSIDE_PICTURE.get().and_then(|make| make(path, size))
     {
-        return Ok(b);
+        return Ok((b, Some(PictureSource::File)));
     }
     // A customised folder's icon straight from the file its desktop.ini names. The shell keeps a folder's desktop.ini in this
     // process: asked again after the icon was changed a second time, it gave the first icon back (issue 65). A file that gives no
