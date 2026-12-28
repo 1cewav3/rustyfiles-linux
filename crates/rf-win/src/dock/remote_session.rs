@@ -189,6 +189,12 @@ fn snapshot_processes() -> Vec<ProcEntry> {
 /// Checks live system state on a worker thread and returns whether the Dock should force solid fill right now.
 pub fn poll(guard: &mut RemoteCaptureGuard) -> bool {
     use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_REMOTESESSION};
+    // The capture session with its own exclusion list hides no window from a remote program, whoever is connected: the list of every
+    // process on the PC is not worth reading every two seconds then.
+    let mode = crate::glass::capture_mode();
+    if mode == CaptureMode::Session {
+        return guard.force_plain(false, true, mode);
+    }
     let sm_remote = unsafe { GetSystemMetrics(SM_REMOTESESSION) } != 0;
     let active = if sm_remote {
         true
@@ -198,7 +204,7 @@ pub fn poll(guard: &mut RemoteCaptureGuard) -> bool {
         has_active_remote_host(false, our_session, &procs)
     };
     let exclusion_ok = if active { session_exclusion_possible() } else { false };
-    guard.force_plain(active, exclusion_ok, crate::glass::capture_mode())
+    guard.force_plain(active, exclusion_ok, mode)
 }
 
 #[cfg(test)]
