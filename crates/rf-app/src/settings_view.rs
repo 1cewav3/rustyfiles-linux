@@ -3752,6 +3752,13 @@ fn general(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
     ));
     v.push(card(
         p,
+        L::SquareArrowOutUpRight,
+        t!("Aç satırında sade simge"),
+        Some(t!("Dosya Gezgini görünümünde \"Aç\" satırı, dosyanın ya da klasörün kendi simgesi yerine diğer satırlardaki gibi sade bir simge gösterir. rustyfiles'ın kendi görünümünde zaten böyledir.")),
+        sw("menu-open-plain-icon", p, s.menu.open_plain_icon, |s, v| s.menu.open_plain_icon = v),
+    ));
+    v.push(card(
+        p,
         L::PanelLeftOpen,
         t!("Benzer komutlar satırın yanında düğme olarak"),
         Some(t!("Sağ tık menüsünde yönetici olarak çalıştırma, yeni sekmede açma, sola döndürme ve diğer panele taşıma, ana komutun satırının solunda küçük bir düğmedir. Kapalıyken her biri ayrı bir satırdır.")),

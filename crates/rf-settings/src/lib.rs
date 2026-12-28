@@ -973,6 +973,9 @@ pub struct MenuPrefs {
     pub prepare_on_hover: bool,
     /// Show the "Open" item in the context menu.
     pub open: bool,
+    /// In the File Explorer look "Open" has a line icon like the other rows, not the file's or folder's own (issue 6427). Off by
+    /// default: Windows 11's menu shows the item's icon there.
+    pub open_plain_icon: bool,
     /// Show the "Properties" item in the context menu.
     pub properties: bool,
     /// Show the "Refresh" item in the context menu.
@@ -1024,6 +1027,7 @@ impl Default for MenuPrefs {
             home_recent_own_menu: false,
             prepare_on_hover: false,
             open: true,
+            open_plain_icon: false,
             properties: true,
             refresh: true,
             show_hidden: true,
