@@ -8731,7 +8731,12 @@ impl Workspace {
                 Item::action(t!("Kenar çubuğuna sabitle"), MenuIcon::Lucide(L::Pin), with(|ws, p, _, cx| ws.set_pinned(p, true, cx)))
             },
         ];
-        if is_pinned {
+        // (a folder of a group has the same name of its own without being pinned, issue 4628)
+        let grouped = {
+            let s = cx.global::<crate::settings::Settings>();
+            s.sidebar_groups_on && s.sidebar_groups.iter().any(|g| g.folders.contains(&path))
+        };
+        if is_pinned || grouped {
             items.push(Item::action(t!("Kenar çubuğundaki adı…"), MenuIcon::Lucide(L::PencilLine), with(|ws, p, w, cx| {
                 // (a connected share's row under Network is the folder its pin holds by address, and the name is the pin's)
                 let p = network_pin::pin_of(&ws.current_pins(cx), &p).unwrap_or(p);
@@ -9155,9 +9160,10 @@ impl Workspace {
             let without = |rows: &[PathBuf]| Some(rows.iter().filter(|p| !network_pin::same(p, &path)).cloned().collect());
             let Some((rest, bin_place)) = crate::places::pins_around_bin(&list, position, without) else { return };
             list = rest;
-            // (this pin's only: a pinned folder inside it stays, with its name)
+            // (this pin's only: a pinned folder inside it stays, with its name; so does a folder a group still shows, issue 4628)
             crate::settings::update(cx, |s| {
-                s.pinned_names.retain(|(p, _)| !network_pin::same(p, &path));
+                let grouped = s.sidebar_groups.iter().any(|g| g.folders.iter().any(|f| network_pin::same(f, &path)));
+                s.pinned_names.retain(|(p, _)| grouped || !network_pin::same(p, &path));
                 s.recycle_pin_position = bin_place;
             });
         } else {

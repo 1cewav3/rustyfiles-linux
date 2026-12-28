@@ -70,6 +70,12 @@ pub fn pin_title(pin: &Pinned, names: &[(PathBuf, String)]) -> String {
     }
 }
 
+/// The name a folder of a sidebar group is shown with: the one the user gave it (`Settings::pinned_names`), else its own.
+/// Only pins read that list, so a folder that stood in a group and was not pinned could not be given a name (issue 4628).
+pub fn group_folder_title(path: &std::path::Path, names: &[(PathBuf, String)]) -> String {
+    names.iter().find(|(p, _)| p == path).map_or_else(|| rf_core::history::pin_name(path), |(_, name)| name.clone())
+}
+
 #[cfg(test)]
 mod pin_label_tests {
     use std::path::Path;
@@ -94,6 +100,13 @@ mod pin_label_tests {
     fn a_pin_named_after_its_folder_keeps_that_name() {
         let pin = super::Pinned { title: "Test".to_string(), path: std::path::PathBuf::from(r"C:\work\Test"), icon: super::L::Folder, shell_icon: None };
         assert_eq!(super::pin_title(&pin, &[]), "Test");
+    }
+
+    #[test]
+    fn a_group_folder_shows_the_name_the_user_gave_it() {
+        let names = [(std::path::PathBuf::from(r"C:\work\a"), "Client".to_string())];
+        assert_eq!(super::group_folder_title(Path::new(r"C:\work\a"), &names), "Client");
+        assert_eq!(super::group_folder_title(Path::new(r"C:\work\b"), &names), "b");
     }
 
     #[test]
