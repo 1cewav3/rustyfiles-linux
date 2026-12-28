@@ -1499,6 +1499,27 @@ impl Render for ColumnGhost {
 /// Quick Look is showing (Esc closes it instead of clearing the selection).
 pub static QUICK_LOOK_OPEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// The preview was pressed with the pointer since the key that opened it went down (`ToApp::Used`): it is in use, and letting the
+/// key go does not close it (issue 404).
+pub static QUICK_LOOK_USED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether letting go of the key that opened the preview closes it: held to peek, and not `used` meanwhile.
+pub(crate) fn peek_ends(held: std::time::Duration, used: bool) -> bool {
+    held >= std::time::Duration::from_millis(400) && !used
+}
+
+#[cfg(test)]
+mod peek_tests {
+    use std::time::Duration;
+
+    #[test]
+    fn a_preview_in_use_outlives_the_space_that_opened_it() {
+        assert!(super::peek_ends(Duration::from_millis(900), false), "held to peek, then let go");
+        assert!(!super::peek_ends(Duration::from_millis(900), true), "clicked in the meantime");
+        assert!(!super::peek_ends(Duration::from_millis(120), false), "a short press only opens it");
+    }
+}
+
 /// Filter + sort + grouping result, computable on any thread.
 struct View {
     visible: Vec<u32>,
@@ -9701,7 +9722,7 @@ impl FolderView {
             return;
         }
         let Some(pressed) = self.space_hold.take() else { return };
-        if pressed.elapsed() >= std::time::Duration::from_millis(400)
+        if peek_ends(pressed.elapsed(), QUICK_LOOK_USED.load(Ordering::Relaxed))
             && QUICK_LOOK_OPEN.load(Ordering::Relaxed)
             && crate::look::config::LookSettings::load().look_hold_to_close
         {
@@ -9775,6 +9796,7 @@ impl FolderView {
                 // Home keeps its selection in home_selected and has no folder cursor (issue 3024): ask what the preview would show instead.
                 if self.can_preview() || QUICK_LOOK_OPEN.load(Ordering::Relaxed) {
                     self.space_hold = (!QUICK_LOOK_OPEN.load(Ordering::Relaxed)).then_some(now);
+                    QUICK_LOOK_USED.store(false, Ordering::Relaxed);
                     cx.emit(FolderEvent::QuickLook);
                     cx.stop_propagation();
                 }

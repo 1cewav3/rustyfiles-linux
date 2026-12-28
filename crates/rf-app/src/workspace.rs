@@ -2803,6 +2803,10 @@ fn route_ipc_step(msg: String, cx: &mut App) -> RouteStep {
             step_quick_look(forward, cx);
             return RouteStep::Done(true);
         }
+        Some(crate::look::ipc::ToApp::Used) => {
+            crate::folder_view::QUICK_LOOK_USED.store(true, std::sync::atomic::Ordering::Relaxed);
+            return RouteStep::Done(true);
+        }
         Some(crate::look::ipc::ToApp::Delete(shown, permanently)) => {
             delete_from_quick_look(shown, permanently, cx);
             return RouteStep::Done(true);
