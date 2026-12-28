@@ -4254,6 +4254,12 @@ fn glass_choice_label() -> String {
     format!("HyperGlass ({})", t!("yalnızca GPU"))
 }
 
+/// Whether the glass failed because Desktop Duplication answered DXGI_ERROR_UNSUPPORTED: Windows' answer to a program that runs
+/// on another graphics card than the one the screen hangs on (two-card laptops). The bare code said nothing to the reader (issue 7331).
+fn screen_is_on_the_other_card(why: &str) -> bool {
+    why.contains("0x887A0004")
+}
+
 fn backdrop_card(p: &Palette, s: &Settings) -> AnyElement {
     // On a Windows without materials (before Windows 11 22H2, issue 24) the windows are "Solid" whatever was chosen, and that is the
     // one choice shown: a list of four materials that all look the same would be a lie.
@@ -4305,7 +4311,11 @@ fn backdrop_card(p: &Palette, s: &Settings) -> AnyElement {
             notes.push(t!("Bu Windows sürümünde ya da ekran görüntüsü kenarlığı izni kapalıyken rustyfiles pencereleri ekran görüntülerinde, kayıtlarda ve ekran paylaşımında görünmez.").to_string());
         }
         if let Some(why) = crate::glass::failure() {
-            notes.push(t!("Cam başlatılamadı: {reason}. Akrilik kullanılıyor.").replace("{reason}", &why));
+            notes.push(if screen_is_on_the_other_card(&why) {
+                t!("HyperGlass ekranın canlı görüntüsünü alamadı, yerine Akrilik kullanılıyor. İki ekran kartlı dizüstülerde rustyfiles diğer kartta çalışınca böyle olur. Windows Ayarlar › Sistem › Ekran › Grafik bölümünde rustyfiles.exe dosyasını ekleyip “Güç tasarrufu” seçeneğini seçin, sonra oturumu kapatıp açın.").to_string()
+            } else {
+                t!("Cam başlatılamadı: {reason}. Akrilik kullanılıyor.").replace("{reason}", &why)
+            });
         }
     }
     shell(p)
@@ -11660,6 +11670,14 @@ mod placement_tests {
 
 #[cfg(test)]
 mod bug_report_tests {
+    /// Issue 7331: the reason as the engine words it, from Windows' own error text.
+    #[test]
+    fn a_two_card_laptop_is_told_apart_from_other_glass_failures() {
+        let why = "screen capture stayed unavailable for 10 s: Desktop Duplication is not available: (0x887A0004)";
+        assert!(super::screen_is_on_the_other_card(why));
+        assert!(!super::screen_is_on_the_other_card("cannot create the D3D11 device: (0x887A0005)"));
+    }
+
     #[test]
     fn the_bug_form_comes_with_the_version_and_the_setup_filled_in() {
         let setup = super::setup_line(true, 26300, "x86_64", 150, "shell mode", "Glass", "tr");
