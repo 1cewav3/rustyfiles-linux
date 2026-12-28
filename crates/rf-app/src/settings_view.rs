@@ -6940,6 +6940,13 @@ fn files(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
     ));
     v.push(card(
         p,
+        L::ChevronRight,
+        t!("Adres çubuğunda ok yerine eğik çizgi"),
+        Some(t!("Klasörlerin arasında ok yerine / durur: C:/Users/Belgeler")),
+        sw("addr-slashes", p, s.address_slashes, |s, v| s.address_slashes = v),
+    ));
+    v.push(card(
+        p,
         L::HardDrive,
         t!("Yol çubuğunda sürücüye tıklayınca sürücü listesini aç"),
         Some(t!("Adres çubuğunun başındaki sürücü harfine (C:) tıklamak, Alt+F1 / Alt+F2 listesini o panel için açar. Sürücünün kökü için listede mevcut sürücüyü seçin.")),

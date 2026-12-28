@@ -10330,7 +10330,9 @@ impl Workspace {
         let drop_bg = p.selection;
         // (the row fills the box; its own width, measured as it is laid out, is the room the segments have)
         let room = self.crumb_room.clone();
-        let mut row = h_flex().flex_1().min_w_0().relative().gap_0p5().items_center().text_sm().overflow_hidden().child(
+        // Settings → "address_slashes": the path reads as it is written, C:/Users/me/, its names close to the slashes
+        let slashes = cx.global::<crate::settings::Settings>().address_slashes;
+        let mut row = h_flex().flex_1().min_w_0().relative().when(!slashes, |d| d.gap_0p5()).items_center().text_sm().overflow_hidden().child(
             canvas(
                 move |bounds, window, _| {
                     let w = f32::from(bounds.size.width);
@@ -10410,6 +10412,8 @@ impl Workspace {
         row = row.child(home_icon);
         let chevron = |id: (&'static str, usize), dir: Option<PathBuf>, p: &Palette, cx: &mut Context<Self>| {
             let cloud = loc.cloud_address().is_some();
+            // (the one after the Home button is not part of the path: it stays an arrow)
+            let slash = slashes && id != ("crumb-chev", 0);
             div()
                 .id(id)
                 .h(px(CRUMB_H))
@@ -10418,7 +10422,7 @@ impl Workspace {
                 .px_0p5()
                 .rounded(theme::RADIUS_SM)
                 .hover(|s| s.bg(p.hover))
-                .child(Icon::new(L::ChevronRight).size(icon::XS).text_color(p.text_tertiary))
+                .map(|d| if slash { d.text_color(p.text_tertiary).child("/") } else { d.child(Icon::new(L::ChevronRight).size(icon::XS).text_color(p.text_tertiary)) })
                 .on_hover({
                     let dir = dir.clone();
                     cx.listener(move |this, hovered: &bool, window, cx| {
@@ -10451,7 +10455,7 @@ impl Workspace {
                             .h(px(CRUMB_H))
                             .flex()
                             .items_center()
-                            .px_1p5()
+                            .map(|d| if slashes { d.px_0p5() } else { d.px_1p5() })
                             .rounded(theme::RADIUS_SM)
                             .text_color(p.text_secondary)
                             .hover(|s| s.bg(p.hover).text_color(p.text))
@@ -10484,7 +10488,7 @@ impl Workspace {
                     .h(px(CRUMB_H))
                     .flex()
                     .items_center()
-                    .px_1p5()
+                    .map(|d| if slashes { d.px_0p5() } else { d.px_1p5() })
                     .rounded(theme::RADIUS_SM)
                     .whitespace_nowrap()
                     .when(last, |d| d.font_weight(FontWeight::MEDIUM))
@@ -15136,6 +15140,7 @@ impl Render for Workspace {
                 // (a share the file holds that is no number, or out of range, is the middle)
                 let split = Some(cx.global::<crate::settings::Settings>().dual_pane_split).filter(|s| s.is_finite()).map_or(0.5, |s| s.clamp(SPLIT_MIN, SPLIT_MAX));
                 let show_paths = cx.global::<crate::settings::Settings>().dual_pane_paths;
+                let slashes = cx.global::<crate::settings::Settings>().address_slashes;
                 let pane = |view: Entity<FolderView>, is_right: bool, active: bool, cx: &mut Context<Self>| {
                     // the pane's own folder above it (Discussion 732): the address bar shows only the active pane's
                     // Each folder of the path is a step to click, as in the address bar (issue 1619): a folder above the one shown is
@@ -15229,7 +15234,7 @@ impl Render for Workspace {
                                 h_flex()
                                     .flex_none()
                                     .items_center()
-                                    .when(i > 0, |d| d.child(div().px_0p5().text_color(p.text_tertiary).child(if gpui::layout_rtl() { "‹" } else { "›" })))
+                                    .when(i > 0, |d| d.child(div().px_0p5().text_color(p.text_tertiary).child(if slashes { "/" } else if gpui::layout_rtl() { "‹" } else { "›" })))
                                     .child(
                                         div()
                                             .id(("pane-step", usize::from(is_right) * 4096 + i))

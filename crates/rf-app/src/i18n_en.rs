@@ -3009,6 +3009,8 @@ pub const EN: &[(&str, &str)] = &[
     ("Adres çubuğundan komut çalıştır", "Run commands from the address bar"),
     ("Adres çubuğunda klasörlerin gerçek adları", "Real folder names in the address bar"),
     ("Yol, Windows'un çevirdiği adlar yerine diskteki adlarla gösterilir (Users, Documents…), programların ve komutların kullandığı gibi", "The path shows the folders' names on the disk (Users, Documents…) instead of the names Windows translates them to, as programs and commands use them"),
+    ("Adres çubuğunda ok yerine eğik çizgi", "Slashes in the address bar"),
+    ("Klasörlerin arasında ok yerine / durur: C:/Users/Belgeler", "Shows / between folders instead of an arrow: C:/Users/Documents"),
     ("Adres çubuğu düğmeleri", "Address bar buttons"),
     ("Hızlı Geri Dönüşüm Kutusu", "Fast Recycle Bin"),
     ("Son sekme kapatılınca", "When the last tab is closed"),
