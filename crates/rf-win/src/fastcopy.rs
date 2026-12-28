@@ -1146,17 +1146,20 @@ pub fn transfer(kind: Transfer, sources: &[PathBuf], dest_dir: &Path, tracker: A
     }
     let (here, there) = if kind == Transfer::Move { by_volume(sources, dest_dir) } else { (Vec::new(), sources.to_vec()) };
     let mut ok = true;
+    // Cancel at a question (a taken name, no room) is an answer to one part only; it is meant for the whole move
+    let mut cancelled = false;
     if !here.is_empty() {
         // one thread: renames into one folder from several threads at once wait on each other in NTFS (2,000 files from a folder
         // of 50,000 into its subfolder: 42.7 s on 4 threads, 0.59 s on 1, where a plain loop of renames takes 0.61 s)
         let (out, jr) = execute(Transfer::Move, &here, dest_dir, &tracker, 1, true);
+        cancelled = out.cancelled;
         let r = finish(Transfer::Move, &here, dest_dir, &tracker, out);
         if let Some(j) = jr {
             j.close();
         }
         ok &= r?;
     }
-    if !there.is_empty() && !tracker.cancel.load(Ordering::Relaxed) {
+    if !there.is_empty() && !cancelled && !tracker.cancel.load(Ordering::Relaxed) {
         let threads = threads_for(&there, dest_dir);
         let (out, jr) = execute(kind, &there, dest_dir, &tracker, threads, false);
         let r = finish(kind, &there, dest_dir, &tracker, out);
@@ -3137,6 +3140,27 @@ mod tests {
         assert!(absorb_no_shell(Ok(true), 3, &mut left).unwrap());
         assert!(!absorb_no_shell(Err(crate::engine_guard::NoShellEngine { op: crate::engine_guard::Op::Copy }.into()), 3, &mut left).unwrap());
         assert_eq!(left, 3);
+    }
+
+    /// Items of two drives moved together go in two parts. Cancel at the first one's question left the second to go on.
+    #[test]
+    fn cancel_at_the_question_stops_the_items_of_the_other_drive_too() {
+        let b = base("fastcopy-cancel-two-drives");
+        let (from, dst) = (b.join("from"), b.join("to"));
+        std::fs::create_dir_all(&from).unwrap();
+        std::fs::create_dir_all(&dst).unwrap();
+        std::fs::write(from.join("a.txt"), b"new").unwrap();
+        std::fs::write(dst.join("a.txt"), b"old").unwrap();
+        // (never there: when its part is reached all the same, it goes to the shell, which refuses here)
+        let letter = if volume_key(&b) == "Q:" { "R" } else { "Q" };
+        let other = PathBuf::from(format!("{letter}:\\rf-no-such-folder\\b.txt"));
+        let mut t = tracker();
+        t.ask = Some(Box::new(|_| None));
+        let r = crate::engine_guard::with_no_shell(|| transfer(Transfer::Move, &[from.join("a.txt"), other], &dst, Arc::new(t)));
+        assert!(matches!(r, Ok(false)), "{r:?}");
+        assert_eq!(std::fs::read(from.join("a.txt")).unwrap(), b"new");
+        assert_eq!(std::fs::read(dst.join("a.txt")).unwrap(), b"old");
+        let _ = std::fs::remove_dir_all(&b);
     }
 
     #[test]
