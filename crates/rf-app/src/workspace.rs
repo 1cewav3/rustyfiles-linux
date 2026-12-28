@@ -9021,15 +9021,11 @@ impl Workspace {
         );
     }
 
-    /// After a sidebar folder was renamed: its pin follows it, and so does every tab that showed it or a folder inside it.
+    /// After a sidebar folder was renamed: its pin and what is remembered of it follow it, and so does every tab that showed it or a
+    /// folder inside it.
     fn place_renamed(&mut self, from: &std::path::Path, to: &std::path::Path, cx: &mut Context<Self>) {
-        crate::places::addresses_follow(cx, from, Some(to));
-        let pins = self.current_pins(cx);
-        if let Some(list) = crate::places::pins_after(&pins, from, Some(to)) {
-            crate::settings::update(cx, |s| s.pinned = Some(list));
-        }
-        crate::sidebar_groups::follow(cx, from, Some(to));
-        crate::places::pin_names_follow(cx, from, Some(to));
+        let shown = self.current_pins(cx);
+        crate::places::shown_pins_follow(cx, shown, from, to);
         self.places.update(cx, |p, cx| p.refresh(cx));
         for t in &self.tabs {
             for v in std::iter::once(&t.left).chain(t.right.as_ref()) {
