@@ -49,11 +49,12 @@ fn display(store: &IPropertyStore, key: &PROPERTYKEY) -> Option<String> {
     unsafe {
         let pv = store.GetValue(key).ok()?;
         // The Shell formatter rounds fractional focal lengths to whole millimetres.
-        if *key == PKEY_Photo_FocalLength {
+        if matches!(*key, PKEY_Photo_FocalLength | PKEY_Photo_FNumber | PKEY_Photo_ExposureTime | PKEY_Photo_ISOSpeed) {
             use windows::Win32::System::Com::StructuredStorage::PropVariantToDouble;
 
-            if let Some(value) = PropVariantToDouble(&pv).ok().and_then(focal_length) {
-                return Some(value);
+            if let Ok(value) = PropVariantToDouble(&pv) {
+                if *key == PKEY_Photo_FocalLength { return focal_length(value); }
+                if !value.is_finite() || value <= 0.0 || (*key == PKEY_Photo_ISOSpeed && value == 65535.0) { return None; }
             }
         }
         let s = PSFormatForDisplayAlloc(key, &pv, PDFF_DEFAULT).ok()?;
@@ -185,6 +186,17 @@ fn inspire_lens(model: &str, lens: &str, focal: &str) -> Option<String> {
     }
 }
 
+// Some cameras write a placeholder instead of leaving a tag out.
+fn usable_photo_value(key: &PROPERTYKEY, value: &str) -> bool {
+    if !matches!(*key, PKEY_Photo_CameraModel | PKEY_Photo_CameraManufacturer | PKEY_Photo_LensModel
+        | PKEY_Photo_FocalLength | PKEY_Photo_FNumber | PKEY_Photo_ISOSpeed | PKEY_Photo_ExposureTime | PKEY_Photo_DateTaken) {
+        return true;
+    }
+    let value = value.trim();
+    !["", "-", "—", "?", "unknown", "(unknown)", "n/a", "none", "未指定", "未知", "未知镜头", "未知鏡頭", "bilinmiyor"]
+        .iter().any(|s| value.eq_ignore_ascii_case(s))
+}
+
 /// Returns non-empty properties as (label, value).
 pub fn media_props(path: &Path) -> Vec<(&'static str, String)> {
     ensure_com();
@@ -196,7 +208,8 @@ pub fn media_props(path: &Path) -> Vec<(&'static str, String)> {
     let raw = raw_fields(path, &ext);
     if raw.is_none() && store.is_none() { return Vec::new(); }
     let property = |key: &PROPERTYKEY| raw.as_ref().and_then(|data| camera_name(data, key).or_else(|| exposure(data, key)))
-        .or_else(|| display(store.as_ref()?, key));
+        .filter(|v| usable_photo_value(key, v))
+        .or_else(|| display(store.as_ref()?, key).filter(|v| usable_photo_value(key, v)));
     let mut out = Vec::new();
     for (label, key) in wanted() {
         if key == PKEY_Video_FrameWidth {
@@ -311,6 +324,18 @@ pub fn set_editable(path: &Path, old: &Editable, new: &Editable) -> anyhow::Resu
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn omit_photo_placeholders_without_hiding_real_names_or_titles() {
+        use super::*;
+        for value in ["", " UNKNOWN ", "N/A", "未知", "—", "(Unknown)"] {
+            assert!(!usable_photo_value(&PKEY_Photo_LensModel, value));
+        }
+        assert!(!usable_photo_value(&PKEY_Photo_CameraManufacturer, "None"));
+        assert!(usable_photo_value(&PKEY_Photo_CameraModel, "FC4280"));
+        assert!(usable_photo_value(&PKEY_Photo_ISOSpeed, "ISO-400"));
+        assert!(usable_photo_value(&PKEY_Title, "Unknown"));
+    }
+
     #[test]
     fn inspire_exports_keep_the_aperture_and_actual_focal_length() {
         use super::inspire_lens;
