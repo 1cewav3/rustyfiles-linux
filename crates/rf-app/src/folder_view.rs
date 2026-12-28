@@ -13515,7 +13515,7 @@ impl FolderView {
                             window.text_system().shape_line(text, size, &[run], None).width
                         };
                         let lines = rtl_lines(&labels[i], pin_name_w, usize::MAX, &width);
-                        div().text_sm().children(lines.iter().map(|line| crate::rtl::at_start(div().whitespace_nowrap().overflow_hidden(), line.clone())))
+                        div().text_sm().children(lines.iter().map(|line| crate::rtl::at_start(div().whitespace_nowrap().overflow_hidden(), crate::rtl::display_text(line))))
                     } else {
                         crate::rtl::at_start(div().text_sm(), labels[i].clone())
                     })
