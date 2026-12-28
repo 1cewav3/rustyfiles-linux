@@ -79,7 +79,7 @@ pub fn op_failure_text(err: &anyhow::Error) -> String {
         };
     }
     if let Some(a) = err.downcast_ref::<rf_win::fastcopy::SourceAway>() {
-        return crate::t!("{path} is not there, so this could not be carried on. Connect the drive or bring the folder back, then try again. Until then, files already at the destination may be incomplete.").replace("{path}", &a.at.display().to_string());
+        return crate::t!("{path} yerinde olmadığı için devam edilemedi. Sürücüyü takın ya da klasörü geri getirip yeniden deneyin. O zamana kadar hedefteki dosyalar eksik olabilir.").replace("{path}", &a.at.display().to_string());
     }
     if let Some(g) = err.downcast_ref::<rf_win::fastcopy::ItemsGone>() {
         return items_gone_text(g);
@@ -112,13 +112,13 @@ fn items_gone_text(g: &rf_win::fastcopy::ItemsGone) -> String {
         text
     };
     let t = match g.kind {
-        rf_win::fileops::Transfer::Copy => crate::t!("Not copied, no longer at the source: {names}. Everything else was copied."),
-        rf_win::fileops::Transfer::Move => crate::t!("Not moved, no longer at the source: {names}. Everything else was moved."),
+        rf_win::fileops::Transfer::Copy => crate::t!("Kaynakta artık olmadığı için kopyalanmadı: {names}. Geri kalan her şey kopyalandı."),
+        rf_win::fileops::Transfer::Move => crate::t!("Kaynakta artık olmadığı için taşınmadı: {names}. Geri kalan her şey taşındı."),
     };
     let mut text = t.replace("{names}", &names(&g.items));
     if !g.maybe_cut.is_empty() {
         text.push(' ');
-        text.push_str(&crate::t!("Check these at the destination, they may be incomplete: {names}.").replace("{names}", &names(&g.maybe_cut)));
+        text.push_str(&crate::t!("Hedefte şunları denetleyin, eksik olabilirler: {names}.").replace("{names}", &names(&g.maybe_cut)));
     }
     text
 }

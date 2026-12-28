@@ -220,7 +220,7 @@ fn run_rar(
     // `Rar.exe` reads the paths itself, and might pack the item beside the one that was picked (see `exact`): better none than that.
     let paths = sources.iter().map(PathBuf::as_path).chain([dest]).filter(|p| has_misread(p)).map(|p| p.display().to_string());
     if let Some(name) = paths.chain(items.iter().filter(|i| i.name.split('/').any(misread)).map(|i| i.name.clone())).next() {
-        bail!(crate::tr::tr("WinRAR could take another item for “{name}”: a name in it ends with a dot or a space, or belongs to a device. Rename it, or make a ZIP or 7z archive.").replace("{name}", &name));
+        bail!(crate::tr::tr("WinRAR “{name}” yerine başka bir öğeyi alabilir: içindeki bir ad nokta ya da boşlukla bitiyor ya da bir aygıtın adı. Adını değiştirin ya da ZIP veya 7z arşivi yapın.").replace("{name}", &name));
     }
     let total: u64 = items.iter().map(|i| i.size).sum();
     let mut ctx = CompressCtx {
