@@ -53,7 +53,7 @@ pub struct DirItem {
     pub system: bool,
     /// Windows marks the folder as customised (read-only or system): it may have an icon of its own, which the tree shows (issue 65).
     pub own_icon: bool,
-    /// Known to hold no folder (a look inside when its parent was listed): no arrow before it is opened, as in Explorer
+    /// Known to hold no folder (a look inside, when its parent was listed or it changed): no arrow before it is opened, as in Explorer
     /// (discussion 1232). False when it was not looked at (a network drive, a cloud placeholder, a link, too many siblings).
     pub leaf: bool,
 }
@@ -567,6 +567,11 @@ impl NavTree {
         }
     }
 
+    /// Whether the folder `dir` has a closed row.
+    pub fn has_closed(&self, dir: &Path) -> bool {
+        self.index.get(&norm(dir)).is_some_and(|ids| ids.iter().any(|&id| self.live(id) && !self.nodes[id as usize].expanded && self.row_index(id).is_some()))
+    }
+
     /// When a node is Loading, the moment it started (for the caller's "wake up when it turns slow" timer).
     pub fn loading_since(&self, id: NodeId) -> Option<u64> {
         match self.nodes.get(id as usize).map(|n| &n.load) {
@@ -822,7 +827,22 @@ impl NavTree {
         n.hidden = it.hidden;
         n.system = it.system;
         n.own_icon = it.own_icon;
-        n.leaf = it.leaf;
+        let turned = std::mem::replace(&mut n.leaf, it.leaf) != it.leaf;
+        // It got its first folder or lost its last one while it was closed, and nothing watches a closed folder: what it was listed
+        // with is out of date, and the look inside decides about its arrow again.
+        if turned && !n.expanded && n.load == Load::Loaded {
+            self.unload(id);
+        }
+    }
+
+    /// Forgets what a closed node was listed with: it is listed again when it is opened.
+    fn unload(&mut self, id: NodeId) {
+        for c in std::mem::take(&mut self.nodes[id as usize].children) {
+            self.free_subtree(c);
+        }
+        let n = &mut self.nodes[id as usize];
+        n.load = Load::Unloaded;
+        n.rescan_after = false;
     }
 
     /// A folder's name changed its spelling: the paths of everything below it follow (the keys are lower case and stay).
@@ -908,7 +928,9 @@ impl NavTree {
                 match (existing, &ch.item) {
                     (Some(c), Some(it)) => {
                         let before = (self.nodes[c as usize].name.clone(), self.nodes[c as usize].label.clone(), self.nodes[c as usize].hidden, self.nodes[c as usize].system);
+                        let arrow = self.can_expand(c);
                         self.apply_item(c, it);
+                        touched |= arrow != self.can_expand(c);
                         let n = &self.nodes[c as usize];
                         if before != (n.name.clone(), n.label.clone(), n.hidden, n.system) {
                             resort = true;
@@ -992,13 +1014,8 @@ impl NavTree {
                 continue; // went with the branch of an earlier candidate
             }
             let before = self.free.len();
-            for c in std::mem::take(&mut self.nodes[id as usize].children) {
-                self.free_subtree(c);
-            }
+            self.unload(id);
             now -= self.free.len() - before;
-            let n = &mut self.nodes[id as usize];
-            n.load = Load::Unloaded;
-            n.rescan_after = false;
         }
     }
 
@@ -1506,6 +1523,38 @@ mod tests {
         let r = t.toggle(l, 0).remove(0);
         t.apply_listing(&r, Ok(items(&["new"])), 0);
         assert!(t.can_expand(l), "a folder made in it since");
+    }
+
+    #[test]
+    fn a_folder_gets_its_arrow_with_its_first_folder_and_loses_it_with_its_last() {
+        let mut t = tree();
+        let c = id_of(&t, r"C:\");
+        let r = t.toggle(c, 0).remove(0);
+        let photos = |leaf| DirItem { leaf, ..item("Photos") };
+        t.apply_listing(&r, Ok(vec![photos(true)]), 0);
+        let p = id_of(&t, r"C:\Photos");
+        assert!(t.has_closed(Path::new(r"C:\photos")) && !t.has_closed(Path::new(r"C:\")) && !t.has_closed(Path::new(r"C:\gone")));
+        let report = |t: &mut NavTree, leaf| t.apply_changes(Path::new(r"C:\"), vec![Change { name: "Photos".into(), item: Some(photos(leaf)) }]);
+        // never opened
+        assert!(!report(&mut t, true), "a file saved in it changes nothing");
+        assert!(report(&mut t, false) && t.can_expand(p), "its first folder: the arrow, and the row is drawn again");
+        assert!(report(&mut t, true) && !t.can_expand(p), "its last folder went");
+        // opened and closed while it was empty: nothing watches it then
+        let r = t.toggle(p, 0).remove(0);
+        t.apply_listing(&r, Ok(vec![]), 0);
+        t.toggle(p, 0);
+        assert!(report(&mut t, false) && t.can_expand(p));
+        // opened and closed with a folder in it, which is then removed
+        let r = t.toggle(p, 0).remove(0);
+        t.apply_listing(&r, Ok(items(&["May"])), 0);
+        t.toggle(p, 0);
+        assert!(t.can_expand(p));
+        assert!(report(&mut t, true) && !t.can_expand(p));
+        // open: its own listing decides
+        report(&mut t, false);
+        let r = t.toggle(p, 0).remove(0);
+        t.apply_listing(&r, Ok(items(&["May"])), 0);
+        assert!(!report(&mut t, true) && t.can_expand(p));
     }
 
     #[test]

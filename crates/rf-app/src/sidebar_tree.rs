@@ -332,7 +332,8 @@ pub(super) fn sync_scroll_y(src_y: f32, src_max: f32, dst_max: f32) -> f32 {
     -(frac * dst_max)
 }
 
-/// How many of a folder's folders are looked into for folders of their own (`DirItem::leaf`); the rest keep their arrow.
+/// How many of a folder's folders are looked into for folders of their own (`DirItem::leaf`), in one listing or one report of its
+/// watcher; the rest keep their arrow.
 const LEAF_PROBES: usize = 512;
 
 /// The folders of a folder, on a worker thread. Each one on a local disk is looked into, up to [`LEAF_PROBES`], so that one with no
@@ -344,7 +345,7 @@ fn list_folders(path: &Path) -> Result<Vec<DirItem>, ListFailure> {
     let probe = !rf_win::drives::is_network_path(path);
     let r = rf_win::list_dir(path, 4096, &|| false, &mut |batch| {
         for e in batch.iter().filter(|e| e.is_dir()) {
-            leaves.push(probe && !e.is_symlink() && !e.is_cloud_placeholder());
+            leaves.push(probe && may_look_into(e));
             out.push(dir_item(e));
         }
     });
@@ -352,7 +353,7 @@ fn list_folders(path: &Path) -> Result<Vec<DirItem>, ListFailure> {
     for (item, may) in out.iter_mut().zip(leaves) {
         if may && probed < LEAF_PROBES {
             probed += 1;
-            item.leaf = rf_win::has_subfolder(&path.join(&item.name)) == Some(false);
+            item.leaf = holds_no_folder(path, &item.name);
         }
     }
     match r {
@@ -362,14 +363,33 @@ fn list_folders(path: &Path) -> Result<Vec<DirItem>, ListFailure> {
     }
 }
 
+fn may_look_into(e: &rf_core::Entry) -> bool {
+    !e.is_symlink() && !e.is_cloud_placeholder()
+}
+
+fn holds_no_folder(dir: &Path, name: &str) -> bool {
+    rf_win::has_subfolder(&dir.join(name)) == Some(false)
+}
+
 /// What the watcher's names are now: a folder (with its flags) or nothing the tree shows (gone, or a file). `Err`: it can't be told
 /// (the folder itself went, no access...) and the folder is listed again instead.
+/// A folder is looked into as in [`list_folders`]: a new or renamed one had an arrow with no folder in it, and so did the open folder
+/// after a file was saved in it (Windows reports that as a change of the folder).
 fn read_changes(dir: &Path, names: Vec<String>) -> Result<Vec<Change>, ListError> {
+    let probe = !rf_win::drives::is_network_path(dir);
+    let mut probed = 0;
     names
         .into_iter()
         .map(|n| {
             rf_win::stat_entry(dir, &n).map(|e| match e {
-                Some(e) if e.is_dir() => Change { name: e.name.to_string(), item: Some(dir_item(&e)) },
+                Some(e) if e.is_dir() => {
+                    let mut item = dir_item(&e);
+                    if probe && may_look_into(&e) && probed < LEAF_PROBES {
+                        probed += 1;
+                        item.leaf = holds_no_folder(dir, &item.name);
+                    }
+                    Change { name: e.name.to_string(), item: Some(item) }
+                }
                 _ => Change { name: n, item: None },
             })
         })
@@ -577,6 +597,25 @@ impl SidebarTree {
         for dir in dirs {
             let reqs = self.model.rescan(dir);
             self.start_loads(reqs, cx);
+        }
+    }
+
+    /// These folders got or lost something: the closed ones that have a row are looked into again for their arrow. Windows tells a
+    /// folder's watcher about a change inside one of its folders only once something lists that one.
+    pub(super) fn look_into_again(&mut self, dirs: &[PathBuf], cx: &mut Context<Self>) {
+        for dir in dirs.iter().filter(|d| self.model.has_closed(d)) {
+            let (Some(parent), Some(name)) = (dir.parent().map(Path::to_path_buf), dir.file_name().map(|n| n.to_string_lossy().into_owned())) else { continue };
+            let tx = self.tx.clone();
+            cx.background_spawn(async move {
+                // (a network folder is never looked into, and a server that is off would hold this thread for long)
+                if rf_win::drives::is_network_path(&parent) {
+                    return;
+                }
+                if let Ok(changes) = read_changes(&parent, vec![name]) {
+                    let _ = tx.unbounded_send(Msg::Changes(parent, changes));
+                }
+            })
+            .detach();
         }
     }
 
@@ -1767,6 +1806,10 @@ mod tests {
         let got = read_changes(&d, vec!["yeni".into(), "dosya.txt".into(), "yok".into()]).unwrap();
         assert_eq!(got[0].item.as_ref().map(|i| i.name.as_str()), Some("Yeni"), "the name as the disk spells it");
         assert!(got[1].item.is_none() && got[2].item.is_none());
+        assert!(got[0].item.as_ref().unwrap().leaf, "no folder in it: no arrow");
+        std::fs::create_dir(d.join("Yeni").join("alt")).unwrap();
+        let got = read_changes(&d, vec!["Yeni".into()]).unwrap();
+        assert!(!got[0].item.as_ref().unwrap().leaf, "it holds a folder now");
         // a name that can't be a file name can't be told
         assert!(read_changes(&d, vec!["a*b".into()]).is_err());
         let _ = std::fs::remove_dir_all(&d);
@@ -1835,6 +1878,33 @@ mod tests {
             assert!(!tree.apply_changes(&dir, c));
         }
         assert_eq!(names(&tree), ["yeni ad"]);
+        // the arrow comes with the first folder made in a closed folder and goes with the last one
+        let mut arrow = |want: bool| {
+            let start = Instant::now();
+            while tree.can_expand(tree.rows()[1].id) != want {
+                assert!(start.elapsed() < Duration::from_secs(5), "the arrow should be {want}");
+                match rx.recv_timeout(Duration::from_millis(100)) {
+                    Ok(Msg::Changes(dir, c)) => {
+                        tree.apply_changes(&dir, c);
+                    }
+                    Ok(Msg::Rescan(dir)) => {
+                        for r in tree.rescan(&dir) {
+                            tree.apply_listing(&r, list_folders(&r.path), 3);
+                        }
+                    }
+                    Err(_) => {}
+                }
+            }
+        };
+        // (Windows reports a change inside a folder once something lists that folder, as the file list does with the open one)
+        let inner = d.join("yeni ad");
+        arrow(false);
+        std::fs::create_dir(inner.join("alt")).unwrap();
+        assert_eq!(rf_win::has_subfolder(&inner), Some(true));
+        arrow(true);
+        std::fs::remove_dir(inner.join("alt")).unwrap();
+        assert_eq!(rf_win::has_subfolder(&inner), Some(false));
+        arrow(false);
         drop(w);
         let _ = std::fs::remove_dir_all(&d);
     }
