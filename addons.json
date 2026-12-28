@@ -841,6 +841,34 @@
       "screenshots": [
         "https://raw.githubusercontent.com/maximemchlt/dockplay/v0.1.1/assets/screenshot.png"
       ]
+    },
+    {
+      "id": "rustyglow",
+      "name": "rustyglow",
+      "version": "0.2.1",
+      "license": "MIT",
+      "by": "community",
+      "author": "alekszbono",
+      "experimental": true,
+      "source": "https://github.com/alekszbono/rustyglow",
+      "files": {
+        "x64": {
+          "url": "https://github.com/alekszbono/rustyglow/releases/download/v0.2.1/rustyglow-0.2.1-x64.zip",
+          "sha256": "9a7ee03104761f5e7395b2e143490021f91af3b55cb4f60213508beca591a2a3",
+          "size": 13033318
+        }
+      },
+      "uninstall": "--uninstall",
+      "icon": "https://github.com/alekszbono/rustyglow/releases/download/v0.2.1/rustyglow-256.png",
+      "summary": "Colours and effects for motherboard and memory lights, saved in the hardware",
+      "description": "rustyglow finds the USB lighting controller of MSI, ASUS, Gigabyte and ASRock motherboards and sets colours and effects for each header. The hardware keeps them where the controller allows it, and nothing runs after the window is closed. The Custom Panel has 36 presets and your own. 22 live effects, some of them following the sound your speakers play, need rustyglow running; the sound is only measured, never stored. Recent MSI boards are tested, the other families are experimental. Lights on DDR4 and DDR5 memory with an ENE controller need the PawnIO kernel driver (signed, open source). rustyglow offers it on the first start and installs it only if you agree, with a Windows permission prompt. It follows rustyfiles' theme, accent, font, text size, glass and language (English, Hungarian and Turkish). It sends nothing over the network. The programs are not code-signed.",
+      "usage": "Install it and press Open. Choose a header on the left, then an effect and a colour. The lights change at once, and Save to hardware keeps the look. Turn on the Custom Panel in rustyglow's Settings to use presets and live effects. If memory shows another tone than your other lights, match it on the Memory page. Its settings are in %APPDATA%\\rustyglow. Remove also takes away its settings, the memory helper, its scheduled task, the sign-in entry and, if rustyglow installed it, PawnIO.",
+      "screenshots": [
+        "https://raw.githubusercontent.com/alekszbono/rustyglow/v0.2.1/assets/screenshot.png",
+        "https://raw.githubusercontent.com/alekszbono/rustyglow/v0.2.1/assets/colours.png",
+        "https://raw.githubusercontent.com/alekszbono/rustyglow/v0.2.1/assets/library.png",
+        "https://raw.githubusercontent.com/alekszbono/rustyglow/v0.2.1/assets/matching.png"
+      ]
     }
   ]
 }
