@@ -148,6 +148,8 @@ pub enum TreeEvent {
     Rename(PathBuf),
     /// Delete, Shift+Delete, the Delete command: delete this folder (true: for good, past the Recycle Bin).
     Delete(PathBuf, bool),
+    /// Ctrl+V, Shift+Insert, the Paste command: paste into this folder, as the folder menu Paste row does.
+    Paste(PathBuf),
     /// Escape, Tab: give the focus back to the file list.
     Leave,
     /// The eject button of a USB stick's or a disc's root row: remove that drive safely.
@@ -796,6 +798,18 @@ impl SidebarTree {
         }
     }
 
+    /// Asks the window to paste into the folder under the keyboard's row, the way the folder menu Paste row does.
+    /// A drive root can be pasted into. The quiet error line under a folder is left alone.
+    fn paste_cursor(&mut self, cx: &mut Context<Self>) {
+        if let Some(row) = self.model.cursor_row()
+            && let Some(r) = self.model.rows().get(row)
+            && r.kind == RowKind::Node
+            && let Some(path) = self.model.path_of(r.id).map(Path::to_path_buf)
+        {
+            cx.emit(TreeEvent::Paste(path));
+        }
+    }
+
     /// Asks the window to delete the folder under the keyboard's row, the way the folder menu's Trash row does.
     /// A drive's root and the quiet error line under a folder are left alone.
     fn delete_cursor(&mut self, permanent: bool, cx: &mut Context<Self>) {
@@ -1328,6 +1342,11 @@ impl Render for SidebarTree {
                 cx.stop_propagation();
                 this.delete_cursor(true, cx);
             }))
+            // (the Paste command and its keys: the tree is the focus, so it is the tree folder that gets the paste)
+            .on_action(cx.listener(|this, _: &crate::actions::PasteItems, _, cx| {
+                cx.stop_propagation();
+                this.paste_cursor(cx);
+            }))
             .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| this.on_key(ev, cx)))
             // (a sideways turn only: the turn up and down is the sidebar's)
             .on_scroll(cx.listener(|this, ev: &ScrollEvent, _, cx| {
@@ -1444,6 +1463,10 @@ impl Workspace {
             // the same delete the folder menu's Trash row runs, question and all
             TreeEvent::Delete(path, permanent) => {
                 self.active_tab().clone().update(cx, |v, cx| v.delete_paths(vec![path.clone()], *permanent, window, cx));
+            }
+            // the same paste the folder menu Paste row runs, into the tree folder itself
+            TreeEvent::Paste(path) => {
+                self.active_tab().clone().update(cx, |v, cx| v.paste_to(path.clone(), window, cx));
             }
             TreeEvent::Eject(letter) => self.eject_drive(*letter, window, cx),
         }
