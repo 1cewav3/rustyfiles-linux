@@ -7564,6 +7564,29 @@ impl FolderView {
             GridStyle::List => px(if crate::settings::compact_items() { LIST_ROW_COMPACT } else { LIST_ROW }),
         }
     }
+    /// What a turn of the wheel moves the Grid's larger tiles beyond the list's own step ([`tile_wheel_line`]). The list has taken
+    /// that step already, and what is added here ends where the list does. With smooth scrolling a notch comes as slices of its
+    /// lines, so it adds up to the same way. A touchpad, a wheel set to one screen at a time and the wheel held to move the list say
+    /// pixels, and move as they did.
+    fn scroll_tiles_further(&mut self, ev: &ScrollEvent, window: &Window, cx: &mut Context<Self>) {
+        let ScrollDelta::Lines(lines) = ev.delta else { return };
+        if lines.y == 0. || self.view_mode != ViewMode::Grid || self.grid_style != GridStyle::Tiles || self.grid_size < WHEEL_ROW_FROM {
+            return;
+        }
+        let base = self.scroll.0.borrow().base_handle.clone();
+        let view = base.bounds();
+        if !view.contains(&ev.position) {
+            return;
+        }
+        let text = f32::from(window.line_height());
+        let line = tile_wheel_line(text, f32::from(self.grid_row_h()), f32::from(view.size.height), rf_win::appvolume::wheel_lines());
+        let from = base.offset();
+        let to = (from.y + px(lines.y * (line - text))).clamp(-base.max_offset().y, px(0.));
+        if to != from.y {
+            base.set_offset(point(from.x, to));
+            cx.notify();
+        }
+    }
     fn grid_thumb_px(&self) -> u32 {
         match self.grid_style {
             GridStyle::Tiles => GRID_SIZES[self.grid_size as usize].2,
@@ -13385,9 +13408,10 @@ impl FolderView {
                         .size_full()
                     })
                     // (the tiles move under a still pointer: the hovered tile is found again by the next move, `grid_hover`)
-                    .on_scroll(cx.listener(|this, _: &ScrollEvent, _, cx| {
+                    .on_scroll(cx.listener(|this, ev: &ScrollEvent, window, cx| {
                         crate::flip_tiles::stop(cx);
                         crate::sound_tiles::stop(cx);
+                        this.scroll_tiles_further(ev, window, cx);
                         if this.grid_hover.take().is_some() {
                             cx.notify();
                         }
@@ -15237,6 +15261,25 @@ mod tile_tests {
         assert_eq!(tile_row_h(150., 1, 19.), 175., "and a third line of 19 px");
     }
 
+    /// A notch over large tiles is one row of them, half of the view at most, and never less than the text's lines.
+    #[test]
+    fn a_notch_moves_large_tiles_by_a_row() {
+        use super::{GRID_SIZES, WHEEL_ROW_FROM, tile_wheel_line};
+        let notch = |row, view, lines: u32| (tile_wheel_line(26., row, view, lines) * lines as f32).round();
+        assert_eq!(notch(150., 600., 3), 150.);
+        assert_eq!(notch(276., 600., 3), 276.);
+        assert_eq!(notch(848., 600., 3), 300., "half of the view");
+        assert_eq!(notch(276., 100., 3), 78., "a very low list: as before");
+        assert_eq!(notch(150., 600., 6), 300., "Windows set to twice the lines: two rows");
+        assert_eq!(notch(150., 600., 1), 50.);
+        assert_eq!(notch(276., 600., 20), 520., "many lines a notch: what they came to before");
+        assert_eq!(notch(276., 600., 0), 0., "a wheel that is switched off");
+        assert!(GRID_SIZES[WHEEL_ROW_FROM as usize].2 == 128);
+        // smooth scrolling gives the notch in slices: the same way in the end
+        let line = tile_wheel_line(26., 276., 600., 3);
+        assert!(([1.2f32, 0.9, 0.5, 0.3, 0.1].iter().map(|l| l * line).sum::<f32>() - 276.).abs() < 0.01);
+    }
+
     #[test]
     fn a_tile_has_room_for_two_whole_lines_of_its_name_at_every_size() {
         use super::{GRID_SIZES, TILE_NAME_LINE, tile_name_room};
@@ -16287,6 +16330,17 @@ const LIST_WIDTHS: [f32; 4] = [180., 240., 320., 420.];
 /// Grid sizes (Ctrl+= / Ctrl+-): tile width, row height, thumbnail pixels. A row is high enough for the picture and two whole lines
 /// of the name (see `tile_name_room`).
 pub(crate) const GRID_SIZES: [(f32, f32, u32); 8] = [(76., 102., 64), (92., 114., 80), (124., 150., 128), (172., 204., 192), (236., 276., 272), (412., 456., 512), (604., 648., 768), (796., 848., 1024)];
+/// The first of [`GRID_SIZES`] (128 px pictures) whose rows a notch of the wheel goes by, see [`tile_wheel_line`].
+const WHEEL_ROW_FROM: u8 = 2;
+
+/// How far one of the wheel's lines moves tiles in rows of `row` px, in a list `view` px high. Windows gives a notch as lines (3 out
+/// of the box), and the list takes a line of text for each (`text`): 78 px a notch, whatever the tiles' size, so one row of large
+/// tiles took four notches and more. Here three lines are a row, but a notch of `notch` lines moves at most half of the view, so
+/// that the eye can follow, and never less than the text's lines do.
+fn tile_wheel_line(text: f32, row: f32, view: f32, notch: u32) -> f32 {
+    (row / 3.).min(view / 2. / notch.max(1) as f32).max(text)
+}
+
 /// The height of one line of a tile's name. It is set on the label instead of left to the toolkit's default (1.618 of the text size,
 /// 19.4 px): two such lines were higher than the room under the picture, and the second one was cut in half at the tile's edge
 /// with "Compact items" on (a Discord report).
