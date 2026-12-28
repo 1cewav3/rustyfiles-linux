@@ -325,6 +325,7 @@ pub(crate) const PLACEMENT: &[Place] = {
     // 1.2 appearance/sidebar
     p("sidebar_rail", Some(AppearanceSidebar), Top),
     p("sidebar_rail_opens_on_hover", Some(AppearanceSidebar), Top),
+    p("sidebar_full_height", Some(AppearanceSidebar), Top),
     p("sidebar_user_folders", Some(AppearanceSidebar), Top),
     p("sidebar_recent", Some(AppearanceSidebar), Top),
     p("history_excluded", Some(AppearanceSidebar), Top),
@@ -1340,6 +1341,7 @@ pub(crate) const LABELS: &[(&str, &str, Shown)] = &[
     ("sidebar_drive_space", "Sürücü alanı sayıyla", Shown::Switch),
     ("sidebar_eject_button", "Güvenle çıkar düğmesi", Shown::Switch),
     ("sidebar_extra_compact", "Kenar çubuğu satırları", Shown::Name),
+    ("sidebar_full_height", "Kenar çubuğu pencere boyunca", Shown::Switch),
     ("sidebar_icon_px", "Kenar çubuğunda simge boyutu", Shown::Name),
     ("sidebar_groups_on", "Klasör grupları", Shown::Switch),
     ("projects_on", "Projeler", Shown::Switch),

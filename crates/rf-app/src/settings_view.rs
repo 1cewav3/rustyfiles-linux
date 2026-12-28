@@ -5277,6 +5277,14 @@ fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
             Some(t!("Kapalıyken simge şeridi dar kalır ve üzerine gelinen simgenin adı gösterilir. Aç / Kaydet penceresinde de geçerlidir.")),
             sw("sidebar-rail-hover", p, s.sidebar_rail_opens_on_hover, |s, v| s.sidebar_rail_opens_on_hover = v),
         )),
+        // (issue 3576)
+        (ag(AppearanceGroup::Sidebar), card(
+            p,
+            L::PanelLeft,
+            t!("Kenar çubuğu pencere boyunca"),
+            Some(t!("Kenar çubuğu pencerenin en üstünden en altına uzanır; sekmeler ve adres çubuğu yanında durur. Dar kenar çubuğunda geçerli değildir.")),
+            sw("sidebar-full-height", p, s.sidebar_full_height, |s, v| s.sidebar_full_height = v),
+        )),
         (ag(AppearanceGroup::Files), card(
             p,
             L::Rows2,
@@ -5829,6 +5837,11 @@ fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         move || {
             let shown = |k: &str| !hidden.iter().any(|h| h == k);
             vec![
+                // (issue 3576)
+                sub(&pp, t!("Ana Sayfa"), Some(t!("En üstteki satır; kapalıyken adres çubuğundaki ev düğmesi yine oraya götürür")), switch("sb-home-shown", &pp, shown("home"), {
+                    let on = shown("home");
+                    move |_, cx| settings::update(cx, |s| show_section(s, "home", !on))
+                })),
                 sub(&pp, t!("Kullanıcı klasörleri"), Some(t!("Masaüstü, İndirilenler, Belgeler, Resimler, Müzik ve Videolar sabitlenenlerden ayrı, kendi bölümlerinde")), switch("sb-user-folders", &pp, user_folders, move |_, cx| {
                     settings::update(cx, |s| s.sidebar_user_folders = !user_folders)
                 })),
