@@ -1010,6 +1010,8 @@ pub(crate) fn entered(cx: &mut App) {
     ui(cx).shortcut_box = None;
     // (Back in Settings goes through the pages of this visit, then out of it)
     ui(cx).trail.clear();
+    // (an add-on installed on the last visit stands with the installed ones now)
+    crate::addons_page::start_addon_order(cx);
 }
 
 /// The address `--settings=` takes for a sub-page: its page's in the new layout (design 4.13), else its old pair.
@@ -3675,6 +3677,7 @@ fn general(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
                 (t!("Özellikler"), m.properties, |s, v| s.menu.properties = v),
                 (t!("Yenile"), m.refresh, |s, v| s.menu.refresh = v),
                 (t!("Gizli öğeleri göster"), m.show_hidden, |s, v| s.menu.show_hidden = v),
+                (t!("Sayfa düzeni"), m.layout, |s, v| s.menu.layout = v),
                 (t!("Sırala"), m.sort, |s, v| s.menu.sort = v),
                 (t!("Gruplandır"), m.group_by, |s, v| s.menu.group_by = v),
                 (t!("Disk kullanımını göster"), m.disk_usage, |s, v| s.menu.disk_usage = v),
@@ -10155,7 +10158,7 @@ fn pick_into(window: &mut Window, cx: &mut App, title: &str, target: PickTarget)
     let origin = window.window_handle();
     let title = title.to_string();
     let (tx, rx) = futures::channel::oneshot::channel::<Option<std::path::PathBuf>>();
-    let images = [(t!("Resimler"), "*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.gif")];
+    let images = [(t!("Resimler"), crate::background_picture::FILTER)];
     let exe = [(t!("Programlar"), "*.exe;*.cmd;*.bat")];
     let toml = [(t!("Ayar dosyası"), "*.toml")];
     // (an import takes both kinds; an export offers the one with the themes when there are themes: issue 4434)
@@ -10206,8 +10209,19 @@ fn pick_into(window: &mut Window, cx: &mut App, title: &str, target: PickTarget)
         } else {
             None
         };
+        // (a JPEG XL picture needs Windows' codec: without it the picture there was stays and the reason is said, issue 6868)
+        if kind == 0 {
+            let chosen = path.clone();
+            if let Err(e) = cx.background_spawn(async move { crate::background_picture::check(&chosen) }).await {
+                let _ = cx.update(|cx| notice_on(origin, t!("Arka plan resmi"), crate::background_picture::why(e).into(), cx));
+                return;
+            }
+        }
         let _ = cx.update(|cx| match kind {
-            0 => settings::update(cx, |s| s.background_image = Some(path)),
+            0 => {
+                crate::background_picture::forget(&path, cx);
+                settings::update(cx, |s| s.background_image = Some(path))
+            }
             1 => settings::update(cx, |s| s.ide_path = path.display().to_string()),
             4 => settings::update(cx, |s| s.choose_terminal(path.display().to_string())),
             5 => settings::update(cx, |s| s.text_editor_path = path.display().to_string()),
