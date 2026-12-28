@@ -1572,14 +1572,16 @@ final class FileListController: NSObject, NSTableViewDataSource, NSTableViewDele
         }
     }
 
-    /// Runs `work` off the main thread; errors are shown, the result goes to `done`.
-    func run<T: Sendable>(_ work: @escaping @Sendable () throws -> T, done: @escaping (T) -> Void) {
+    /// Runs `work` off the main thread; errors are shown (after `failed`), the result goes to `done`.
+    func run<T: Sendable>(_ work: @escaping @Sendable () throws -> T, failed: @escaping () -> Void = {}, done: @escaping (T) -> Void) {
         Task.detached(priority: .userInitiated) {
             let result = Result { try work() }
             await MainActor.run { [weak self] in
                 switch result {
                 case .success(let v): done(v)
-                case .failure(let e): self?.onError?(e.localizedDescription)
+                case .failure(let e):
+                    failed()
+                    self?.onError?(e.localizedDescription)
                 }
             }
         }
@@ -1702,7 +1704,7 @@ final class FileListController: NSObject, NSTableViewDataSource, NSTableViewDele
     var isRenaming: Bool { renaming != nil }
 
     /// The name field of row `row` in the view that is showing.
-    private func nameField(_ row: Int, make: Bool) -> NSTextField? {
+    func nameField(_ row: Int, make: Bool) -> NSTextField? {
         switch viewMode {
         case .details, .columns:
             return (table.view(atColumn: 0, row: row, makeIfNecessary: make) as? NameCellView)?.textField
@@ -1779,6 +1781,13 @@ final class FileListController: NSObject, NSTableViewDataSource, NSTableViewDele
         field.superview?.needsLayout = true
     }
 
+    /// The name an item still has, after a rename that failed: the list kept showing the refused
+    /// one. (Not if the folder was listed again meanwhile, or the name is being edited again.)
+    private func showName(_ original: String, row: Int) {
+        guard renaming?.row != row, folder?.item(row: UInt32(row))?.name == original else { return }
+        nameField(row, make: false)?.stringValue = display.name(original: original)
+    }
+
     private func endRename(commit: Bool) {
         guard let (row, original) = renaming else { return }
         renaming = nil
@@ -1801,7 +1810,7 @@ final class FileListController: NSObject, NSTableViewDataSource, NSTableViewDele
         }
         if archive != nil {
             let from = memberPath(original)
-            editArchive { try $0.rename(from: from, toName: newName) }
+            editArchive { try $0.rename(from: from, toName: newName) } failed: { [weak self] in self?.showName(original, row: row) }
             return
         }
         let from = folder?.childPath(row: UInt32(row)).map(URL.init(fileURLWithPath:)) ?? url.appendingPathComponent(original)
@@ -1831,7 +1840,7 @@ final class FileListController: NSObject, NSTableViewDataSource, NSTableViewDele
                 return
             }
         }
-        run { try FileOps.rename(from, to: newName) } done: { [weak self] made in
+        run { try FileOps.rename(from, to: newName) } failed: { [weak self] in self?.showName(original, row: row) } done: { [weak self] made in
             FileUndo.shared.record(.moves([(from: made, to: from)]), title: String(localized: "Rename"))
             self?.reloadSelecting([made.lastPathComponent])
         }
@@ -1984,9 +1993,9 @@ final class FileListController: NSObject, NSTableViewDataSource, NSTableViewDele
     }
 
     /// Rewrites the archive off the main thread, then lists it again.
-    private func editArchive(_ work: @escaping @Sendable (Archive) throws -> Void) {
+    private func editArchive(_ work: @escaping @Sendable (Archive) throws -> Void, failed: @escaping () -> Void = {}) {
         guard let a = archive?.archive else { return }
-        run { try work(a) } done: { [weak self] _ in self?.onRefresh?() }
+        run { try work(a) } failed: { failed() } done: { [weak self] _ in self?.onRefresh?() }
     }
 
     /// Files from the disk into the folder shown in the archive (paste, a drop, "Add files…").
