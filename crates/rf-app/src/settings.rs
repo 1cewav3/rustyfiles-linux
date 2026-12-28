@@ -83,6 +83,7 @@ impl SettingsExt for Settings {
         let dock_still = self.dock_performance && crate::background::DOCK_PROCESS.load(Ordering::Relaxed);
         ANIM.store(if dock_still { AnimPref::Off as u8 } else { self.animations as u8 }, Ordering::Relaxed);
         FOLDER_ANIM.store(self.folder_animations.to_u8(), Ordering::Relaxed);
+        FOLDER_ANIM_SPEED.store(self.folder_animation_speed, Ordering::Relaxed);
         SCROLLBAR_ALWAYS.store(self.scrollbar_always, Ordering::Relaxed);
         DOCK_HYPERTASK.store(self.dock_hypertask, Ordering::Relaxed);
         TASK_MANAGER_PROGRAM.write().clone_from(&self.dock_task_manager_program);
@@ -1341,6 +1342,16 @@ theme = \"dark\"
             assert_eq!(Settings::parse_lenient(&text).unwrap().folder_animations, mode);
             assert_eq!(FolderAnimPref::from_u8(mode.to_u8()), mode);
         }
+    }
+
+    #[test]
+    fn folder_transitions_keep_their_speed_until_another_is_chosen() {
+        // a file written before the setting: as they always ran
+        assert_eq!(toml::from_str::<Settings>("folder_animations = \"auto\"").unwrap().folder_animation_speed, 100);
+        let s = Settings { folder_animation_speed: 50, ..Default::default() };
+        let text = toml::to_string_pretty(&s).unwrap();
+        assert_eq!(toml::from_str::<Settings>(&text).unwrap().folder_animation_speed, 50);
+        assert_eq!(Settings::parse_lenient(&text).unwrap().folder_animation_speed, 50);
     }
 }
 

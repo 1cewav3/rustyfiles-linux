@@ -612,7 +612,7 @@ fn look_rows() -> Vec<Entry> {
             L::Gauge,
             t!("Animasyon hızı"),
             Some(t!("Dock'un hareketlerinin hızı: simgelerin büyümesi, yerine kayması, Dock'un incelip kalınlaşması ve gizlenirken kayması.")),
-            Control::Pick(|s| s.dock_animation_speed, |s, v| s.dock_animation_speed = v, animation_speed_choices),
+            Control::Pick(|s| s.dock_animation_speed, |s, v| s.dock_animation_speed = v, crate::settings_view::animation_speed_choices),
         ),
         // (the name of the setting is still `dock_start_grow`: it was the Start panel's, and now every panel's)
         e(
@@ -2035,11 +2035,6 @@ fn search_choices() -> Vec<(crate::settings::DockSearch, String)> {
 /// In tenths of a second (`Settings::dock_autohide_delay`).
 fn autohide_delay_choices() -> Vec<(u8, String)> {
     vec![(0, t!("Hemen").into()), (3, "300 ms".into()), (6, "600 ms".into()), (9, "900 ms".into()), (15, "1500 ms".into())]
-}
-
-/// Percent of the usual speed (`Settings::dock_animation_speed`).
-fn animation_speed_choices() -> Vec<(u8, String)> {
-    vec![(35, t!("Çok yavaş").into()), (50, t!("Yavaş").into()), (75, t!("Biraz yavaş").into()), (100, t!("Normal").into()), (150, t!("Hızlı").into()), (200, t!("Çok hızlı").into())]
 }
 
 /// In logical px (`Settings::dock_left_centre_space`): from the least gap between two islands to the default, which keeps the whole

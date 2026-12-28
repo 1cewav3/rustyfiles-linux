@@ -4908,6 +4908,22 @@ fn selection_fade_card(p: &Palette, s: &Settings, cx: &mut App) -> AnyElement {
     )
 }
 
+/// Percent of the usual speed (`Settings::folder_animation_speed`, `Settings::dock_animation_speed`).
+pub(crate) fn animation_speed_choices() -> Vec<(u8, String)> {
+    vec![(35, t!("Çok yavaş").into()), (50, t!("Yavaş").into()), (75, t!("Biraz yavaş").into()), (100, t!("Normal").into()), (150, t!("Hızlı").into()), (200, t!("Çok hızlı").into())]
+}
+
+/// The speeds above, and `current` among them as a percentage when it is none of them: the file can hold any, and the list would show
+/// no name for it.
+fn animation_speed_choices_with(current: u8) -> Vec<(u8, String)> {
+    let mut all = animation_speed_choices();
+    if all.iter().all(|(speed, _)| *speed != current) {
+        all.push((current, crate::i18n::pct(f32::from(current))));
+        all.sort_by_key(|(speed, _)| *speed);
+    }
+    all
+}
+
 fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
     let mut v: Vec<(AppearanceGroup, AnyElement)> = vec![
         // (four cards with a window in each look, design 4.7, M27: the list said the names only; Black is a released choice, F2)
@@ -5082,6 +5098,13 @@ fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
                 ],
                 |s, v| s.folder_animations = v,
             ),
+        )),
+        (ag(AppearanceGroup::Window), card(
+            p,
+            L::Layers,
+            t!("Klasör geçişlerinin hızı"),
+            None,
+            dropdown("folder-animation-speed", p, s.folder_animation_speed, animation_speed_choices_with(s.folder_animation_speed), |s, v| s.folder_animation_speed = v),
         )),
         (ag(AppearanceGroup::Window), card(
             p,
@@ -7674,6 +7697,16 @@ fn shortcut_group(action: &str) -> Option<usize> {
 mod input_tests {
     // (explicit names: a glob would bring in the toolkit's `test` attribute)
     use super::{CtrlWheel, SHORTCUT_GROUPS, Settings, shortcut_group};
+
+    /// A speed written in settings.toml by hand has a name in the list too, in its place by size; the others stay as they are.
+    #[test]
+    fn a_speed_written_by_hand_is_in_the_list() {
+        use super::{animation_speed_choices, animation_speed_choices_with};
+        assert_eq!(animation_speed_choices_with(50), animation_speed_choices());
+        let with = animation_speed_choices_with(60);
+        assert_eq!(with.iter().map(|c| c.0).collect::<Vec<_>>(), [35, 50, 60, 75, 100, 150, 200]);
+        assert_eq!(with[2].1, crate::i18n::pct(60.0));
+    }
 
     /// Every command of the palette is in a group of the shortcut grid (a new one fails here until it is put in one).
     #[test]
