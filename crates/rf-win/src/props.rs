@@ -63,6 +63,13 @@ pub fn media_props(path: &Path) -> Vec<(&'static str, String)> {
         };
     let mut out = Vec::new();
     for (label, key) in wanted() {
+        // The Windows JPEG XL handler may report 64 even for 16-bit RGB without alpha.
+        if key == PKEY_Image_BitDepth && path.extension().is_some_and(|e| e.eq_ignore_ascii_case("jxl")) {
+            if let Some(depth) = crate::look::decode::jxl_depth(path) {
+                out.push(("Kanal başına bit", depth.to_string()));
+            }
+            continue;
+        }
         if key == PKEY_Video_FrameWidth {
             if let (Some(wd), Some(h)) = (display(&store, &PKEY_Video_FrameWidth), display(&store, &PKEY_Video_FrameHeight)) {
                 out.push((label, format!("{wd} × {h}")));
