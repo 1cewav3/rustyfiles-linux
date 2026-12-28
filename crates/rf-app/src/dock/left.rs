@@ -856,7 +856,7 @@ fn pointer_probe(me: Entity<LeftIsland>, bounds: Bounds<Pixels>, window: &mut Wi
 
 /// Whether a click is a primary activation (a left mouse click, a key, or a touch that was not held): GPUI's `on_click`
 /// delivers non-left mouse clicks too, so controls that also handle a right click must ignore them (issue 3470).
-fn is_left_click(ev: &ClickEvent) -> bool {
+pub(super) fn is_left_click(ev: &ClickEvent) -> bool {
     match ev {
         ClickEvent::Mouse(click) => click.down.button == MouseButton::Left && click.up.button == MouseButton::Left,
         ClickEvent::Keyboard(_) => true,
@@ -1245,14 +1245,19 @@ impl Render for LeftIsland {
                             // had no preview)
                             .on_hover(cx.listener(move |me, on: &bool, window, cx| me.launcher_hover(*on, &for_preview, &preview_pic, window, cx)))
                             .on_mouse_down(MouseButton::Left, cx.listener(move |me, _: &MouseDownEvent, _, cx| me.launcher_pressed(i, for_carry.clone(), carry_pic.clone(), cx)))
-                            .on_click(cx.listener(move |me, _, _, cx| {
+                            .on_click(cx.listener(move |me, ev, _, cx| {
+                                if !is_left_click(ev) { return; }
                                 // (the release that ended a drag is not a click on the launcher)
                                 if std::mem::take(&mut me.swallow_click) {
                                     return;
                                 }
                                 // (the app comes forward: its preview goes, as on the middle island)
                                 super::hover_preview::clicked(cx);
-                                super::actions::click_app_reporting(&for_click, rf_win::dock::foreground_root(), super::open_here::wish(me.mon, &for_click, cx), |_| {})
+                                let mut app = for_click.clone();
+                                if let Some(mid) = super::host::middle_island_on(me.mon, cx) {
+                                    mid.read(cx).target_for_click(&mut app, cx);
+                                }
+                                super::actions::click_app_reporting(&app, rf_win::dock::foreground_root(), super::open_here::wish(me.mon, &app, cx), |_| {})
                             }))
                             .on_mouse_up(MouseButton::Right, move |ev: &MouseUpEvent, window, cx| {
                                 if ev.modifiers.shift {
