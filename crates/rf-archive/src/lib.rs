@@ -1927,7 +1927,8 @@ fn own_zip(path: &Path, opts: &Options) -> Option<rarchive::Archive> {
 /// so such an archive is left to the `zip` crate, which takes bytes. A password that is wrong either way stays with rarchive.
 fn needs_other_bytes(a: &rarchive::Archive, path: &Path, opts: &Options) -> bool {
     let Some(pw) = opts.pw().filter(|p| !p.is_ascii()) else { return false };
-    if !a.needs_password() || !matches!(a.verify_password(), Err(rarchive::Error::BadPassword)) {
+    // (a password that passes may have done so by chance, see `zip_password`)
+    if !a.needs_password() || !matches!(a.verify_password(), Ok(()) | Err(rarchive::Error::BadPassword)) {
         return false;
     }
     let za = open_source(path).ok().and_then(|f| zip::ZipArchive::new(BufReader::new(f)).ok());
@@ -1935,15 +1936,37 @@ fn needs_other_bytes(a: &rarchive::Archive, path: &Path, opts: &Options) -> bool
 }
 
 /// The bytes of the password for this ZIP: those that open its first protected file, UTF-8 when none does ([`names::password_bytes`]).
+/// The old encryption (ZipCrypto) checks a single byte, so in one archive of 256 a wrong reading passes as well. Then the next protected
+/// files decide, as far as needed, and when all of them leave more than one reading, the contents of the smallest.
 fn zip_password<R: Read + Seek>(za: &mut zip::ZipArchive<R>, opts: &Options) -> Option<zeroize::Zeroizing<Vec<u8>>> {
     let mut all: Vec<_> = names::password_bytes(opts.pw()?).into_iter().map(zeroize::Zeroizing::new).collect();
-    if all.len() > 1
-        && let Some(i) = (0..za.len()).find(|&i| za.by_index_raw(i).is_ok_and(|f| f.encrypted() && !f.is_dir()))
-        && let Some(right) = all.iter().position(|b| za.by_index_decrypt(i, b).is_ok())
-    {
-        return Some(all.swap_remove(right));
+    if all.len() == 1 {
+        return all.pop();
     }
-    Some(all.swap_remove(0))
+    let mut files: Vec<usize> = (0..za.len()).filter(|&i| za.by_index_data(i).is_ok_and(|f| f.encrypted() && !f.is_dir())).collect();
+    for (n, &i) in files.iter().enumerate() {
+        let fits: Vec<bool> = all.iter().map(|b| za.by_index_decrypt(i, b).is_ok()).collect();
+        if fits.contains(&true) {
+            let mut fits = fits.into_iter();
+            all.retain(|_| fits.next() == Some(true));
+        } else if n == 0 {
+            return Some(all.swap_remove(0));
+        }
+        // (AES checks two bytes and needs no second look)
+        let aes = |f: zip::read::ZipFile<R>| f.extra_data_fields().any(|x| matches!(x, zip::ExtraField::AeXEncryption(_)));
+        if all.len() == 1 || za.by_index_raw(i).is_ok_and(aes) {
+            return Some(all.swap_remove(0));
+        }
+    }
+    // As much of a large file as is read here: packed data does not unpack that far with a wrong password, data that is only stored may.
+    const ENOUGH: u64 = 16 << 20;
+    let size = |i: &usize| za.by_index_data(*i).map_or(0, |f| f.size());
+    files.retain(|i| size(i) > 0);
+    let smallest = files.into_iter().min_by_key(size);
+    let right = smallest.and_then(|i| {
+        all.iter().position(|b| za.by_index_decrypt(i, b).is_ok_and(|f| io::copy(&mut f.take(ENOUGH), &mut io::sink()).is_ok()))
+    });
+    Some(all.swap_remove(right.unwrap_or(0)))
 }
 
 /// Opens one zip entry, decrypting when needed; password problems become [`PasswordError`].
@@ -4413,6 +4436,44 @@ mod tests {
             assert_eq!(fs::read(dest.join("x.txt")).unwrap(), b"icerik");
             assert_eq!(fs::read(dest.join("yeni.txt")).unwrap(), b"yeni");
             let _ = fs::remove_dir_all(&out);
+        }
+    }
+
+    /// The old encryption checks one byte: in one archive of 256 a wrong reading of the password passes too, and it was taken when it came
+    /// first. A file added then got another password than the rest, and the archive did not extract.
+    #[test]
+    fn a_reading_of_the_password_that_passes_by_chance_is_not_taken() {
+        use zip::unstable::write::FileOptionsExt;
+        let Some((pw, page)) = ["şifre", "密码", "é1", "пароль"].iter().find_map(|p| Some((*p, names::password_bytes(p).get(1)?.clone()))) else { return };
+        let utf8 = pw.as_bytes().to_vec();
+        for (right, wrong) in [(&page, &utf8), (&utf8, &page)] {
+            for files in [&["x.txt"][..], &["x.txt", "y.txt"]] {
+                // (the salt is random: about 256 archives until the wrong reading passes for the first file)
+                let archive = (0..100_000).find_map(|_| {
+                    let mut zw = zip::ZipWriter::new(io::Cursor::new(Vec::new()));
+                    for name in files {
+                        zw.start_file(*name, zip::write::SimpleFileOptions::default().with_deprecated_encryption(right).unwrap()).unwrap();
+                        zw.write_all(b"icerik").unwrap();
+                    }
+                    let mut za = zw.finish_into_readable().unwrap();
+                    let passes = za.by_index_decrypt(0, wrong).is_ok();
+                    passes.then(|| za.into_inner().into_inner())
+                });
+                let out = tmp("pwchance");
+                let arch = out.join("z.zip");
+                fs::write(&arch, archive.unwrap()).unwrap();
+                let mut za = zip::ZipArchive::new(File::open(&arch).unwrap()).unwrap();
+                assert_eq!(zip_password(&mut za, &pw_opts(pw)).unwrap().as_slice(), right, "{files:?}");
+                check_password(&arch, &pw_opts(pw)).unwrap();
+                let new = out.join("yeni.txt");
+                fs::write(&new, b"yeni").unwrap();
+                edit::add(&arch, &[new], "", &pw_opts(pw), &mut |_| {}, &|| false).unwrap();
+                let dest = out.join("d");
+                extract_with(&arch, &dest, &pw_opts(pw), &mut |_| {}, &|| false).unwrap();
+                assert_eq!(fs::read(dest.join("x.txt")).unwrap(), b"icerik");
+                assert_eq!(fs::read(dest.join("yeni.txt")).unwrap(), b"yeni");
+                let _ = fs::remove_dir_all(&out);
+            }
         }
     }
 
