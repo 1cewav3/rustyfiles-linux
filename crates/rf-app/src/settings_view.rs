@@ -10018,7 +10018,7 @@ fn pick_into(window: &mut Window, cx: &mut App, title: &str, target: PickTarget)
     let origin = window.window_handle();
     let title = title.to_string();
     let (tx, rx) = futures::channel::oneshot::channel::<Option<std::path::PathBuf>>();
-    let images = [(t!("Resimler"), "*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.gif")];
+    let images = [(t!("Resimler"), crate::background_picture::FILTER)];
     let exe = [(t!("Programlar"), "*.exe;*.cmd;*.bat")];
     let toml = [(t!("Ayar dosyası"), "*.toml")];
     // (an import takes both kinds; an export offers the one with the themes when there are themes: issue 4434)
@@ -10069,8 +10069,19 @@ fn pick_into(window: &mut Window, cx: &mut App, title: &str, target: PickTarget)
         } else {
             None
         };
+        // (a JPEG XL picture needs Windows' codec: without it the picture there was stays and the reason is said, issue 6868)
+        if kind == 0 {
+            let chosen = path.clone();
+            if let Err(e) = cx.background_spawn(async move { crate::background_picture::check(&chosen) }).await {
+                let _ = cx.update(|cx| notice_on(origin, t!("Arka plan resmi"), crate::background_picture::why(e).into(), cx));
+                return;
+            }
+        }
         let _ = cx.update(|cx| match kind {
-            0 => settings::update(cx, |s| s.background_image = Some(path)),
+            0 => {
+                crate::background_picture::forget(&path, cx);
+                settings::update(cx, |s| s.background_image = Some(path))
+            }
             1 => settings::update(cx, |s| s.ide_path = path.display().to_string()),
             4 => settings::update(cx, |s| s.choose_terminal(path.display().to_string())),
             5 => settings::update(cx, |s| s.text_editor_path = path.display().to_string()),

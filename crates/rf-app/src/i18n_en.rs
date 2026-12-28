@@ -608,6 +608,8 @@ pub const EN: &[(&str, &str)] = &[
     ("HyperSearch açıkken Dock'u göster", "Show the Dock while HyperSearch is open"),
     ("Otomatik gizleme açıkken HyperSearch açılınca Dock da aynı ekranda çıkar, arama kapanınca yeniden saklanır.", "With auto-hide on, the Dock comes up on the same screen when HyperSearch opens, and hides again when the search closes."),
     ("Otomatik gizleme açıkken Dock bir anda kaybolmak yerine ekranın kenarından aşağı kayar ve yukarı kayarak geri gelir.", "With auto-hide on, the Dock slides down over the edge of the screen and slides back up instead of vanishing at once."),
+    ("Bu JPEG XL resmi gösterilemiyor: Windows'un \"JPEG XL Görüntü Uzantısı\" gerekli (Microsoft Store)", "This JPEG XL picture cannot be shown: Windows' \"JPEG XL Image Extension\" is needed (Microsoft Store)"),
+    ("Bu JPEG XL resmi okunamadı; dosya bozuk olabilir.", "This JPEG XL picture could not be read; the file may be damaged."),
     ("Bu RAW dosyasının tam resmi okunamadı: Windows'un \"Ham Görüntü Uzantısı\" gerekli (Microsoft Store)", "The full picture of this RAW file could not be read: Windows' \"Raw Image Extension\" is needed (Microsoft Store)"),
     ("Ayarlanmadı: takvimde etkinlik gösterilmez", "Not set: no events in the calendar"),
     ("Ayarlandı: etkinlikleri saatin panelinde", "Set: its events are in the clock's panel"),
