@@ -720,6 +720,11 @@ fn misread(name: &str) -> bool {
     cfg!(windows) && (name.ends_with(['.', ' ']) || windows_safe(name) != name)
 }
 
+/// Whether a name anywhere in `p` is one Windows misreads, whatever form the path has.
+fn has_misread(p: &Path) -> bool {
+    p.components().any(|c| matches!(c, std::path::Component::Normal(n) if misread(&n.to_string_lossy())))
+}
+
 /// `p` as a file call has to get it to reach the item of exactly that name: with a name Windows misreads in it the `\\?\` form, any
 /// other path as it is. (`rf_win::wide::exact` does the same; this crate cannot use it.)
 ///
@@ -727,7 +732,7 @@ fn misread(name: &str) -> bool {
 /// taken for one deleted since the listing and left out without a word.
 fn exact(p: &Path) -> Cow<'_, Path> {
     use std::path::{Component, Prefix};
-    if !p.is_absolute() || !p.components().any(|c| matches!(c, Component::Normal(n) if misread(&n.to_string_lossy()))) {
+    if !p.is_absolute() || !has_misread(p) {
         return p.into();
     }
     let mut out = std::ffi::OsString::from(r"\\?\");
