@@ -2118,7 +2118,9 @@ fn extract_now(cx: &mut App, archive: std::path::PathBuf, to: ExtractTo) {
     let spent = Arc::new(parking_lot::Mutex::new(Vec::<std::path::PathBuf>::new()));
     let spent2 = spent.clone();
     let (reread, noted) = reread_after();
+    let ask_password = crate::archive_view::password_asker(cx);
     let work = move |t: Arc<Tracker>| {
+        let mut prog = archive_progress(&t);
         // an archive inside another archive (issue 2973) is extracted from its copy and what
         // comes out lands beside the outer archive: its own place is inside that file
         use rf_archive::Place;
@@ -2128,7 +2130,7 @@ fn extract_now(cx: &mut App, archive: std::path::PathBuf, to: ExtractTo) {
         let own_file = archive.exists();
         if !own_file {
             if let Some((outer, _)) = crate::archive_view::split_inside(&archive) {
-                if let Some(real) = crate::archive_view::member_file_with(&archive, &|| t.cancel.load(Ordering::Relaxed)) {
+                if let Some(real) = crate::archive_view::member_file(&archive, &|| t.cancel.load(Ordering::Relaxed), &mut prog) {
                     parent = outer.parent().map(|p| p.to_path_buf()).unwrap_or_default();
                     archive = real;
                 }
@@ -2138,7 +2140,14 @@ fn extract_now(cx: &mut App, archive: std::path::PathBuf, to: ExtractTo) {
         if t.cancel.load(Ordering::Relaxed) {
             return Ok(false);
         }
-        let opts = crate::archive_view::options(&archive);
+        let opts = if own_file {
+            crate::archive_view::options(&archive)
+        } else {
+            match crate::archive_view::options_asking(&archive, &ask_password, &|| t.cancel.load(Ordering::Relaxed)) {
+                Some(opts) => opts,
+                None => return Ok(false),
+            }
+        };
         crate::archive_view::forget_if_not_remembered(&archive);
         let (into, place) = match &to {
             ExtractTo::Here => (parent.clone(), Place::Folder),
@@ -2153,7 +2162,6 @@ fn extract_now(cx: &mut App, archive: std::path::PathBuf, to: ExtractTo) {
         // (the archive code makes plain calls: into `Studio Inc.` they would write into `Studio Inc` beside it)
         [&archive, &into].into_iter().try_for_each(|p| fileops::refuse_look_alike(p))?;
         let cancel = t.cancel.clone();
-        let mut prog = archive_progress(&t);
         let stop = || cancel.load(Ordering::Relaxed);
         let skipped = AtomicBool::new(false);
         let mut ask = |found: &[rf_archive::Clash]| {
