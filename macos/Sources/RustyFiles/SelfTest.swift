@@ -1300,6 +1300,10 @@ enum SelfTest {
         let set = NSWorkspace.shared.setIcon(picture, forFile: custom, options: [])
         check(set && ItemDisplay.hasOwnIcon(custom) && !ItemDisplay.hasOwnIcon(plain),
               "a folder's own Finder icon is seen, a plain folder has none")
+        let developer = fm.homeDirectoryForCurrentUser.appendingPathComponent("Developer")
+        check(ItemDisplay.hasOwnIcon(developer.path) && !ItemDisplay.hasOwnIcon(dir.appendingPathComponent("Developer").path)
+                && SidebarView.placeIcon(developer) == "place-developer",
+              "the home folder's Developer shows its system icon, a Developer elsewhere the plain one (issue 7164)")
         if let f = try? Folder.open(path: dir.path, column: .name, ascending: true, foldersFirst: true, showHidden: false),
            let ci = f.rowOf(name: "custom").flatMap({ f.item(row: $0) }), let pi = f.rowOf(name: "plain").flatMap({ f.item(row: $0) }) {
             let display = ItemDisplay()
