@@ -3739,17 +3739,21 @@ mod tests {
         let posed = [[30.0, 4.0, 44.0, 44.0]];
         let edge = 76.0; // 22 dock units below the icon's bottom (54.0)
 
+        // the strip under an icon is as wide as its room: half a gap more on each side
+        let side = rf_win::dock::layout::icon_gap() / 2.0;
+        let (sx, sw) = ((20.0 - side) * 1.5, (44.0 + 2.0 * side) * 1.5);
+
         // 150 % horizontal: scaled once by 1.5 (not twice by 2.25)
         let horiz = super::region_boxes(&out_of_glass, &posed, &[icon], edge, 1.5, |b| b);
-        assert_eq!(horiz, vec![[15.0, 3.0, 66.0, 66.0], [45.0, 6.0, 66.0, 66.0], [30.0, 81.0, 66.0, 33.0]]);
+        assert_eq!(horiz, vec![[15.0, 3.0, 66.0, 66.0], [45.0, 6.0, 66.0, 66.0], [sx, 81.0, sw, 33.0]]);
 
         // 150 % vertical: scaled once by 1.5 and swapped once onto the physical axes (not swapped back)
         let vert = super::region_boxes(&out_of_glass, &posed, &[icon], edge, 1.5, |b| [b[1], b[0], b[3], b[2]]);
-        assert_eq!(vert, vec![[3.0, 15.0, 66.0, 66.0], [6.0, 45.0, 66.0, 66.0], [81.0, 30.0, 33.0, 66.0]]);
+        assert_eq!(vert, vec![[3.0, 15.0, 66.0, 66.0], [6.0, 45.0, 66.0, 66.0], [81.0, sx, 33.0, sw]]);
 
         // the top edge: the strip reaches the top of the window. Turned over twice it lay at the bottom, below the glass, and took the
         // clicks of the window under it (a browser's address bar)
         let top = super::region_boxes(&[], &[], &[icon], edge, 1.5, |b| rf_win::dock::layout::view_box(b, (300.0, edge * 1.5), rf_win::dock::layout::DockEdge::Top));
-        assert_eq!(top, vec![[30.0, 0.0, 66.0, 33.0]]);
+        assert_eq!(top, vec![[sx, 0.0, sw, 33.0]]);
     }
 }
