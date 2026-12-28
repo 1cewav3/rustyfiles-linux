@@ -320,6 +320,7 @@ pub const EN: &[(&str, &str)] = &[
     ("Boyutlar", "Dimensions"),
     ("Renk uzayı", "Color space"),
     ("Bit derinliği", "Bit depth"),
+    ("Kanal başına bit", "Bits per channel"),
     ("Kamera", "Camera"),
     ("Çekim tarihi", "Date taken"),
     ("Sanatçı", "Artist"),
