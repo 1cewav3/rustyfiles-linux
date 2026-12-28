@@ -1010,6 +1010,8 @@ pub(crate) fn entered(cx: &mut App) {
     ui(cx).shortcut_box = None;
     // (Back in Settings goes through the pages of this visit, then out of it)
     ui(cx).trail.clear();
+    // (an add-on installed on the last visit stands with the installed ones now)
+    crate::addons_page::start_addon_order(cx);
 }
 
 /// The address `--settings=` takes for a sub-page: its page's in the new layout (design 4.13), else its old pair.

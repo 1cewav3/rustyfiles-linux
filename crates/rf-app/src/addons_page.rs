@@ -97,6 +97,12 @@ struct State {
     fresh_stats: bool,
     /// The order the add-ons are shown in.
     addon_sort: AddonSort,
+    /// The add-ons that were installed when the list last started over (read, searched, sorted, Settings opened): those come first
+    /// ([`addons_installed_first`]). A copy for the reason of [`Self::theme_first`]: a row must not jump away when it is installed
+    /// or removed.
+    addon_first: std::collections::HashSet<String>,
+    /// The words searched and the order chosen that [`Self::addon_first`] was taken for.
+    addon_first_for: (String, AddonSort),
 }
 
 /// The order of the add-ons on the page: the list's own, or by a number of theirs (the user, 2026-12-19).
@@ -120,6 +126,59 @@ fn sorted_addons(list: &[AddonInfo], mut shown: Vec<usize>, sort: AddonSort, sta
         AddonSort::Name => shown.sort_by_key(|&i| rf_core::entry::fold_case(&list[i].name)),
     }
     shown
+}
+
+/// `shown` (indexes into the list, in the chosen order) with the installed add-ons first, each part in the order it had. The list
+/// grows with every add-on that joins it, and the ones you have, whose settings and updates you come for, were spread through it.
+fn addons_installed_first(list: &[AddonInfo], mut shown: Vec<usize>, installed: &std::collections::HashSet<String>) -> Vec<usize> {
+    // (sort_by_key is stable: within each part the chosen order stays)
+    shown.sort_by_key(|&i| !installed.contains(&list[i].id));
+    shown
+}
+
+/// Which add-ons come first is taken again from what is known to be installed now (see `State::addon_first`).
+pub(crate) fn start_addon_order(cx: &mut App) {
+    let st = state(cx);
+    st.addon_first = st.installed_cache.iter().filter(|(_, (_, have))| have.is_some()).map(|(id, _)| id.clone()).collect();
+}
+
+/// The add-ons' list with which of them are installed, and the `addons::CHANGES` count that was read at.
+struct ListRead {
+    manifest: Manifest,
+    installed: HashMap<String, Option<addons::Installed>>,
+    seen: u64,
+}
+
+/// Reads the list and looks which of its add-ons are installed (a folder each: call it off the interface thread). WHY together: the
+/// page puts the installed ones first, and asked for row by row they were known only after the rows had been drawn.
+fn read_list() -> Result<ListRead, String> {
+    let manifest = addons::fetch_manifest()?;
+    let seen = addons::CHANGES.load(Ordering::Relaxed);
+    let installed = manifest.addons.iter().map(|a| (a.id.clone(), addons::installed(&a.id))).collect();
+    Ok(ListRead { manifest, installed, seen })
+}
+
+impl ListRead {
+    fn updates(&self) -> Vec<AddonInfo> {
+        updates_in(&self.manifest, |id| self.installed.get(id).cloned().flatten())
+    }
+
+    /// The page shows this list from now on. `again`: its order starts over (not for the background check, which can come while the
+    /// page is open).
+    fn show(self, again: bool, cx: &mut App) {
+        let st = state(cx);
+        let again = again || !matches!(st.manifest, Some(Ok(_)));
+        for (id, have) in self.installed {
+            // (an add-on installed or removed since this was read keeps its newer answer)
+            if st.installed_cache.get(&id).is_none_or(|(seen, _)| *seen <= self.seen) {
+                st.installed_cache.insert(id, (self.seen, have));
+            }
+        }
+        st.manifest = Some(Ok(self.manifest));
+        if again {
+            start_addon_order(cx);
+        }
+    }
 }
 
 /// A count in a few characters for the closed row: 830, 9.6K, 32K, 1.2M.
@@ -478,11 +537,13 @@ fn load(cx: &mut App) {
     }
     st.loading = true;
     cx.spawn(async move |cx| {
-        let got = cx.background_spawn(async { addons::fetch_manifest() }).await;
+        let got = cx.background_spawn(async { read_list() }).await;
         cx.update(|cx| {
-            let st = cx.global_mut::<State>();
-            st.loading = false;
-            st.manifest = Some(got);
+            state(cx).loading = false;
+            match got {
+                Ok(list) => list.show(true, cx),
+                Err(e) => state(cx).manifest = Some(Err(e)),
+            }
             cx.refresh_windows();
         });
     })
@@ -507,22 +568,22 @@ fn refresh_list(cx: &mut App) {
     st.up_to_date.clear();
     cx.refresh_windows();
     cx.spawn(async move |cx| {
-        let got = cx.background_spawn(async { addons::fetch_manifest().map(|m| (updates_in(&m, addons::installed), m)) }).await;
+        let got = cx.background_spawn(async { read_list() }).await;
         cx.update(|cx| {
             let st = state(cx);
             st.refreshing = false;
             match got {
-                Ok((ups, m)) => {
-                    *WAITING.lock().unwrap() = ups;
+                Ok(list) => {
+                    *WAITING.lock().unwrap() = list.updates();
                     // (the logos are read again too, from the web this once)
-                    st.fresh_logos = m.addons.iter().map(|a| a.id.clone()).collect();
+                    st.fresh_logos = list.manifest.addons.iter().map(|a| a.id.clone()).collect();
                     st.logos.clear();
-                    st.manifest = Some(Ok(m));
                     // (and the stars and downloads, unless they were read a few minutes ago)
                     st.stats_asked = false;
                     st.fresh_stats = true;
                     // (the themes are read again when the page next draws them)
                     st.themes = None;
+                    list.show(true, cx);
                 }
                 Err(e) => st.refresh_error = Some(e),
             }
@@ -781,10 +842,11 @@ pub fn start_checks(cx: &mut App) {
             // (with ANY add-on installed: this asked only when HyperDownload was, from the time it was the one add-on, so a PC with
             // HyperTask or inalterm alone never heard of their updates in the background)
             if cx.background_spawn(async { addons::any_installed() }).await {
-                if let Ok((ups, m)) = cx.background_spawn(async { addons::fetch_manifest().map(|m| (updates_in(&m, addons::installed), m)) }).await {
+                if let Ok(list) = cx.background_spawn(async { read_list() }).await {
+                    let ups = list.updates();
                     let auto = cx.update(|cx| {
                         // the page shows what was read now (and its Update button)
-                        state(cx).manifest = Some(Ok(m));
+                        list.show(false, cx);
                         cx.global::<crate::settings::Settings>().addons_auto_update
                     });
                     *WAITING.lock().unwrap() = ups.clone();
@@ -2435,6 +2497,13 @@ fn store(p: &Palette, cx: &mut App) -> Vec<AnyElement> {
         (st.addon_sort, st.stats.clone())
     };
     let shown = sorted_addons(&manifest.addons, matching_addons(&manifest.addons, &query, addon_words), sort, &stats);
+    // (other words or another order: the list starts over)
+    let asked = (query, sort);
+    if state(cx).addon_first_for != asked {
+        state(cx).addon_first_for = asked;
+        start_addon_order(cx);
+    }
+    let shown = addons_installed_first(&manifest.addons, shown, &state(cx).addon_first);
     if shown.is_empty() && !manifest.addons.is_empty() {
         out.push(notice(p, L::SearchX, t!("Eşleşen eklenti yok"), Some(t!("Başka bir ad ya da başka bir sözcük yazın.")), None));
     }
@@ -2478,6 +2547,24 @@ mod tests {
         assert_eq!(ids(Stars, all()), ids(Stars, all()));
         let none = std::collections::HashMap::new();
         assert_eq!(super::sorted_addons(&list.addons, all(), Downloads, &none), all(), "before any number has come: the list's order");
+    }
+
+    #[test]
+    fn installed_add_ons_come_first_and_each_part_keeps_the_chosen_order() {
+        let list: crate::addons::Manifest = serde_json::from_value(json!({"addons": [
+            {"id": "a", "name": "Delta", "version": "1", "license": "MIT", "source": ""},
+            {"id": "b", "name": "Charlie", "version": "1", "license": "MIT", "source": ""},
+            {"id": "c", "name": "Bravo", "version": "1", "license": "MIT", "source": ""},
+            {"id": "d", "name": "Alfa", "version": "1", "license": "MIT", "source": ""},
+        ]}))
+        .unwrap();
+        let first = |shown: Vec<usize>, ids: &[&str]| super::addons_installed_first(&list.addons, shown, &ids.iter().map(|s| s.to_string()).collect());
+        assert_eq!(first(vec![0, 1, 2, 3], &[]), [0, 1, 2, 3], "nothing installed: the list's order");
+        assert_eq!(first(vec![0, 1, 2, 3], &["d", "b"]), [1, 3, 0, 2]);
+        let by_name = super::sorted_addons(&list.addons, vec![0, 1, 2, 3], super::AddonSort::Name, &Default::default());
+        assert_eq!(first(by_name, &["a", "c"]), [2, 0, 3, 1], "by name among the installed ones and among the rest");
+        assert_eq!(first(vec![0, 3], &["b", "d"]), [3, 0], "only what the search left");
+        assert_eq!(first(vec![0, 1], &["gone"]), [0, 1], "an installed add-on that left the list changes nothing");
     }
 
     #[test]
