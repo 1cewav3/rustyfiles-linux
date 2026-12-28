@@ -594,6 +594,7 @@ fn shell_image(path: &Path, size: u32, kind: Kind) -> anyhow::Result<SourcedImag
     let thumb_sz = SIZE { cx: thumb_px as i32, cy: thumb_px as i32 };
     // A folder's preview is made anew, not taken from the copy Windows keeps (issue 7296): that copy is not made again when files
     // are moved out of the folder or added to it, F5 included, and it was then kept here under the folder's new date too.
+    let network = crate::drives::is_network_path(path);
     if folder && let Some(b) = remade_folder_preview(&factory, thumb_px) {
         return Ok((b, None));
     }
@@ -602,7 +603,9 @@ fn shell_image(path: &Path, size: u32, kind: Kind) -> anyhow::Result<SourcedImag
     let icon_px = icon_step(size);
     let icon_sz = SIZE { cx: icon_px as i32, cy: icon_px as i32 };
     let get_icon = || unsafe { factory.GetImage(icon_sz, SIIGBF_ICONONLY | SIIGBF_BIGGERSIZEOK) };
-    let get_thumb = || unsafe { factory.GetImage(thumb_sz, SIIGBF(SIIGBF_THUMBNAILONLY.0 | SIIGBF_RESIZETOFIT.0 | SIIGBF_BIGGERSIZEOK.0)) };
+    let get_thumb = || {
+        if network && !folder { unkept_thumbnail(&factory, thumb_px) } else { unsafe { factory.GetImage(thumb_sz, SIIGBF(SIIGBF_THUMBNAILONLY.0 | SIIGBF_RESIZETOFIT.0 | SIIGBF_BIGGERSIZEOK.0)) } }
+    };
     let (hbmp, icon) = match kind {
         Kind::Icon => (get_icon()?, true),
         Kind::Thumbnail => match get_thumb() {
@@ -659,10 +662,62 @@ fn shell_source(icon: bool) -> Option<PictureSource> {
 
 #[cfg(test)]
 mod source_tests {
+    /// Issue 7439. This PC's own disk through its share stands for a network folder; where the account may not open that, nothing is tried.
+    #[test]
+    fn a_thumbnail_on_the_network_leaves_no_file_behind_and_the_folder_free() {
+        let dir = std::env::temp_dir().join(format!("rf-net-thumb-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let local = dir.to_string_lossy().into_owned();
+        let share = std::path::PathBuf::from(format!(r"\\localhost\{}${}", &local[..1], &local[2..]));
+        if local.as_bytes().get(1) != Some(&b':') || std::fs::read_dir(&share).is_err() {
+            let _ = std::fs::remove_dir_all(&dir);
+            return;
+        }
+        // (a BMP needs no encoder: 400 x 300, 24 bit, one colour)
+        let (w, h) = (400u32, 300u32);
+        let mut bmp = Vec::new();
+        bmp.extend(b"BM");
+        for v in [54 + w * h * 3, 0, 54, 40, w, h, 1 | 24 << 16, 0, w * h * 3, 0, 0, 0, 0] {
+            bmp.extend(v.to_le_bytes());
+        }
+        bmp.extend([40u8, 120, 200].repeat((w * h) as usize));
+        std::fs::write(dir.join("a.bmp"), &bmp).unwrap();
+        let (picture, source) = super::shell_image(&share.join("a.bmp"), 256, super::Kind::Thumbnail).unwrap();
+        assert_eq!(source, Some(super::PictureSource::Thumbnail));
+        assert_eq!((picture.width, picture.height), (256, 192));
+        assert_eq!(picture.data[picture.data.len() / 2 + 512..][..4], [40, 120, 200, 255]);
+        assert!(super::picture_only_shell(&share.join("a.bmp"), 256).is_some());
+        std::thread::sleep(std::time::Duration::from_secs(3));
+        assert!(!dir.join("Thumbs.db").exists());
+        let moved = dir.with_extension("moved");
+        std::fs::rename(&dir, &moved).expect("nothing holds the folder");
+        let _ = std::fs::remove_dir_all(&moved);
+    }
+
     #[test]
     fn a_shell_icon_is_never_a_photo_even_after_a_thumbnail_request() {
         assert_eq!(super::shell_source(true), None);
         assert_eq!(super::shell_source(false), Some(super::PictureSource::Thumbnail));
+    }
+}
+
+/// The thumbnail of a file on the network, which Windows is told not to keep. It keeps those in a `Thumbs.db` in the file's own folder,
+/// and the process that asked (this one) holds that file open: the folder could then not be renamed or deleted (issue 7439; measured on a
+/// share: refused for as long as the test ran, 40 s, and not at all without the file). One that is there already is still read.
+/// (A folder's preview is another matter: Windows keeps the pictures it draws in there whatever the flags say.)
+fn unkept_thumbnail(factory: &IShellItemImageFactory, size: u32) -> windows::core::Result<HBITMAP> {
+    use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
+    use windows::Win32::UI::Shell::{IShellItem, IThumbnailCache, LocalThumbnailCache, WTS_EXTRACTDONOTCACHE};
+    use windows::core::Interface;
+    let item: IShellItem = factory.cast()?;
+    let mut shared = None;
+    // SAFETY: COM is up on this thread (both callers), and `shared` outlives the call that fills it. `Detach` hands the bitmap over (a
+    // copy when somebody else holds it too): the caller deletes it, as it does one of `GetImage`.
+    unsafe {
+        let cache: IThumbnailCache = CoCreateInstance(&LocalThumbnailCache, None, CLSCTX_INPROC_SERVER)?;
+        cache.GetThumbnail(&item, size, WTS_EXTRACTDONOTCACHE, Some(&mut shared), None, None)?;
+        shared.ok_or_else(|| windows::core::Error::from(windows::Win32::Foundation::E_FAIL))?.Detach()
     }
 }
 
@@ -886,7 +941,12 @@ fn picture_only_shell(path: &Path, size: u32) -> Option<Bgra> {
     let w = wide(path);
     let factory: IShellItemImageFactory = unsafe { SHCreateItemFromParsingName(PCWSTR(w.as_ptr()), None) }.ok()?;
     let sz = SIZE { cx: size as i32, cy: size as i32 };
-    let hbmp = unsafe { factory.GetImage(sz, SIIGBF(SIIGBF_THUMBNAILONLY.0 | SIIGBF_RESIZETOFIT.0 | SIIGBF_BIGGERSIZEOK.0)) }.ok()?;
+    let hbmp = if crate::drives::is_network_path(path) {
+        unkept_thumbnail(&factory, size)
+    } else {
+        unsafe { factory.GetImage(sz, SIIGBF(SIIGBF_THUMBNAILONLY.0 | SIIGBF_RESIZETOFIT.0 | SIIGBF_BIGGERSIZEOK.0)) }
+    }
+    .ok()?;
     let r = hbitmap_to_bgra(hbmp, false).ok();
     unsafe {
         let _ = DeleteObject(HGDIOBJ(hbmp.0));
