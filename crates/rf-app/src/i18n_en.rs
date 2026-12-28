@@ -567,6 +567,7 @@ pub const EN: &[(&str, &str)] = &[
     ("Otomatik gizleme açıkken Dock, imleç ekranın kenarında bu kadar kalınca çıkar. Böylece penceresinin alt kenarında düğmeleri olan uygulamalar, imleç oradan her geçtiğinde Dock açılmadan kullanılabilir.", "With auto-hide on, the Dock shows once the mouse has been at the edge of the screen for this long. That way you can use buttons at the bottom of a window without opening the Dock every time."),
     ("Hemen", "At once"),
     ("Bu adda bir öğe zaten var. Başka bir ad deneyin.", "An item with this name already exists. Try another name."),
+    ("“{name}” adında bir öğe zaten var.\n\nBunun yerine “{free}” adı verilsin mi?", "An item named “{name}” already exists.\n\nUse the name “{free}” instead?"),
     ("Dosya adı şu karakterleri içeremez: \\ / : * ? \" < > | ve nokta ile bitemez.", "A file name can't contain any of these characters: \\ / : * ? \" < > | and can't end with a period."),
     ("Geçersiz klasör adı", "Invalid folder name"),
     ("Sürücü hazır değil", "The drive is not ready"),
