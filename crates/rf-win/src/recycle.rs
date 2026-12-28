@@ -535,9 +535,13 @@ pub fn empty(confirm: bool) -> anyhow::Result<()> {
     let work = BinWork::wait();
     if confirm {
         drop(work);
-        return empty_locked(true);
     }
-    empty_locked(false)
+    empty_locked(confirm)?;
+    // The Dock, sidebar and desktop only get a Result. Windows can return success
+    // with items still in the bin (issue 5160).
+    let left = checked_count()?;
+    anyhow::ensure!(left == 0, "{left} item(s) left in the Recycle Bin");
+    Ok(())
 }
 
 /// [`empty`] itself; the caller has waited for the other work on the bin.
@@ -545,6 +549,28 @@ fn empty_locked(confirm: bool) -> anyhow::Result<()> {
     ensure_com();
     let flags = if confirm { 0 } else { SHERB_NOCONFIRMATION | SHERB_NOPROGRESSUI | SHERB_NOSOUND };
     unsafe { SHEmptyRecycleBinW(crate::fileops::dialog_owner(), PCWSTR::null(), flags)? };
+    Ok(())
+}
+
+/// Windows can count zero while a folder without its record still holds files (issue 3183).
+/// Check only a reported zero. A disagreement means we can't verify the result, never permission
+/// to delete anything directly from the bin's storage.
+fn checked_count() -> anyhow::Result<u64> {
+    let (n, _) = info()?;
+    if n == 0 {
+        let (dirs, complete) = user_dirs()?;
+        check_empty_storage(&dirs, complete)?;
+    }
+    Ok(n)
+}
+
+fn check_empty_storage(dirs: &[PathBuf], complete: bool) -> anyhow::Result<()> {
+    anyhow::ensure!(complete, crate::tr::tr("Geri Dönüşüm Kutusu'nun tamamı okunamadı"));
+    let left = keys_of_dirs(dirs)?.len();
+    if left != 0 {
+        log::warn!("recycle bin: Windows counts zero but {left} item(s) remain on disk");
+        anyhow::bail!(crate::tr::tr("Geri Dönüşüm Kutusu boşaltılamadı"));
+    }
     Ok(())
 }
 
@@ -556,7 +582,7 @@ pub fn empty_verified(confirm: bool) -> rf_core::recycle_bin::EmptyReport {
     }
     impl rf_core::recycle_bin::EmptyBackend for SystemEmpty {
         fn count(&self) -> anyhow::Result<u64> {
-            info().map(|(n, _)| n)
+            checked_count()
         }
         fn empty(&self) -> anyhow::Result<()> {
             empty_locked(self.confirm)
@@ -1408,6 +1434,23 @@ mod tests {
         assert_eq!(has_records(&[empty.clone(), root.join("no-such-folder")]), None);
         assert_eq!(has_records(&[empty, bin.clone()]), Some(true));
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn checking_an_empty_bin_keeps_unpaired_data_and_ignores_loose_records() {
+        let dir = std::env::temp_dir().join(format!("rf-empty-check-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let dirs = std::slice::from_ref(&dir);
+        std::fs::write(dir.join("$IAAAAAA"), b"info").unwrap();
+        assert!(check_empty_storage(dirs, true).is_ok());
+        assert!(check_empty_storage(dirs, false).is_err());
+        let folder = dir.join("$RBBBBBB");
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(folder.join("file"), b"kept").unwrap();
+        assert!(check_empty_storage(dirs, true).is_err());
+        assert_eq!(std::fs::read(folder.join("file")).unwrap(), b"kept");
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(check_empty_storage(dirs, true).is_err());
     }
 
     /// The keys of a bin folder are its `$R` entries (the items, not their records), and a missing folder fails verification.
