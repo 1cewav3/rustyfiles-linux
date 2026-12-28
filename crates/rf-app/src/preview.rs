@@ -319,7 +319,31 @@ fn is_playable_entry(path: &Path, e: &Entry, ts_video: Option<&(PathBuf, bool)>)
 fn is_text_like(e: &Entry) -> bool {
     // code and text by their kind, and every other type DirectLook knows as text (a `.conf`, a `.diff`, a `.csproj`): those showed
     // an icon here and their text there
-    matches!(icons::category(e), Category::Code | Category::Text) || is_table(e) || crate::look::viewers::text::EXTENSIONS.contains(&&*e.ext)
+    if matches!(icons::category(e), Category::Code | Category::Text) || is_table(e) || crate::look::viewers::text::EXTENSIONS.contains(&&*e.ext) {
+        return true;
+    }
+    let lower = e.name.to_ascii_lowercase();
+    matches!(
+        lower.as_str(),
+        "makefile"
+            | "gnumakefile"
+            | "dockerfile"
+            | "license"
+            | "copying"
+            | "readme"
+            | "changelog"
+            | "authors"
+            | "notice"
+            | ".bashrc"
+            | ".profile"
+            | ".zshrc"
+            | ".bash_profile"
+            | ".gitconfig"
+            | ".vimrc"
+            | "fstab"
+            | "hosts"
+            | "resolv.conf"
+    )
 }
 
 /// Separated values, shown as a table (the user, 2026-12-10: "our preview pane doesn't support CSV": it showed the raw lines).
@@ -2468,6 +2492,16 @@ mod clear_tip_tests {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn common_extensionless_text_files_are_text_like() {
+        let entry = |name: &str| rf_core::Entry::new(name, rf_core::EntryKind::File, 256, 0, 0, 0);
+        for name in ["Makefile", "Dockerfile", "LICENSE", "README", ".bashrc", ".gitconfig", "hosts"] {
+            assert!(super::is_text_like(&entry(name)), "expected {name} to preview as text");
+        }
+        assert!(!super::is_text_like(&entry("archive.zip")));
+        assert!(!super::is_text_like(&entry("photo.png")));
+    }
+
     /// Issue 5047: only a PDF, only with the setting, and never one whose contents are still in the cloud (it would be fetched).
     #[test]
     fn a_pdf_is_drawn_here_only_with_the_setting() {
