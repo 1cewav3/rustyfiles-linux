@@ -1296,6 +1296,8 @@ pub const EN: &[(&str, &str)] = &[
     ("Yeni sürüm hazır:", "New version ready:"),
     ("Yeniden başlatınca uygulanır.", "It is applied when you restart."),
     ("Denetlenemedi:", "Could not check:"),
+    ("GitHub'daki güncelleme listesi okunamadı. Lütfen daha sonra yeniden deneyin.", "Could not read the GitHub update list. Please try again later."),
+    ("GitHub istek sınırına ulaşıldı. Yaklaşık {n} dakika sonra yeniden deneyin.", "GitHub rate limit reached. Try again in about {n} minutes."),
     ("Sürümler sayfası", "Releases page"),
     ("Yeniden başlat ve güncelle", "Restart and update"),
     ("Güncellemeleri denetle", "Check for updates"),
