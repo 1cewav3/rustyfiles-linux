@@ -901,14 +901,34 @@ pub(crate) fn temp_root() -> PathBuf {
     std::env::temp_dir().join("rustyfiles-arsiv")
 }
 
-/// The copies the last drag out of an archive was made of, each with the member it was extracted from. A drop only sees the
-/// copies in TEMP; let go in the archive's folder they came from they were added to it again as "x (2)".
-static DRAGGED: Mutex<Vec<(PathBuf, PathBuf)>> = Mutex::new(Vec::new());
+/// The copies the last drag out of an archive was made of, each with the member it was extracted from, and the stamp (change
+/// time and size) of each archive they came from. A drop only sees the copies in TEMP; let go in the archive's folder they came
+/// from they were added to it again as "x (2)".
+struct DraggedCopies {
+    pairs: Vec<(PathBuf, PathBuf)>,
+    archives: Vec<(PathBuf, i64, u64)>,
+}
+
+static DRAGGED: Mutex<Option<DraggedCopies>> = Mutex::new(None);
+
+/// An archive's stamp for [`DraggedCopies`]: when it last changed and how big it is.
+fn archive_stamp(p: &Path) -> (i64, u64) {
+    (mtime_ms(p), std::fs::metadata(p).map(|m| m.len()).unwrap_or(0))
+}
 
 /// Remembers that `copies` were extracted from `members` (in order) for a drag out of an archive.
 pub(crate) fn note_dragged(members: &[PathBuf], copies: &[PathBuf]) {
+    let mut archives: Vec<(PathBuf, i64, u64)> = Vec::new();
+    for m in members {
+        if let Some((archive, _)) = split(m)
+            && !archives.iter().any(|(a, _, _)| *a == archive)
+        {
+            let (changed, size) = archive_stamp(&archive);
+            archives.push((archive, changed, size));
+        }
+    }
     if let Ok(mut d) = DRAGGED.lock() {
-        *d = copies.iter().cloned().zip(members.iter().cloned()).collect();
+        *d = Some(DraggedCopies { pairs: copies.iter().cloned().zip(members.iter().cloned()).collect(), archives });
     }
 }
 
@@ -916,7 +936,26 @@ pub(crate) fn note_dragged(members: &[PathBuf], copies: &[PathBuf]) {
 /// archive; None for anything else.
 pub(crate) fn dragged_members(sources: &[PathBuf]) -> Option<Vec<PathBuf>> {
     let d = DRAGGED.lock().ok()?;
-    sources.iter().map(|s| d.iter().find(|(copy, _)| copy == s).map(|(_, m)| m.clone())).collect()
+    let pairs = &d.as_ref()?.pairs;
+    sources.iter().map(|s| pairs.iter().find(|(copy, _)| copy == s).map(|(_, m)| m.clone())).collect()
+}
+
+/// The copies in `pairs` (copy, member) for `items`, in the items' order; None when an item is not among the members. Pure.
+fn copies_for(pairs: &[(PathBuf, PathBuf)], items: &[PathBuf]) -> Option<Vec<PathBuf>> {
+    items.iter().map(|i| pairs.iter().find(|(_, m)| m == i).map(|(copy, _)| copy.clone())).collect()
+}
+
+/// The copies of the last drag out of an archive, for dragging the same members again (issue 7116): a drag that was let go
+/// without a drop extracted them into a new temp folder, and the next drag of the same selection extracted them all again into
+/// another one. The copies stand while every archive they came from is unchanged and every copy is still there; None when
+/// anything has moved, so the drag extracts afresh.
+pub(crate) fn dragged_copies(items: &[PathBuf]) -> Option<Vec<PathBuf>> {
+    let d = DRAGGED.lock().ok()?;
+    let d = d.as_ref()?;
+    if d.archives.iter().any(|(archive, changed, size)| archive_stamp(archive) != (*changed, *size)) {
+        return None;
+    }
+    copies_for(&d.pairs, items).filter(|copies| copies.iter().all(|c| c.exists()))
 }
 
 /// Extracts the given items (paths inside archives) into a new temp folder per archive and
@@ -1451,6 +1490,21 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn the_same_members_dragged_again_take_the_copies_of_the_last_drag() {
+        let pairs = vec![
+            (PathBuf::from("temp/a.txt"), PathBuf::from("x.zip/a.txt")),
+            (PathBuf::from("temp/b.txt"), PathBuf::from("x.zip/b.txt")),
+        ];
+        // the order the drag hands them over, which starts at the grabbed one
+        assert_eq!(
+            copies_for(&pairs, &[PathBuf::from("x.zip/b.txt"), PathBuf::from("x.zip/a.txt")]),
+            Some(vec![PathBuf::from("temp/b.txt"), PathBuf::from("temp/a.txt")])
+        );
+        // a member the last drag did not extract takes the whole drag back to extracting
+        assert_eq!(copies_for(&pairs, &[PathBuf::from("x.zip/a.txt"), PathBuf::from("x.zip/c.txt")]), None);
+    }
 
     #[test]
     fn a_jar_or_vsix_starts_its_program_and_other_zips_open_as_folders() {
