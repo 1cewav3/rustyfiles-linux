@@ -572,6 +572,10 @@ impl MediaView {
                 }
                 v.rd_state = Some(st);
                 for e in events {
+                    // (a press on the picture, which is in the video's own window)
+                    if matches!(e, rd_video::WindowEvent::Click | rd_video::WindowEvent::DoubleClick) {
+                        crate::look::app::pointer_used();
+                    }
                     match e {
                         // the popup swallows the pointer, so what the viewer's own root does for the
                         // other routes (click plays, double click is fullscreen, the wheel is the
@@ -733,6 +737,10 @@ impl MediaView {
             use futures::StreamExt;
             use rf_win::preview_host::MediaEvent;
             while let Some(e) = rx.next().await {
+                // (a press on the picture, which is in the video's own window)
+                if matches!(e, MediaEvent::Playing(_) | MediaEvent::DoubleClick) {
+                    crate::look::app::pointer_used();
+                }
                 let alive = this.update(cx, |v, cx| {
                     match e {
                         // the button follows at once (the state is otherwise polled)
