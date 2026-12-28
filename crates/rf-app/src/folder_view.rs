@@ -13542,6 +13542,15 @@ impl FolderView {
             .cloned()
             .collect();
         sort_recent(&mut recent, self.recent_sort);
+        // A settings change in another tab can remove a checked file from Recent.
+        self.recent_selected.retain(|path| all_recent.iter().any(|r| r.target == *path));
+        if self.home_selected.as_ref().is_some_and(|path| {
+            self.home_groups.iter().any(|g| g.kind == 5 && g.items.iter().any(|(p, _)| p == path))
+                && !all_recent.iter().any(|r| r.target == *path)
+        }) {
+            self.home_selected = None;
+            self.home_tile = None;
+        }
         // the ticked rows as the removal will store them: path and the moment it was used
         let selected_removals: Vec<(String, i64)> = all_recent
             .iter()
