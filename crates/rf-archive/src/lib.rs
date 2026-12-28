@@ -1856,7 +1856,7 @@ fn extract_zip(
         if f.encrypted() && !f.is_dir() && first_encrypted.is_none() {
             first_encrypted = Some(i);
         }
-        total += f.size();
+        total = total.saturating_add(f.size());
     }
     let pw = zip_password(&mut za, opts);
     let pw = pw.as_ref().map(|p| p.as_slice());
@@ -1999,7 +1999,7 @@ fn extract_7z(
     for e in &reader.archive().files {
         sanitize(&e.name)?;
         if !e.is_directory {
-            total += e.size;
+            total = total.saturating_add(e.size);
         }
     }
     let mut ex = Extractor::new(dest, total, None, progress, cancelled).only(Only::new(opts)).collision(collision.clone());
@@ -5275,5 +5275,83 @@ mod tests {
         ] {
             assert!(!is_supported_name(no), "expected unsupported: {no}");
         }
+    }
+
+    #[test]
+    fn zip_entry_size_sum_saturates_instead_of_overflowing() {
+        let dir = tmp("zip64-overflow");
+        let zip_path = dir.join("overflow.zip");
+        let dest = dir.join("out");
+        let fake_size: u64 = 0x8000_0000_0000_0000;
+
+        let make_zip = |method: u16, path: &Path| {
+            let mut buf = Vec::new();
+            let mut cd = Vec::new();
+            for name in [b"a.bin", b"b.bin"] {
+                let local_off = buf.len() as u32;
+                let mut extra = Vec::new();
+                extra.extend_from_slice(&0x0001u16.to_le_bytes()); // ZIP64 extra field id
+                extra.extend_from_slice(&16u16.to_le_bytes()); // uncompressed + compressed size
+                extra.extend_from_slice(&fake_size.to_le_bytes());
+                extra.extend_from_slice(&0u64.to_le_bytes());
+
+                buf.extend_from_slice(b"PK\x03\x04");
+                buf.extend_from_slice(&45u16.to_le_bytes());
+                buf.extend_from_slice(&0u16.to_le_bytes());
+                buf.extend_from_slice(&method.to_le_bytes());
+                buf.extend_from_slice(&0u16.to_le_bytes());
+                buf.extend_from_slice(&0u16.to_le_bytes());
+                buf.extend_from_slice(&0u32.to_le_bytes());
+                buf.extend_from_slice(&0xFFFF_FFFFu32.to_le_bytes());
+                buf.extend_from_slice(&0xFFFF_FFFFu32.to_le_bytes());
+                buf.extend_from_slice(&(name.len() as u16).to_le_bytes());
+                buf.extend_from_slice(&(extra.len() as u16).to_le_bytes());
+                buf.extend_from_slice(name);
+                buf.extend_from_slice(&extra);
+
+                cd.extend_from_slice(b"PK\x01\x02");
+                cd.extend_from_slice(&45u16.to_le_bytes());
+                cd.extend_from_slice(&45u16.to_le_bytes());
+                cd.extend_from_slice(&0u16.to_le_bytes());
+                cd.extend_from_slice(&method.to_le_bytes());
+                cd.extend_from_slice(&0u16.to_le_bytes());
+                cd.extend_from_slice(&0u16.to_le_bytes());
+                cd.extend_from_slice(&0u32.to_le_bytes());
+                cd.extend_from_slice(&0xFFFF_FFFFu32.to_le_bytes());
+                cd.extend_from_slice(&0xFFFF_FFFFu32.to_le_bytes());
+                cd.extend_from_slice(&(name.len() as u16).to_le_bytes());
+                cd.extend_from_slice(&(extra.len() as u16).to_le_bytes());
+                cd.extend_from_slice(&0u16.to_le_bytes());
+                cd.extend_from_slice(&0u16.to_le_bytes());
+                cd.extend_from_slice(&0u16.to_le_bytes());
+                cd.extend_from_slice(&0u32.to_le_bytes());
+                cd.extend_from_slice(&local_off.to_le_bytes());
+                cd.extend_from_slice(name);
+                cd.extend_from_slice(&extra);
+            }
+            let cd_off = buf.len() as u32;
+            buf.extend_from_slice(&cd);
+            buf.extend_from_slice(b"PK\x05\x06");
+            buf.extend_from_slice(&0u16.to_le_bytes());
+            buf.extend_from_slice(&0u16.to_le_bytes());
+            buf.extend_from_slice(&2u16.to_le_bytes());
+            buf.extend_from_slice(&2u16.to_le_bytes());
+            buf.extend_from_slice(&(cd.len() as u32).to_le_bytes());
+            buf.extend_from_slice(&cd_off.to_le_bytes());
+            buf.extend_from_slice(&0u16.to_le_bytes());
+            fs::write(path, buf).unwrap();
+        };
+
+        // Method 0 (store) exercises own::extract; method 1 (Shrink, unsupported by rarchive) exercises zip::ZipArchive fallback.
+        make_zip(0, &zip_path);
+        assert!(own_zip(&zip_path, &Options::default()).is_some(), "expected own::extract path");
+        let res = extract_zip(&zip_path, &dest, &Options::default(), &collision::CollisionFilter::default(), &mut |_| {}, &|| false);
+        assert!(res.is_err(), "crafted ZIP64 (own::extract) must fail cleanly without panicking");
+
+        make_zip(1, &zip_path);
+        assert!(own_zip(&zip_path, &Options::default()).is_none(), "expected zip::ZipArchive fallback path");
+        let res = extract_zip(&zip_path, &dest, &Options::default(), &collision::CollisionFilter::default(), &mut |_| {}, &|| false);
+        assert!(res.is_err(), "crafted ZIP64 (zip fallback) must fail cleanly without panicking");
+        let _ = fs::remove_dir_all(&dir);
     }
 }
