@@ -1464,6 +1464,8 @@ pub const EN: &[(&str, &str)] = &[
     ("Araç çubuğunun yüksekliği", "Toolbar height"),
     ("Görünümün kendi yüksekliği", "The look's own"),
     ("Yer imleri çubuğu", "Bookmarks bar"),
+    ("Aç / Kaydet pencerelerinde yer imleri çubuğu", "Bookmarks bar in Open / Save windows"),
+    ("Yer imleri çubuğu açıkken diğer programların Aç ve Kaydet pencerelerinde de görünür", "With the bookmarks bar on, other programs' Open and Save windows show it too"),
     ("Adres çubuğunun altında, tarayıcılardaki gibi; tarayıcıların yer imi dosyalarını (HTML) içe ve dışa aktarır", "Under the address bar, as in browsers; imports and exports browsers' bookmark files (HTML)"),
     ("Sürüklenen yer imine yer açılsın", "Bookmarks make room for a dragged one"),
     ("Sürüklenen yer imi yeni yerini hemen alır, diğerleri kayar (tarayıcı sekmeleri gibi)", "A dragged bookmark takes its new place as it moves, the others sliding aside (as browser tabs do)"),
