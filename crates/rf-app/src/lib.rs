@@ -2396,6 +2396,8 @@ pub fn main() {
             cx.set_quit_mode(QuitMode::Explicit);
             return;
         }
+        // (every process with a file window looks, not only the first one: its menus have the row as well)
+        cx.background_spawn(async { ctx_menu::find_rustytree() }).detach();
         background::allow_main_services_promotion(promotable_primary);
         // Leave picker startup alone until a main window opens or the last picker closes (#1955).
         if background::should_activate_main_services_at_start(pick.is_some(), quick_search) {

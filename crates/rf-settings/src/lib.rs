@@ -1017,6 +1017,8 @@ pub struct MenuPrefs {
     pub group_by: bool,
     /// Show "Show disk usage", there and in a folder's own menu.
     pub disk_usage: bool,
+    /// Show "Scan with RustyTree" under it, while that add-on is installed.
+    pub rustytree: bool,
     /// Offer Adobe Bridge on a file and in an open folder when installed.
     pub open_in_bridge: bool,
     /// Show "Copy name" there and in an item's menu. It went with `copy_path` before it had a switch and still does, so whoever
@@ -1063,6 +1065,7 @@ impl Default for MenuPrefs {
             sort: true,
             group_by: true,
             disk_usage: true,
+            rustytree: true,
             open_in_bridge: false,
             copy_name: true,
         }
