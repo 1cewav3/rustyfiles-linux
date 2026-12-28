@@ -13897,7 +13897,9 @@ fn drop_with_keys(sources: Vec<PathBuf>, dest: PathBuf, ctrl: bool, shift: bool,
     // Alt or Ctrl+Shift: shortcuts to the items, made in the folder (a phone's or an FTP folder takes no shortcut: the items go as usual)
     if crate::ops::drop_makes_links(ctrl, shift, alt, gpui_platform_windows::dnd_hint::allowed()) && !rf_win::ftp::is_remote(&dest) && dest.is_dir() {
         cx.spawn(async move |cx| {
-            cx.background_spawn(async move { crate::ops::make_shortcuts(&sources, &dest) }).await;
+            if let Err(e) = cx.background_spawn(async move { crate::ops::make_shortcuts(&sources, &dest) }).await {
+                crate::ops::tell_new_item_failed(e, cx);
+            }
             cx.update(|cx| after(Vec::new(), cx));
         })
         .detach();

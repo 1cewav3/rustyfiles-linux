@@ -788,7 +788,7 @@ impl FolderView {
         }
         if full && mp.create_shortcut && !in_archive {
             let link_items = items.to_vec();
-            v.push(Item::action(t!("Kısayol oluştur"), icon(L::Link), move |_, _| create_shortcuts(link_items.clone())));
+            v.push(Item::action(t!("Kısayol oluştur"), icon(L::Link), move |_, cx| create_shortcuts(link_items.clone(), cx)));
         }
         // in the normal menu too when several items in a plain folder are selected (issue 3041: the website names this command
         // but only the full menu showed it and Show more options holds the shell rows only)
@@ -2529,12 +2529,14 @@ pub(crate) fn open_terminal_on_click(d: PathBuf, m: &Modifiers) {
 }
 
 /// "<name> - Kısayol.lnk" next to each item (unique name), like Explorer's "Create shortcut"; "<name>.lnk" with Settings › Short names
-/// for new shortcuts.
-fn create_shortcuts(items: Vec<PathBuf>) {
+/// for new shortcuts. The first one that could not be made is told, as for a new folder.
+fn create_shortcuts(items: Vec<PathBuf>, cx: &mut App) {
+    let (tx, rx) = oneshot::channel();
     std::thread::spawn(move || {
         rf_win::shell::ensure_com();
         let end = crate::ops::SHORTCUT_END;
         let mut made = Vec::new();
+        let mut failed = None;
         for target in items {
             let (Some(parent), Some(name)) = (target.parent(), target.file_name()) else { continue };
             let base = crate::ops::short_shortcut_name(&target).unwrap_or_else(|| format!("{} - {}", name.to_string_lossy(), t!("Kısayol")));
@@ -2546,14 +2548,24 @@ fn create_shortcuts(items: Vec<PathBuf>) {
             }
             match rf_win::shortcut::create(&link, &target) {
                 Ok(()) => made.push(link),
-                Err(e) => log::warn!("shortcut: {e:#}"),
+                Err(e) => {
+                    log::warn!("shortcut {link:?}: {e:#}");
+                    failed.get_or_insert(e);
+                }
             }
         }
         // (Ctrl+Z takes them away, and does not undo the operation before them: see `paste_shortcuts`)
         if !made.is_empty() {
             crate::undo::push(crate::undo::UndoOp::CreatedAll { paths: made });
         }
+        let _ = tx.send(failed);
     });
+    cx.spawn(async move |cx| {
+        if let Ok(Some(e)) = rx.await {
+            crate::ops::tell_new_item_failed(e, cx);
+        }
+    })
+    .detach();
 }
 
 /// One of the user's own programs for a kind of file, and its icon when the shell gave one.
