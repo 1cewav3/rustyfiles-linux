@@ -1569,7 +1569,7 @@ impl MiddleIsland {
         match self.items.get(ix).cloned() {
             Some(DockItem::App(app)) if shift => self.another_instance(&app, cx),
             Some(DockItem::App(app)) => self.click_app(ix, app, cx),
-            Some(DockItem::Place(p)) => super::actions::open_place(p),
+            Some(DockItem::Place(p)) => super::actions::open_place(p, super::open_here::wish_place(self.mon, cx)),
             _ => {}
         }
     }
