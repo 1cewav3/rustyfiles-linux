@@ -2141,6 +2141,8 @@ const MERGED: &[(&str, &[&str])] = &[
     ("dock_backdrop_always", &["dock_maximized_backdrop", "dock_unified"]),
     ("dock_apps_left", &["dock_left_centre"]),
     ("dock_scroll_volume", &["dock_scroll_volume_overall"]),
+    // (no row of the Dock's: "Moving with Tab" on the Shortcuts page)
+    ("tab_focus_cycle", &["tab_switches_panes"]),
 ];
 
 /// The fields of an entry's row: what its Modified bar, its reset and the page reset's line look at.

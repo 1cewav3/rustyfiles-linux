@@ -7798,9 +7798,19 @@ fn actions(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         card(
             p,
             L::Keyboard,
-            t!("Tab ile sekmeler, kenar çubuğu ve paneller arasında dolaş"),
-            Some(t!("Tab ve Shift+Tab sırayla sekme çubuğuna (Sol/Sağ sekme seçer, Enter getirir), kenar çubuğuna (klasör ağacı ya da yerler; oklar gezinir, Enter açar), sol ve sağ panele geçer. Odaklanan yer bir çerçeveyle gösterilir.")),
-            sw("tab-focus-cycle", p, s.tab_focus_cycle, |s, v| s.tab_focus_cycle = v),
+            t!("Tab ile gezinme"),
+            Some(t!("Tab ve Shift+Tab klavyeyi nereye götürür. Sekme çubuğunda Sol/Sağ sekme seçer, Enter getirir; kenar çubuğunda oklar gezinir, Enter açar. Diğer bölme seçiliyken Tab dosya listesinden doğrudan diğer bölmeye geçer; tek bölmede her zamanki gibi çalışır.")),
+            // One choice for one key: the two flags are never on together.
+            dropdown(
+                "tab-focus-cycle",
+                p,
+                if s.tab_focus_cycle { 1u8 } else if s.tab_switches_panes { 2 } else { 0 },
+                vec![(0u8, t!("Adres çubuğu, klasör ağacı ve liste").to_string()), (1, t!("Sekmeler, kenar çubuğu ve paneller").to_string()), (2, t!("Çift bölmede diğer bölme").to_string())],
+                |s, v| {
+                    s.tab_focus_cycle = v == 1;
+                    s.tab_switches_panes = v == 2;
+                },
+            ),
         ),
         // (from Clicking and selecting: a key, looked for among the keys)
         card(

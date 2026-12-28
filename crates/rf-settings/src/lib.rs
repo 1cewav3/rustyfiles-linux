@@ -2336,6 +2336,9 @@ pub struct Settings {
     /// tree when it is shown (its own keys), the left pane and the right one of a split tab. Off: Tab walks the address bar, the tree
     /// and the list, as before.
     pub tab_focus_cycle: bool,
+    /// The third choice of what Tab does (discussion 6379): in a split tab, Tab and Shift+Tab in the file list go to the other pane.
+    /// With one pane they do what they did. `tab_focus_cycle` wins when both are on.
+    pub tab_switches_panes: bool,
     /// Win+. opens our emoji panel independently of Start and clipboard history.
     pub emoji_panel: bool,
     /// Keep the emoji panel open after inserting an emoji, kaomoji or symbol instead of closing immediately (issue 5761).
@@ -3388,6 +3391,7 @@ impl Default for Settings {
             quick_search_bar_moved: None,
             palette_folder_history: true,
             tab_focus_cycle: false,
+            tab_switches_panes: false,
             emoji_panel: false,
             emoji_panel_stay_open: false,
             usb_stop_hotkey: false,

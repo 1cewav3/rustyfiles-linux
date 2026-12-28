@@ -517,6 +517,7 @@ const OLD_NAMES: &[(&str, &[&str])] = &[
     ("Çizim", &["Rendering mode", "Çizim yöntemi"]),
     ("DirectLook: Boşlukla önizleme", &["Use DirectLook", "DirectLook'u kullan"]),
     ("Boşluk şunu açsın", &["Space opens QuickLook", "Space opens Seer", "Boşluk QuickLook'u açsın", "Boşluk Seer'i açsın"]),
+    ("Tab ile gezinme", &["Tab moves between the tabs, the sidebar and the panes", "Tab ile sekmeler, kenar çubuğu ve paneller arasında dolaş"]),
     ("Dar kenar çubuğu (yalnızca simgeler)", &["Sidebar icon rail", "Kenar çubuğu simge şeridi"]),
     ("Resmin belirginliği", &["Visibility", "Görünürlük"]),
     // (design 2.3, M24: the names the settings had before their labels said what they do)
