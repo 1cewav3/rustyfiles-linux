@@ -920,6 +920,37 @@
         "https://raw.githubusercontent.com/AS82mr/HyperGit/v1.1.2/assets/liquid-glass.png",
         "https://raw.githubusercontent.com/AS82mr/HyperGit/v1.1.2/assets/publish-and-organizer.png"
       ]
+    },
+    {
+      "id": "rfgenie",
+      "name": "rfgenie",
+      "version": "0.3.1",
+      "license": "GPL-3.0-or-later",
+      "by": "community",
+      "author": "maximemchlt",
+      "experimental": true,
+      "source": "https://github.com/maximemchlt/rfgenie",
+      "files": {
+        "x64": {
+          "url": "https://github.com/maximemchlt/rfgenie/releases/download/v0.3.1/rfgenie-0.3.1-x64.zip",
+          "sha256": "48ceed66cb6e1b1be8e848e8caabef65df76796b76ce6f34150206580f6263b8",
+          "size": 4421276
+        },
+        "arm64": {
+          "url": "https://github.com/maximemchlt/rfgenie/releases/download/v0.3.1/rfgenie-0.3.1-arm64.zip",
+          "sha256": "de68115194035659be15e591856f4ff5144477c1601f204414fab1964761142a",
+          "size": 4131321
+        }
+      },
+      "uninstall": "--uninstall",
+      "icon": "https://github.com/maximemchlt/rfgenie/releases/download/v0.3.1/rfgenie-256.png",
+      "summary": "Window animations: the genie into the Dock, fire, broken glass and 30 more",
+      "description": "Plays an animation when a window is minimized or closed, and backwards when it returns or opens: macOS' genie, which pours the window into its icon in the Dock, or one of the 32 effects of Burn-My-Windows, the GNOME extension by Simon Schneegans and contributors (fire, matrix, broken glass, portal...). Each effect has its options and a preview, and profiles use other effects for some apps, for dialogs or on battery. The settings window follows rustyfiles' theme, colours, accent, font, text size and language (English and French); with HyperGlass it has Acrylic. To show a window that is already closed, it pictures the windows used last while they are in front: the pictures stay in memory, are never saved, and nothing goes over the network. Windows 11, with the Dock at the bottom.",
+      "usage": "Install it and press Open: the animations begin, and the settings show. Turn on an effect, and press its eye to preview it. Start with Windows is at the bottom of the settings, off until you turn it on. Minimizing is left to the Dock's own flight while that is on (Settings › Dock).",
+      "screenshots": [
+        "https://raw.githubusercontent.com/maximemchlt/rfgenie/v0.3.1/assets/settings.png",
+        "https://raw.githubusercontent.com/maximemchlt/rfgenie/v0.3.1/assets/effects.png"
+      ]
     }
   ]
 }
