@@ -777,7 +777,7 @@ enum SelfTest {
                             ArchiveDrag.current = nil
                             DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
                                 check(fm.fileExists(atPath: d.appendingPathComponent("inner/note.txt").path), "a folder dragged out of an archive arrives whole")
-                                unreadable(root) { links(root) { inside(root) { symlinkBadge(root) { dualPaneMove(root) { closedWindowFreed(root) { besideName(root) { replacedPicture(root) { folderAlias(root) { ownFolderIcon(root) { listWheel(root) { hyperSearch(root) { columnsRows(root) { scrollBars(root) { dropOnPicture(root) { dropInGap(root) { showInOpenTab(root) { searchText(root) { foreignDropPromises(root) { tagDots(root) { renameTarget(root) { finish(root) } } } } } } } } } } } } } } } } } } } } }
+                                unreadable(root) { links(root) { inside(root) { symlinkBadge(root) { dualPaneMove(root) { closedWindowFreed(root) { besideName(root) { replacedPicture(root) { folderAlias(root) { ownFolderIcon(root) { listWheel(root) { hyperSearch(root) { columnsRows(root) { scrollBars(root) { dropOnPicture(root) { dropInGap(root) { showInOpenTab(root) { searchText(root) { foreignDropPromises(root) { tagDots(root) { renameTarget(root) { keysWhileRenaming(root) { finish(root) } } } } } } } } } } } } } } } } } } } } } }
                             }
                         }
                         DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
@@ -2485,6 +2485,50 @@ enum SelfTest {
         }
         grouped()
         done()
+    }
+
+    /// The keys that edit text stay with a name being edited: as menu shortcuts they came to the files first, and
+    /// ⌘⌫ put the file in the Trash.
+    private static func keysWhileRenaming(_ root: URL, then done: @escaping () -> Void) {
+        let dir = root.appendingPathComponent("rename-keys"), file = dir.appendingPathComponent("a.txt"), fm = FileManager.default
+        try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        fm.createFile(atPath: file.path, contents: Data("a".utf8))
+        let wc = AppDelegate.shared.openWindow(at: dir)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+            MainActor.assumeIsolated {
+                guard let window = wc.window else { check(false, "a window for the rename's keys"); return done() }
+                /// Whether the menu bar has the command on. (the test's app is not in front, so the menu bar cannot find the window itself)
+                @MainActor func on(_ action: Selector, _ target: NSMenuItemValidation) -> Bool {
+                    target.validateMenuItem(NSMenuItem(title: "", action: action, keyEquivalent: ""))
+                }
+                let undo = Selector(("undo:")), files = [#selector(BrowserWindowController.moveToTrash(_:)), #selector(BrowserWindowController.goUp(_:)), #selector(BrowserWindowController.openSelection(_:))]
+                // a file operation to take back, whatever ran before
+                FileUndo.shared.record(.moves([(from: file, to: file)]), title: "test")
+                wc.list.selectAllItems()
+                check(files.allSatisfy { on($0, wc) } && on(undo, window), "with the list in use, Trash, Up, Open and Undo are on")
+                wc.list.beginRename()
+                let editor = window.firstResponder as? NSTextView
+                check(editor != nil && files.allSatisfy { !on($0, wc) }, "while renaming, Trash, Up and Open are off")
+                check(!on(undo, window), "while renaming with nothing typed, ⌘Z does not take back a file operation")
+                // ⌘⌫ as it comes: the menu bar leaves it, the text takes it
+                let menu = NSMenu(), item = NSMenuItem(title: "", action: files[0], keyEquivalent: "\u{8}")
+                item.target = wc
+                menu.addItem(item)
+                if let e = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0, windowNumber: window.windowNumber, context: nil,
+                                            characters: "\u{7f}", charactersIgnoringModifiers: "\u{7f}", isARepeat: false, keyCode: 51), !menu.performKeyEquivalent(with: e) {
+                    window.sendEvent(e)
+                }
+                check(editor?.string == ".txt" && fm.fileExists(atPath: file.path), "⌘⌫ while renaming deletes text, not the file (got \(editor?.string ?? "-"))")
+                check(on(undo, window), "with something typed, ⌘Z is on again")
+                window.tryToPerform(undo, with: nil)
+                check(editor?.string == "a.txt" && fm.fileExists(atPath: file.path), "⌘Z while renaming takes the typing back (got \(editor?.string ?? "-"))")
+                editor?.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+                check(!wc.list.isRenaming && files.allSatisfy { on($0, wc) } && on(undo, window), "after the rename they are on again")
+                FileUndo.shared.manager.removeAllActions()
+                wc.close()
+                done()
+            }
+        }
     }
 
     private static func pump(until ready: () -> Bool, seconds: TimeInterval = 4) {

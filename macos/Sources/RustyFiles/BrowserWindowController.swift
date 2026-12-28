@@ -176,6 +176,25 @@ final class RootView: FlippedView {
     }
 }
 
+/// A browser window. ⌘Z while a name or an address is typed takes back typing only: with none to take back, AppKit
+/// went on to the window's undo, which is for files.
+@MainActor
+final class BrowserWindow: NSWindow {
+    /// The text being typed in the window, if any.
+    static func editor(in window: NSWindow?) -> NSTextView? {
+        guard let text = window?.firstResponder as? NSTextView, text.isEditable else { return nil }
+        return text
+    }
+
+    override func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        let on = super.validateMenuItem(item)
+        guard on, let text = Self.editor(in: self), item.action == Selector(("undo:")) || item.action == Selector(("redo:")) else { return on }
+        // (the text's undo manager says canUndo for the window's steps too; the counts are of its own)
+        guard let own = text.undoManager else { return false }
+        return item.action == Selector(("undo:")) ? own.undoCount > 0 || own.groupingLevel > 0 : own.redoCount > 0
+    }
+}
+
 /// A browser window laid out as rustyfiles on Windows: title bar with tabs, navigation row,
 /// sidebar, and the content card.
 @MainActor
@@ -241,7 +260,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
     var current: URL { tab.url }
 
     init(url: URL, selecting name: String? = nil) {
-        let window = NSWindow(
+        let window = BrowserWindow(
             contentRect: NSRect(x: 0, y: 0, width: 1280, height: 800),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered, defer: false)
@@ -1836,6 +1855,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         let selected = !list.selectedNames.isEmpty
+        // while text is typed, here or in a panel over the window, ⌘⌫, ⌘↑ and ⌘↓ are the text's: a command that is
+        // off leaves its keys to it (⌘⌫ in a rename put the file in the Trash)
+        if [#selector(moveToTrash(_:)), #selector(goUp(_:)), #selector(openSelection(_:))].contains(item.action),
+            BrowserWindow.editor(in: window) != nil || BrowserWindow.editor(in: NSApp.keyWindow) != nil { return false }
         switch item.action {
         case #selector(goBack(_:)): return !tab.back.isEmpty
         case #selector(goForward(_:)): return !tab.forward.isEmpty
