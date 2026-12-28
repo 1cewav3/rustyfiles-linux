@@ -159,6 +159,13 @@ impl Para {
         self.run.push_str(t);
     }
 
+    /// Ends the line, unless it has just begun.
+    fn new_line(&mut self) {
+        if self.run.chars().last().or(self.out.chars().last()).is_some_and(|c| c != '\n') {
+            self.run.push('\n');
+        }
+    }
+
     /// Ends the run: its text goes out with the marks around the words (not around the spaces
     /// at its ends, which would stop them from being marks).
     fn flush(&mut self) {
@@ -267,12 +274,36 @@ fn heading_level(style: &str) -> Option<usize> {
     digits.parse::<usize>().ok().filter(|n| (1..=6).contains(n))
 }
 
+/// Whether a node is a part of an equation: its letters are runs and texts too, but only the whole equation says what they mean.
+fn in_equation(n: roxmltree::Node) -> bool {
+    n.ancestors().skip(1).any(|a| a.tag_name().name() == "oMath")
+}
+
+/// The texts in an element of an Office file, in their order, an equation as one of them.
+fn texts(n: roxmltree::Node) -> Vec<String> {
+    let text = |d: roxmltree::Node| match d.tag_name().name() {
+        "oMath" => Some(rf_convert::equation_text(d)),
+        "t" if !in_equation(d) => d.text().map(str::to_string),
+        _ => None,
+    };
+    n.descendants().filter_map(text).collect()
+}
+
 fn docx_para(p: roxmltree::Node) -> (String, Option<usize>, bool) {
     let props = child(p, "pPr");
     let level = props.and_then(|pp| child(pp, "pStyle")).and_then(|s| attr(s, "val")).and_then(heading_level);
     let listed = props.is_some_and(|pp| child(pp, "numPr").is_some());
     let mut para = Para::default();
-    for r in p.descendants().filter(|n| n.tag_name().name() == "r") {
+    for r in p.descendants().filter(|n| matches!(n.tag_name().name(), "r" | "oMath") && !in_equation(*n)) {
+        // (an equation in an `oMathPara` has a line of its own)
+        let own_line = |n: Option<roxmltree::Node>| n.is_some_and(|n| n.tag_name().name() == "oMathPara");
+        if own_line(r.parent()) || own_line(r.prev_sibling_element()) {
+            para.new_line();
+        }
+        if r.tag_name().name() == "oMath" {
+            para.text(&rf_convert::equation_text(r), false, false);
+            continue;
+        }
         let rp = child(r, "rPr");
         let (bold, italic) = (on(rp, "b"), on(rp, "i"));
         for c in r.children() {
@@ -306,7 +337,7 @@ fn docx_blocks(parent: roxmltree::Node, out: &mut String) -> bool {
                     .map(|r| {
                         r.children()
                             .filter(|c| c.tag_name().name() == "tc")
-                            .map(|c| c.descendants().filter(|t| t.tag_name().name() == "t").filter_map(|t| t.text()).collect::<Vec<_>>().join(" "))
+                            .map(|c| texts(c).join(" "))
                             .collect()
                     })
                     .collect();
@@ -646,7 +677,7 @@ fn pptx(path: &Path) -> Result<String> {
         let doc = roxmltree::Document::parse(&xml).context(crate::tr::tr("Slayt okunamadı"))?;
         let mut lines: Vec<String> = Vec::new();
         for p in doc.descendants().filter(|n| n.tag_name().name() == "p") {
-            let text: String = p.descendants().filter(|t| t.tag_name().name() == "t").filter_map(|t| t.text()).collect();
+            let text = texts(p).concat();
             if !text.trim().is_empty() {
                 lines.push(text.trim().to_string());
             }
@@ -1178,6 +1209,30 @@ mod tests {
         assert!(md.contains("Bu **önemli bir** *not*: 2\\*3\n\n"), "{md}");
         assert!(md.contains("- madde\n\n"), "{md}");
         assert!(md.contains("| Ad | Tutar |\n| --- | --- |\n| a\\|b | 5 |\n"), "{md}");
+    }
+
+    #[test]
+    fn an_equation_is_not_shown_as_its_bare_letters() {
+        let arg = |name: &str, t: &str| format!("<m:{name}><m:r><m:t>{t}</m:t></m:r></m:{name}>");
+        let half = format!("<m:oMath><m:f>{}{}</m:f></m:oMath>", arg("num", "x+1"), arg("den", "2"));
+        let run = |t: &str| format!("<w:r><w:t xml:space=\"preserve\">{t}</w:t></w:r>");
+        let xml = format!(
+            r#"<w:document xmlns:w="w" xmlns:m="m"><w:body><w:p>{}{half}{}</w:p><w:p><m:oMathPara>{half}{half}</m:oMathPara></w:p><w:p>{}<m:oMathPara>{half}</m:oMathPara>{}</w:p><w:tbl><w:tr><w:tc><w:p>{}{half}</w:p></w:tc></w:tr></w:tbl></w:body></w:document>"#,
+            run("y = "),
+            run(" here"),
+            run("over"),
+            run("under"),
+            run("y =")
+        );
+        let p = tmp("equation.docx");
+        zip_of(&p, &[("word/document.xml", &xml)]);
+        let Doc::Markdown(md) = read(&p, Kind::Docx, &|s| s.to_string()).unwrap() else { panic!() };
+        assert_eq!(md, "y = (x+1)/2 here\n\n(x+1)/2  \n(x+1)/2\n\nover  \n(x+1)/2  \nunder\n\n| y = (x+1)/2 |\n| --- |\n\n");
+        let p = tmp("equation.pptx");
+        let slide = format!(r#"<p:sld xmlns:p="p" xmlns:a="a" xmlns:a14="a14" xmlns:m="m"><a:p><a:r><a:t>Half</a:t></a:r></a:p><a:p><a:r><a:t>y = </a:t></a:r><a14:m>{half}</a14:m></a:p></p:sld>"#);
+        zip_of(&p, &[("ppt/slides/slide1.xml", &slide)]);
+        let Doc::Markdown(md) = read(&p, Kind::Pptx, &|s| s.to_string()).unwrap() else { panic!() };
+        assert_eq!(md, "## 1. Half\n\n- y = (x+1)/2\n\n");
     }
 
     #[test]
