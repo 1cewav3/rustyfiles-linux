@@ -672,9 +672,26 @@ pub fn wire(cell: Stateful<Div>, src: Source) -> Stateful<Div> {
         .on_mouse_down(MouseButton::Middle, move |e: &MouseDownEvent, _, cx| press(src, PointerButton::Middle, e.click_count, cx))
 }
 
+/// The chevron's symbol and its angle (radians) when it has turned over by `turn`: at 0 it points to where the panel opens, at 1, while
+/// the panel is open, back to the Dock. Turned over it is the other symbol, not this one at half a turn: a symbol at an angle is drawn
+/// softer than one that stands straight.
+fn chevron_look(top: bool, turn: f32) -> (L, f32) {
+    let (closed, open) = if top { (L::ChevronDown, L::ChevronUp) } else { (L::ChevronUp, L::ChevronDown) };
+    if turn >= 1.0 { (open, 0.0) } else { (closed, turn.max(0.0) * std::f32::consts::PI) }
+}
+
+/// The overflow panel opens or closes: the island draws its chevron again, which turns over with it (`RightIsland::tray_turn`).
+pub fn overflow_turned(cx: &mut App) {
+    if let Some(right) = cx.try_global::<TrayState>().and_then(|s| s.right.upgrade()) {
+        // (not an update of the island: a key pressed in the strip opens the panel from inside one)
+        cx.notify(right.entity_id());
+    }
+}
+
 /// The strip for the right island: the cells, the chevron (when the overflow panel holds something) and the thin separator after them.
 /// `None` when there is nothing to show (no source, the host off, no icon): the island is then what it was without a strip.
-pub fn strip_element(pal: Palette, cx: &App) -> Option<AnyElement> {
+/// `turn` is how far the chevron has turned over (see [`chevron_look`]).
+pub fn strip_element(pal: Palette, turn: f32, cx: &App) -> Option<AnyElement> {
     let st = cx.try_global::<TrayState>()?;
     if st.snap.is_none() || (st.lay.visible.is_empty() && !st.lay.chevron) {
         return None;
@@ -744,6 +761,7 @@ pub fn strip_element(pal: Palette, cx: &App) -> Option<AnyElement> {
     if st.lay.chevron {
         let chevron_hot = (dragging.is_none() && st.hover == Some(Source::Chevron)) || target == Some(DropTarget::Chevron);
         let chevron_cursor = st.kb.as_ref().is_some_and(|k| k.cursor == n);
+        let (chevron_icon, chevron_angle) = chevron_look(host::dock_edge(cx) == rf_win::dock::layout::DockEdge::Top, turn);
         let chevron = div()
             .id("tray-chevron")
             .absolute()
@@ -758,7 +776,7 @@ pub fn strip_element(pal: Palette, cx: &App) -> Option<AnyElement> {
             .cursor_pointer()
             .when(chevron_hot, |d| d.bg(if target == Some(DropTarget::Chevron) { drop_bg } else { hover_bg }))
             .when(pressed == Some(Source::Chevron), |d| d.bg(press_bg))
-            .child(Icon::new(if host::dock_edge(cx) == rf_win::dock::layout::DockEdge::Top { L::ChevronDown } else { L::ChevronUp }).size(px(14. * k)).text_color(pal.text_secondary().hsla()));
+            .child(Icon::new(chevron_icon).rotate(radians(chevron_angle)).size(px(14. * k)).text_color(pal.text_secondary().hsla()));
         let [hx, hy, hw, hh] = ts::hit_chevron_box(n);
         let hit = div().id(("tray-chevron-hit", n)).absolute().when(!vertical, |d| d.left(px(hx * k)).top(px(hy * k)).w(px(hw * k)).h(px(hh * k))).when(vertical, |d| d.top(px(hx * k)).left(px(hy * k)).h(px(hw * k)).w(px(hh * k))).cursor_pointer();
         row = row.child(chevron).child(wire(hit, Source::Chevron));
@@ -942,7 +960,7 @@ fn tip_anchor(src: Source, cx: &App) -> Option<super::tray_tip::Anchor> {
     let st = cx.try_global::<TrayState>()?;
     let rect = source_rect(src, cx)?;
     let (key, text) = match src {
-        Source::Chevron => (CHEVRON_KEY, crate::t!("Gizli simgeleri göster").to_string()),
+        Source::Chevron => (CHEVRON_KEY, if overflow_rect(cx).is_some() { crate::t!("Gizle") } else { crate::t!("Gizli simgeleri göster") }.to_string()),
         _ => {
             let icon = st.icons().get(st.icon_of(src)?)?;
             (icon.key, rules::clean(&icon.tip))
@@ -1404,6 +1422,17 @@ mod tests {
         let st = loaded(2560.0);
         assert!(st.lay.overflow.is_empty() && !st.lay.chevron, "the panel holds nothing: there is no chevron");
         assert_eq!(super::ts::ovf_grid(0, st.ovf).shown, 0);
+    }
+
+    #[test]
+    fn the_chevron_points_to_the_panel_and_back_to_the_dock_while_it_is_open() {
+        use super::{L, chevron_look};
+        use std::f32::consts::PI;
+        for (top, closed, open) in [(false, L::ChevronUp, L::ChevronDown), (true, L::ChevronDown, L::ChevronUp)] {
+            assert_eq!(chevron_look(top, 0.0), (closed, 0.0));
+            assert_eq!(chevron_look(top, 0.5), (closed, PI / 2.0));
+            assert_eq!(chevron_look(top, 1.0), (open, 0.0), "at rest it stands straight");
+        }
     }
 
     #[test]
