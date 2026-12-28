@@ -2377,6 +2377,8 @@ pub struct Settings {
     pub dock_maximized_backdrop: DockMaximizedBackdrop,
     /// Keep the chosen backdrop bar active even without a maximised window (still hidden in full screen and while tucked; issue 984).
     pub dock_backdrop_always: bool,
+    /// The look the one bar had when it was last turned off, so that turning it on again gives it back (`Off`: none yet, the merged glass).
+    pub dock_bar_before: DockMaximizedBackdrop,
     /// The three islands are drawn as one Dock: one continuous glass pill behind them while each island keeps its own settings,
     /// contents and behaviour (Settings › Dock › Dock style, "Tek ada"; issues 1864, 3385).
     pub dock_unified: bool,
@@ -3428,6 +3430,7 @@ impl Default for Settings {
             dock_reserve: true,
             dock_maximized_backdrop: DockMaximizedBackdrop::Off,
             dock_backdrop_always: false,
+            dock_bar_before: DockMaximizedBackdrop::Off,
             dock_unified: false,
             dock_backdrop_hide_maximized: false,
             dock_bar_app_theme: false,
@@ -4351,12 +4354,27 @@ impl Settings {
         self.windows_preview_icons.unwrap_or(self.windows_placeholder_icons)
     }
 
-    /// Toggles `dock_backdrop_always`; turning it on while `dock_maximized_backdrop` is `Off` automatically selects `MergeBar`
+    /// Toggles `dock_backdrop_always`; turning it on while `dock_maximized_backdrop` is `Off` automatically selects a look
     /// in the same write so the full-width bar activates immediately (issue 984).
     pub fn set_dock_backdrop_always(&mut self, on: bool) {
         self.dock_backdrop_always = on;
-        if on && !self.dock_maximized_backdrop.is_on() {
-            self.dock_maximized_backdrop = DockMaximizedBackdrop::MergeBar;
+        if on {
+            self.need_dock_bar();
+        }
+    }
+
+    /// The one bar needs a look: with none it gets the one it had before, or the merged glass.
+    pub fn need_dock_bar(&mut self) {
+        if !self.dock_maximized_backdrop.is_on() {
+            self.dock_maximized_backdrop = if self.dock_bar_before.is_on() { self.dock_bar_before } else { DockMaximizedBackdrop::MergeBar };
+        }
+    }
+
+    /// No bar any more, always or while a window is maximised. Its look is kept for the next time.
+    pub fn drop_dock_bar(&mut self) {
+        self.dock_backdrop_always = false;
+        if self.dock_maximized_backdrop.is_on() {
+            self.dock_bar_before = std::mem::replace(&mut self.dock_maximized_backdrop, DockMaximizedBackdrop::Off);
         }
     }
 
