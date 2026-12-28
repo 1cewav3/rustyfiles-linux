@@ -1949,8 +1949,17 @@ pub(super) fn poll_tones_now(cx: &mut App) {
     let Some(host) = cx.try_global::<Host>() else { return };
     let now = backdrop::now_ms();
     let mut changed = false;
-    for p in host.docks.iter().flat_map(|d| &d.placed) {
-        changed |= p.glass.borrow_mut().poll_tone(now);
+    for d in &host.docks {
+        // the islands of one dock settle on their tones together (issue 4994); another monitor's dock has its own
+        let measured: Vec<_> = d.placed.iter().map(|p| p.glass.borrow().measured()).collect();
+        let mut tones = super::tone::shared_tones(&measured.iter().flatten().copied().collect::<Vec<_>>()).into_iter();
+        for (p, m) in d.placed.iter().zip(&measured) {
+            let mut glass = p.glass.borrow_mut();
+            changed |= match m.and_then(|_| tones.next()) {
+                Some(light) => glass.take_tone(light, now),
+                None => glass.poll_tone(now),
+            };
+        }
     }
     if changed {
         crate::shell::cover::refresh_dock_windows(cx);
