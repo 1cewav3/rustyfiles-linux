@@ -1743,7 +1743,8 @@ pub(crate) fn inert_row(row: AnyElement) -> AnyElement {
             }
         })
         .child(div().opacity(0.55).child(row))
-        .child(div().absolute().top_0().left_0().size_full().occlude())
+        // (the wheel goes through it: the page stopped scrolling while the pointer was over such a row, issue 7480)
+        .child(div().absolute().top_0().left_0().size_full().block_mouse_except_scroll())
         .into_any_element()
 }
 

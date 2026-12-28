@@ -1637,8 +1637,9 @@ impl Workspace {
             .justify_center()
             .when(can_open, |d| {
                 let view = view.clone();
-                // (the press is the arrow's alone: it neither goes to the folder nor starts a drag of the pin)
-                d.occlude()
+                // (the press is the arrow's alone: it neither goes to the folder nor starts a drag of the pin; the wheel still scrolls
+                // the sidebar, issue 7480)
+                d.block_mouse_except_scroll()
                     .rounded(theme::RADIUS_SM)
                     .hover(move |s| s.bg(pressed))
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -1841,8 +1842,9 @@ impl Workspace {
                 .right(px(right + 6.))
                 .bottom_0()
                 .h(px(BAR_H))
-                // (the pointer on the bar is not on the row under it: that row lit up as hovered, seen in a test copy)
-                .occlude()
+                // (the pointer on the bar is not on the row under it: that row lit up as hovered, seen in a test copy; the wheel still
+                // scrolls the tree, issue 7480)
+                .block_mouse_except_scroll()
                 .child(probe)
                 .on_mouse_down(
                     MouseButton::Left,

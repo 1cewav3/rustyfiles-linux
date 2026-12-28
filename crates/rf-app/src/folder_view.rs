@@ -11847,7 +11847,8 @@ impl FolderView {
                 .right(px(right))
                 .bottom_0()
                 .h(px(BAR_H))
-                .occlude()
+                // (the wheel still scrolls the list with the pointer on the bar, issue 7480)
+                .block_mouse_except_scroll()
                 .child(probe)
                 .on_mouse_down(
                     MouseButton::Left,
@@ -14307,7 +14308,8 @@ impl FolderView {
                             .id(("recent-chk", i))
                             .size(px(16.))
                             .flex_shrink_0()
-                            .occlude()
+                            // (the wheel still scrolls the page with the pointer on the box, issue 7480)
+                            .block_mouse_except_scroll()
                             .flex()
                             .items_center()
                             .justify_center()
