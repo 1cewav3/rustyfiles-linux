@@ -104,6 +104,14 @@ impl Place {
     }
 }
 
+/// `folder` as the address bar will write it: with the folders' own names. A tab can stand in a short one (`C:\PROGRA~1` typed, or
+/// `%TEMP%` of a user with a long name), and the window that showed `C:\Program Files` was waited for as if it had not come. Only to
+/// compare: the window is given the folder as it is, which may be short because the whole path is too long for it. Asks the disk, only about
+/// a path with a `~`.
+fn as_shown(folder: &Path) -> String {
+    crate::wide::long_names(&[folder.to_path_buf()]).remove(0).display().to_string()
+}
+
 /// The text of another program's control; `None` when the program does not answer.
 fn text(h: HWND) -> Option<String> {
     let mut buf = vec![0u16; 2048];
@@ -418,7 +426,7 @@ fn modifiers_down() -> bool {
 /// (a slow drive keeps it busy for long; closed meanwhile it has no box any more), and then [`ARRIVE`]. An answer alone does not mean that
 /// it is there: it answers while it waits for a server.
 fn arrive(dialog: HWND, address: HWND, folder: &Path, before: &Place) -> bool {
-    let folder = folder.display().to_string();
+    let folder = as_shown(folder);
     let mut answered: Option<Instant> = None;
     while unsafe { IsWindow(Some(address)) }.as_bool() {
         if unsafe { SendMessageTimeoutW(address, WM_NULL, WPARAM(0), LPARAM(0), SMTO_ABORTIFHUNG, 1000, None) }.0 != 0 {
@@ -484,7 +492,8 @@ pub fn go_here(dialog: isize, folder: &Path) -> Went {
     if !unsafe { IsWindowEnabled(dialog) }.as_bool() {
         return Went::Busy;
     }
-    let is_there = |place: &Place| place.is(&folder.display().to_string()) == Some(true);
+    let shown = as_shown(folder);
+    let is_there = |place: &Place| place.is(&shown) == Some(true);
     let mut before = Place::of(dialog);
     if is_there(&before) {
         return Went::There;
@@ -624,6 +633,18 @@ mod tests {
         assert!(!at(1, "Address: Documents").came_to(r"C:\Users\me\Documents", &before), "a name, and the same list");
         assert_eq!(at(1, r"Address: C:\Work").is(r"C:\Work"), Some(true));
         assert_eq!(at(1, "Address: Documents").is(r"C:\Users\me\Documents"), None);
+    }
+
+    #[test]
+    fn a_window_is_there_also_when_the_tab_has_a_short_path() {
+        assert_eq!(as_shown(Path::new(r"C:\Work\2026")), r"C:\Work\2026");
+        assert_eq!(as_shown(Path::new(r"C:\no such~1\folder")), r"C:\no such~1\folder", "not on the disk: as it is");
+        // (a drive can be without short names: then there is nothing to try)
+        let short = Path::new(r"C:\PROGRA~1");
+        if short.is_dir() {
+            let at = Place { list: Some(1), bar: r"Address: C:\Program Files".into() };
+            assert_eq!(at.is(&as_shown(short)), Some(true));
+        }
     }
 
     #[test]
