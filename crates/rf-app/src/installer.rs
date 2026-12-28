@@ -216,6 +216,9 @@ fn any_important(releases: &[(String, String)], current: &str, target: &str) -> 
 /// The waiting version whose release notes were already read by [`learn_importance`].
 static IMPORTANCE_LEARNED: Mutex<Option<String>> = Mutex::new(None);
 
+/// Most bytes read from the GitHub releases JSON in [`learn_importance`] (matches `addons.rs`).
+const RELEASES_MAX: u64 = 8 << 20;
+
 /// Reads the latest releases' notes from GitHub and remembers whether the update to `target` is an important one. One request, only
 /// when an update was downloaded; on any failure the update is an ordinary one. Blocking. The same waiting version is asked about
 /// once. Every check used to spend one more GitHub call on notes it had already read (issue 3701).
@@ -223,7 +226,12 @@ fn learn_importance(target: &str) {
     if IMPORTANCE_LEARNED.lock().unwrap_or_else(|p| p.into_inner()).as_deref() == Some(target) {
         return;
     }
-    let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(8))).http_status_as_error(false).build().into();
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .https_only(true)
+        .timeout_global(Some(Duration::from_secs(8)))
+        .http_status_as_error(false)
+        .build()
+        .into();
     let api = REPO.replace("https://github.com/", "https://api.github.com/repos/") + "/releases?per_page=15";
     let answer = agent
         .get(api)
@@ -232,8 +240,13 @@ fn learn_importance(target: &str) {
         .call()
         .ok()
         .filter(|r| r.status() == 200)
-        .and_then(|mut r| r.body_mut().read_to_string().ok())
-        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+        .and_then(|r| {
+            use std::io::Read as _;
+            let mut v = Vec::new();
+            r.into_body().into_reader().take(RELEASES_MAX + 1).read_to_end(&mut v).ok()?;
+            (v.len() as u64 <= RELEASES_MAX).then_some(v)
+        })
+        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
         .and_then(|v| v.as_array().cloned());
     let learned = answer.is_some();
     let releases: Vec<(String, String)> = answer
