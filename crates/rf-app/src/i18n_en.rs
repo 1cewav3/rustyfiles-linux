@@ -3802,6 +3802,7 @@ pub const EN: &[(&str, &str)] = &[
     ("FTP listeleme: {error}", "FTP listing: {error}"),
     ("FTP yükleme: {error}", "FTP upload: {error}"),
     ("Yükleme tamamlanamadı. Bir bağlantı atlandı ({path})", "Upload incomplete. A link was skipped ({path})"),
+    ("Yükleme sırasında {path} değişti. Bu bilgisayardaki dosyalar silinmedi.", "{path} changed during upload. The files on this PC were kept."),
     ("Yükleme tamamlanamadı. {count} bağlantı atlandı, ilki {path}", "Upload incomplete. Skipped {count} links, starting with {path}"),
     ("git config çıktısı anlaşılamadı", "couldn't understand the output of git config"),
     ("Depo ayarlarındaki bir süzgeç güvenle kapatılamıyor: {name}", "A filter in the repository settings can't be switched off safely: {name}"),
