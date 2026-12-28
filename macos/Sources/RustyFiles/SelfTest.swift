@@ -1080,7 +1080,71 @@ enum SelfTest {
     /// 13. links are checked as links: a folder holding a link to nothing arrives whole on an
     /// APFS image, so its move removes the source, and a copy of it back passes Check copies.
     private static func links(_ root: URL, then done: @escaping () -> Void) {
-        archiveLinks(root) { diskLinks(root, then: done) }
+        archiveLinks(root) { diskLinks(root) { quitting(root, then: done) } }
+    }
+
+    /// 13c. quitting during a copy asks, and waits until what is half copied is gone.
+    private static func quitting(_ root: URL, then done: @escaping () -> Void) {
+        let fm = FileManager.default
+        let big = root.appendingPathComponent("quit.bin"), to = root.appendingPathComponent("quit"), there = to.appendingPathComponent("quit.bin")
+        try? Data(repeating: 7, count: 30_000_000).write(to: big)
+        try? fm.createDirectory(at: to, withIntermediateDirectories: true)
+        func until(_ seconds: Double, _ ready: () -> Bool) async {
+            let end = Date().addingTimeInterval(seconds)
+            while !ready(), Date() < end { try? await Task.sleep(for: .milliseconds(50)) }
+        }
+        Task { @MainActor in
+            let limit = AppSettings.copyLimit
+            AppSettings.copyLimit = 5
+            let copy = Transfer(.copy, [big], into: to)
+            copy.start(window: nil) { _ in }
+            AppSettings.copyLimit = limit
+            await until(5) { fm.fileExists(atPath: there.path) }
+            var titles: [String] = [], went: Bool?
+            @MainActor func quit(_ answer: Bool) async {
+                (titles, went) = ([], nil)
+                Quit.answer = { titles = $0; return answer }
+                Quit.stopWork { went = $0 }
+                await until(8) { went != nil }
+                Quit.answer = nil
+            }
+            await quit(false)
+            check(went == false && titles.count == 1 && titles[0].contains("quit.bin") && !copy.cancelled, "quitting asks about the copy, and Keep going lets it go on (\(titles))")
+            await quit(true)
+            check(went == true && copy.cancelled && RunningWork.current.isEmpty && !fm.fileExists(atPath: there.path) && fm.fileExists(atPath: big.path),
+                  "Stop and Quit waits until the half copied item is gone")
+            // a Replace is written under a hidden name, and the old item keeps its own until the end
+            func inside() -> [String] { ((try? fm.contentsOfDirectory(atPath: to.path)) ?? []).sorted() }
+            fm.createFile(atPath: there.path, contents: Data("old".utf8))
+            AppSettings.copyLimit = 5
+            ConflictDialog.answer = .replace
+            Transfer(.copy, [big], into: to).start(window: nil) { _ in }
+            AppSettings.copyLimit = limit
+            await until(5) { inside().count == 2 }
+            ConflictDialog.answer = nil
+            let during = inside()
+            await quit(true)
+            check(during.count == 2 && during[0].hasSuffix(".rustyfiles.part") && went == true && RunningWork.current.isEmpty
+                  && inside() == ["quit.bin"] && (try? String(contentsOf: there, encoding: .utf8)) == "old",
+                  "Stop and Quit during a Replace removes the hidden copy, and the old file stays (\(during), \(inside()))")
+            let stuck = RunningWork("stuck") {}, patience = Quit.patience
+            Quit.patience = 0.5
+            await quit(true)
+            check(went == true && !RunningWork.current.isEmpty, "a copy that does not end keeps the app open for a moment only")
+            Quit.answer = { _ in false }
+            let asks = AppDelegate.shared.applicationShouldTerminate(NSApp)
+            // (its question is answered with "Keep going")
+            try? await Task.sleep(for: .milliseconds(300))
+            Quit.settled = true
+            check(asks == .terminateLater && AppDelegate.shared.applicationShouldTerminate(NSApp) == .terminateNow, "a restart for an update that was agreed to is not asked about again")
+            Quit.settled = false
+            Quit.answer = nil
+            Quit.patience = patience
+            stuck.end()
+            await quit(false)
+            check(went == true && titles.isEmpty, "with nothing running, quitting asks nothing")
+            done()
+        }
     }
 
     private static func diskLinks(_ root: URL, then done: @escaping () -> Void) {
