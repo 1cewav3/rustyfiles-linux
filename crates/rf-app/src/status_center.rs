@@ -2391,12 +2391,49 @@ pub fn compress_level(cx: &mut App, sources: Vec<std::path::PathBuf>, dest: std:
     }, Some(Box::new(move |_, cx: &mut App| reread(cx))));
 }
 
-/// Pictures written in another format next to their originals (the converter). Nothing is replaced: a name that is taken gets a
-/// number. The files run a few at a time; one that cannot be read is named when the work ends, and the others are still made.
+/// The pictures right in `folders` that are to be converted to `format` (issue 1151), by name. Not those in folders below, not hidden
+/// ones, and not those already in that format: they would only be the same pictures again.
+fn pictures_in(folders: &[std::path::PathBuf], format: rf_convert::PictureFormat) -> std::io::Result<Vec<std::path::PathBuf>> {
+    let mut found = Vec::new();
+    for folder in folders {
+        let from = found.len();
+        for entry in std::fs::read_dir(folder)? {
+            let entry = entry?;
+            let path = entry.path();
+            let ext = rf_convert::ext_of(&path);
+            if rf_convert::is_picture(&ext) && rf_convert::PictureFormat::of_ext(&ext) != Some(format) && !is_hidden(&entry) && path.is_file() {
+                found.push(path);
+            }
+        }
+        found[from..].sort();
+    }
+    Ok(found)
+}
+
+/// Whether the system hides this entry: a name with a dot in front on Linux and the Mac (where Windows' "._" companions of
+/// pictures are such names too), the attribute on Windows.
+fn is_hidden(entry: &std::fs::DirEntry) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        entry.metadata().is_ok_and(|m| m.file_attributes() & rf_core::attrs::HIDDEN != 0)
+    }
+    #[cfg(not(windows))]
+    entry.file_name().to_string_lossy().starts_with('.')
+}
+
+/// Pictures written in another format next to their originals (the converter); of folders, the pictures in them. Nothing is replaced:
+/// a name that is taken gets a number. The files run a few at a time; one that cannot be read is named when the work ends, and the
+/// others are still made.
 pub fn convert_pictures(cx: &mut App, sources: Vec<std::path::PathBuf>, format: rf_convert::PictureFormat, options: rf_convert::PictureOptions) {
     let title = format!("{} {} → {}", t!("Dönüştürülüyor:"), named(&sources), format.label());
     let (reread, noted) = reread_after();
     start_with(cx, title, move |t| {
+        let mut sources = sources;
+        if sources.iter().all(|p| p.is_dir()) {
+            sources = pictures_in(&sources, format)?;
+            anyhow::ensure!(!sources.is_empty(), "{}", t!("Burada {format} biçimine dönüştürülecek resim yok").replace("{format}", format.label()));
+        }
         noted.note_made(&sources.iter().filter_map(|p| p.parent().map(|d| d.to_path_buf())).collect::<Vec<_>>());
         let progress = |done: u32, total: u32, name: &str| (t.on_progress)(total, done, Some(name.to_string()));
         let convert = |source: &std::path::Path| crate::convert_cli::menu_picture(source, format, &options);
@@ -3169,6 +3206,31 @@ fn fmt_duration_with(secs: f32, (sec, min, hour): (&str, &str, &str)) -> String 
 
 #[cfg(test)]
 mod tests {
+    /// Issue 1151: of a folder, the pictures right in it are converted, less those already in the format.
+    #[test]
+    fn the_pictures_right_in_a_folder_are_found() {
+        use rf_convert::PictureFormat as F;
+        let root = std::env::temp_dir().join(format!("rf-pictures-in-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (a, b, empty) = (root.join("a"), root.join("b"), root.join("empty"));
+        for d in [&a.join("below"), &a.join("folder.png"), &b, &empty] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        for f in ["2.PNG", "1.jpg", "3.jpeg", "notes.txt", "below/4.png"] {
+            std::fs::write(a.join(f), b"x").unwrap();
+        }
+        std::fs::write(b.join("0.heic"), b"x").unwrap();
+        std::fs::write(b.join(".hidden.png"), b"x").unwrap();
+        #[cfg(windows)]
+        assert!(std::process::Command::new("attrib").arg("+h").arg(b.join(".hidden.png")).status().unwrap().success());
+        let found = |dirs: &[&std::path::PathBuf], f| super::pictures_in(&dirs.iter().map(|d| d.to_path_buf()).collect::<Vec<_>>(), f).unwrap();
+        assert_eq!(found(&[&a, &b], F::Webp), [a.join("1.jpg"), a.join("2.PNG"), a.join("3.jpeg"), b.join("0.heic")]);
+        assert_eq!(found(&[&a], F::Jpeg), [a.join("2.PNG")], "a JPEG is not made a JPEG again");
+        assert!(found(&[&empty], F::Png).is_empty());
+        assert!(super::pictures_in(&[root.join("gone")], F::Png).is_err());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     #[cfg(windows)]
     #[test]
     fn a_drive_and_a_share_are_told_from_what_is_in_them() {

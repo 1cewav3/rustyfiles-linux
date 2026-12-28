@@ -648,6 +648,8 @@ pub const EN: &[(&str, &str)] = &[
     ("Sıkıştır", "Compress"),
     ("Dönüştür", "Convert"),
     ("Dönüştürülüyor:", "Converting:"),
+    ("Resimleri dönüştür", "Convert pictures"),
+    ("Burada {format} biçimine dönüştürülecek resim yok", "There are no pictures here to convert to {format}"),
     ("Tarayıcıda aç", "Open in browser"),
     ("Tarayıcı uzantısı", "Browser extension"),
     ("Tarayıcının indirmelerini hyperdownload'a verir. Henüz mağazalarda değil, elle yüklenir: tarayıcınızın düğmesine basın (klasör hazırlanır, yolu panoya kopyalanır, tarayıcı açılır). Tarayıcıda adres çubuğuna chrome://extensions yazın (Edge: edge://extensions, Brave: brave://extensions), Geliştirici modunu açın, \"Paketlenmemiş öğe yükle\"ye basın ve klasör kutusuna yolu yapıştırın.", "Hands the browser's downloads to hyperdownload. It is not in the stores yet and is loaded by hand: press your browser's button (the folder is put ready, its path is copied to the clipboard, the browser opens). In the browser type chrome://extensions into the address bar (Edge: edge://extensions, Brave: brave://extensions), switch on Developer mode, press \"Load unpacked\" and paste the path into the folder box."),
