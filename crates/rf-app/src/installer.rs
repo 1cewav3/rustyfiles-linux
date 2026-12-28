@@ -412,11 +412,18 @@ fn nightly_feed<E: std::fmt::Display>(releases: Result<VelopackAssetFeed, E>, ni
     Ok(feed)
 }
 
+/// One public file of a release (the feed or a manifest). Velopack's default is no time limit, and a server that never
+/// finishes its answer would keep the check's thread for good.
+fn read_public(url: &str) -> Result<String, velopack::Error> {
+    let options = velopack::HttpOptions { Headers: vec![], TimeoutMilliseconds: CHECK_TIMEOUT.as_millis() as u64 };
+    download_url_as_string(url, Some(&options))
+}
+
 impl UpdateSource for ChannelSource {
     fn get_release_feed(&self, channel: &str, app: &velopack::bundle::Manifest, _staged_user_id: &str) -> Result<VelopackAssetFeed, velopack::Error> {
         let read = |repo| {
-            let tags = release_tags(repo, self.channel, github_releases(repo, 10, CHECK_TIMEOUT), |url| download_url_as_string(url, None))?;
-            release_feed(repo, channel, &app.version.to_string(), tags, |url| download_url_as_string(url, None))
+            let tags = release_tags(repo, self.channel, github_releases(repo, 10, CHECK_TIMEOUT), |url| read_public(url))?;
+            release_feed(repo, channel, &app.version.to_string(), tags, |url| read_public(url))
         };
         let releases = read(REPO);
         if self.channel == crate::settings::UpdateChannel::Nightly {
@@ -509,7 +516,8 @@ fn release_tags(
     };
     let mut accepted = Vec::new();
     for tag in tags {
-        let version = release_version(&tag).ok_or_else(unreadable_feed)?;
+        // a release that is not a version of the program (a tag for something else) must not stop the updates
+        let Some(version) = release_version(&tag) else { continue };
         if channel.accepts(version) && !older_than_this(version) {
             accepted.push(tag);
         }
@@ -1309,7 +1317,7 @@ mod tests {
         assert_eq!(release_tags(REPO, Stable, Ok(releases.clone()), no_atom).unwrap(), ["v1.3.5"]);
         assert_eq!(release_tags(REPO, Canary, Ok(releases), no_atom).unwrap(), ["v1.3.5", "v1.3.6-beta.1"]);
         let invalid = vec![serde_json::json!({"tag_name":"v1.3.5.extra"})];
-        assert!(release_tags(REPO, Stable, Ok(invalid), no_atom).is_err());
+        assert!(release_tags(REPO, Stable, Ok(invalid), no_atom).unwrap().is_empty());
     }
 
     #[test]
