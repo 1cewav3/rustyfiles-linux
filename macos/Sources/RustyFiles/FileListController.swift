@@ -987,6 +987,9 @@ final class FileListController: NSObject, NSTableViewDataSource, NSTableViewDele
         let same = self.url == url
         // another folder: a rename left open here is over (its cell is reset when reused)
         if !same { renaming = nil }
+        // the same folder with other rows (a copy into it ended, say): the name typed so far goes to its own file,
+        // before another one takes that row. (In an archive a rename goes by the member's name, not the row.)
+        if self.archive == nil { endRename(commit: true) }
         displayedFolder = folder
         self.url = url
         self.archive = archive
@@ -1132,6 +1135,8 @@ final class FileListController: NSObject, NSTableViewDataSource, NSTableViewDele
 
     private func rearrange() {
         guard let folder else { return }
+        // the rows change places: the name typed so far goes to its own file first
+        endRename(commit: true)
         // by item, not name: two search results can share a name (#1975)
         let keep = folder.itemsAt(rows: selectedRows.map { UInt32($0) })
         arrange(folder)
