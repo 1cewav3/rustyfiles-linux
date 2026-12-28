@@ -939,6 +939,8 @@ impl SidebarTree {
     fn slide_bar_to(&mut self, left: f32, track: f32, cx: &mut Context<Self>) {
         let width = self.tree_w.get();
         let most = sideways_most(self.deepest.1, width);
+        // (right to left the tree begins at the track's right end)
+        let left = if gpui::layout_rtl() { track * (1.0 - bar_thumb(0.0, most, width).1) - left } else { left };
         let to = bar_slide(left, track, most, width);
         if (to - self.slide.to).abs() > 0.01 || self.slide.since.is_some() {
             self.slide = Slide { from: to, to, since: None };
@@ -1610,6 +1612,8 @@ impl Workspace {
         let view = self.side_tree.view.clone()?;
         let (x, most, width) = view.read(cx).sideways_state()?;
         let (start, share) = bar_thumb(x, most, width);
+        // (an offset of its own keeps its side right to left: the bar stands as the tree does, from the right)
+        let start = if gpui::layout_rtl() { 1.0 - share - start } else { start };
         let (track, grab) = (self.side_tree.bar_track.clone(), self.side_tree.bar_grab.clone());
         let probe = canvas(
             {
