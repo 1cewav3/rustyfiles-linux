@@ -4596,6 +4596,17 @@ pub mod look {
             pub height: u32,
         }
 
+        /// Why a JPEG XL picture cannot be shown.
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        pub enum JxlProblem {
+            /// Windows has no JPEG XL codec that works: it comes from the Microsoft Store.
+            NoCodec,
+            /// Not a JPEG XL picture, a damaged one, or a file that cannot be opened.
+            Unreadable,
+        }
+        /// Windows' codec reads these there; nothing here does.
+        pub fn decode_jxl(_path: &Path, _max_side: u32) -> Result<Bgra, JxlProblem> { Err(JxlProblem::Unreadable) }
+
         pub fn is_raw(_ext: &str) -> bool { false }
         pub fn decode_raw_preview(_path: &Path, _max_side: u32) -> Option<Decoded> { None }
         pub fn dimensions(_path: &Path) -> Option<(u32, u32)> { None }
