@@ -516,27 +516,67 @@ pub fn delete(paths: &[PathBuf], permanent: bool) -> anyhow::Result<bool> {
     delete_through_engine(paths, permanent, flags, quiet_tracker())
 }
 
+/// A path can disappear between selecting it and building the shell's queue. Returning on the
+/// first error loses both the items already queued and every item after it.
+fn delete_batch(
+    paths: &[PathBuf], tracker: &Tracker, life: &Life,
+    mut queue: impl FnMut(&Path) -> anyhow::Result<()>,
+    perform: impl FnOnce() -> anyhow::Result<bool>,
+) -> anyhow::Result<bool> {
+    let mut queued = false;
+    let mut failed = None;
+    for p in paths {
+        if stopped_while_preparing(tracker, life) {
+            return Ok(false);
+        }
+        match queue(p) {
+            Ok(()) => queued = true,
+            Err(e) if e.downcast_ref::<windows::core::Error>().is_some_and(|e| declined(e.code()) || e.code() == E_ABORT) => return Ok(false),
+            // Only a missing disk item is already done. A phone's parsing name is no file path.
+            Err(_) if p.is_absolute() && exact(p).symlink_metadata().is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) => {}
+            Err(e) => {
+                failed.get_or_insert_with(|| e.context(p.display().to_string()));
+            }
+        }
+        life.beat();
+    }
+    if stopped_while_preparing(tracker, life) || (queued && !perform()?) {
+        return Ok(false);
+    }
+    failed.map_or(Ok(true), Err)
+}
+
 /// The engine part of every delete. With no shell: a permanent delete is our own parallel delete alone (what it cannot remove is an
 /// error that says so), the Recycle Bin is refused.
 fn delete_through_engine(paths: &[PathBuf], permanent: bool, flags: u32, tracker: Arc<Tracker>) -> anyhow::Result<bool> {
     // An item named like a device (`nul`) or with a dot or a space at its end is removed here by its `\\?\` name: neither the engine
     // nor a plain file call reaches it ([`device_named`], [`exact`]). Only for a permanent delete: the engine cannot recycle it.
-    let rest: Vec<PathBuf>;
-    let paths = if permanent && paths.iter().any(|p| look_alike(p)) {
+    if permanent && paths.iter().any(|p| look_alike(p)) {
+        let mut failed = None;
         for p in paths.iter().filter(|p| look_alike(p)) {
-            remove_exactly(p)?;
+            if tracker.stopped() {
+                return Ok(false);
+            }
+            if let Err(e) = remove_exactly(p) {
+                if e.kind() != std::io::ErrorKind::NotFound {
+                    failed.get_or_insert_with(|| anyhow::Error::from(e).context(p.display().to_string()));
+                }
+                continue;
+            }
             if let Some(dir) = p.parent() {
                 crate::shell::notify_updated(dir);
             }
         }
-        rest = paths.iter().filter(|p| !look_alike(p)).cloned().collect();
-        if rest.is_empty() {
-            return Ok(true);
+        let rest: Vec<_> = paths.iter().filter(|p| !look_alike(p)).cloned().collect();
+        if !rest.is_empty() && !delete_regular(&rest, permanent, flags, tracker)? {
+            return Ok(false);
         }
-        &rest[..]
-    } else {
-        paths
-    };
+        return failed.map_or(Ok(true), Err);
+    }
+    delete_regular(paths, permanent, flags, tracker)
+}
+
+fn delete_regular(paths: &[PathBuf], permanent: bool, flags: u32, tracker: Arc<Tracker>) -> anyhow::Result<bool> {
     let op_kind = if permanent { Op::PermanentDelete } else { Op::RecycleDelete };
     if guard::plan(op_kind, guard::shell_present()) == Plan::Own {
         let threads = crate::fastdelete::threads_for(paths);
@@ -552,14 +592,10 @@ fn delete_through_engine(paths: &[PathBuf], permanent: bool, flags: u32, tracker
         let paths = paths.to_vec();
         engine(op_kind, move |life| {
             let op = new_op(flags)?;
-            for p in &paths {
-                if stopped_while_preparing(&tracker, &life) {
-                    return Ok(false);
-                }
-                unsafe { op.DeleteItem(&item(p)?, None)? };
-                life.beat();
-            }
-            perform_tracked(&op, tracker, life)
+            delete_batch(&paths, &tracker, &life,
+                |p| unsafe { op.DeleteItem(&item(p)?, None).map_err(Into::into) },
+                || perform_tracked(&op, tracker.clone(), life.clone()),
+            )
         })
     };
     // (to the Recycle Bin: what the bin will not take is asked about, never deleted for good on the app's own "yes", issue 3806)
@@ -1306,6 +1342,77 @@ mod tests {
             let _ = std::process::Command::new("cmd").args(["/C", "rmdir"]).arg(&link).output();
         }
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn delete_batch_keeps_both_neighbors_of_a_missing_item() {
+        let d = scratch("delete-batch");
+        let paths = [d.join("first"), d.join("gone/file"), d.join("last")];
+        std::fs::write(&paths[0], b"a").unwrap();
+        std::fs::create_dir(&paths[2]).unwrap();
+        let mut queued = Vec::new();
+        let mut ran = false;
+        let done = delete_batch(&paths, &quiet_tracker(), &Life::new(), |p| {
+            std::fs::symlink_metadata(p)?;
+            queued.push(p.to_owned());
+            Ok(())
+        }, || { ran = true; Ok(true) });
+        assert!(done.unwrap() && ran);
+        assert_eq!(queued, [paths[0].clone(), paths[2].clone()]);
+        assert!(delete_batch(&paths[1..2], &quiet_tracker(), &Life::new(), |_| anyhow::bail!("gone"),
+            || panic!("an empty queue must not run")).unwrap());
+
+        let denied = d.join("denied");
+        std::fs::write(&denied, b"b").unwrap();
+        let paths = [paths[0].clone(), denied, paths[2].clone()];
+        let mut seen = Vec::new();
+        let mut ran = false;
+        let err = delete_batch(&paths, &quiet_tracker(), &Life::new(), |p| {
+            if p == paths[1] { anyhow::bail!("access denied"); }
+            seen.push(p.to_owned());
+            Ok(())
+        }, || { ran = true; Ok(true) }).unwrap_err();
+        assert!(ran && format!("{err:#}").contains("access denied"));
+        assert_eq!(seen, [paths[0].clone(), paths[2].clone()]);
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn delete_batch_stops_on_cancel_even_with_items_queued() {
+        let paths = [PathBuf::from("first"), PathBuf::from("second")];
+        let t = quiet_tracker();
+        let done = delete_batch(&paths, &t, &Life::new(), |p| {
+            assert_eq!(p, paths[0]);
+            t.cancel.store(true, Ordering::Relaxed);
+            Ok(())
+        }, || panic!("cancelled"));
+        assert!(!done.unwrap());
+    }
+
+    #[test]
+    fn delete_batch_skips_a_missing_exact_name_and_keeps_its_neighbor() {
+        let d = scratch("missing-dot");
+        let keep = d.join("notes");
+        let remove = d.join("other");
+        std::fs::write(&keep, b"keep").unwrap();
+        std::fs::write(&remove, b"other").unwrap();
+        guard::with_no_shell(|| {
+            assert!(delete_tracked(&[d.join("notes."), remove.clone()], true, quiet_tracker()).unwrap());
+        });
+        assert!(!remove.exists() && keep.exists());
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    #[ignore] // needs the Windows shell
+    fn the_shell_deletes_both_sides_of_a_missing_path() {
+        let d = scratch("missing-between");
+        let paths = [d.join("first.txt"), d.join("gone/file.txt"), d.join("last")];
+        std::fs::write(&paths[0], b"a").unwrap();
+        std::fs::create_dir(&paths[2]).unwrap();
+        assert!(guard::shell_present());
+        assert!(delete_tracked(&paths, true, quiet_tracker()).unwrap());
+        std::fs::remove_dir(d).unwrap();
     }
 
     /// Issue 3622: a quiet pass the engine aborted over an item that needs administrator rights (or one in use) is not final: the
