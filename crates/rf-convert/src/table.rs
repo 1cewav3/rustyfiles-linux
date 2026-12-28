@@ -410,15 +410,24 @@ pub fn parse_csv(bytes: &[u8], forced: Option<char>) -> Result<Vec<Vec<Cell>>> {
     }
     let sep = sep.unwrap_or_else(|| guess_separator(text));
     let comma_decimal = sep == ';';
-    let mut rows: Vec<Vec<Cell>> = Vec::new();
-    for fields in split_csv(text, sep) {
-        rows.push(fields.iter().map(|(f, quoted)| if *quoted { quoted_cell(f) } else { Cell::infer(f, comma_decimal) }).collect());
-    }
+    let records = split_csv(text, sep);
+    // `1.234` in a `;` file is 1234 where the comma is the decimal mark, and Excel would get a thousandth of it. It is a number only
+    // when the file shows that its decimal mark is the point (`2.5`); else it stays the text it is, as `1.234,56` does.
+    let decimals = |mark: char| records.iter().flatten().any(|(f, quoted)| !*quoted && f.contains(mark) && !is_grouped(f) && Cell::infer(f, true).is_number());
+    let grouped_is_text = comma_decimal && (decimals(',') || !decimals('.'));
+    let cell = |f: &str| if grouped_is_text && is_grouped(f) { Cell::Text(f.to_string()) } else { Cell::infer(f, comma_decimal) };
+    let mut rows: Vec<Vec<Cell>> = records.into_iter().map(|r| r.iter().map(|(f, quoted)| if *quoted { quoted_cell(f) } else { cell(f) }).collect()).collect();
     // (the blank lines at the end are no rows)
     while rows.last().is_some_and(|r| r.iter().all(Cell::is_empty)) {
         rows.pop();
     }
     Ok(rows)
+}
+
+/// Can the point of `f` be a thousands mark? One to three digits, no zero first, and three after it: `1.234`, `-12.500`.
+fn is_grouped(f: &str) -> bool {
+    let digits = |x: &str| x.bytes().all(|c| c.is_ascii_digit());
+    f.strip_prefix('-').unwrap_or(f).split_once('.').is_some_and(|(w, g)| (1..=3).contains(&w.len()) && !w.starts_with('0') && g.len() == 3 && digits(w) && digits(g))
 }
 
 /// A quoted field is text: `"007"`, `"2024-05-01"` were quoted by someone who meant text; an empty `""` stays empty.
@@ -798,6 +807,20 @@ mod tests {
         assert!(table_targets(["md"]).is_empty(), "Markdown is a text file here");
         assert!(table_targets([]).is_empty());
         assert_eq!(TableFormat::of_target_name("md"), Some(Markdown));
+    }
+
+    #[test]
+    fn a_thousands_point_in_a_semicolon_file_is_no_decimal_point() {
+        let row = |csv: &str| parse_csv(csv.as_bytes(), None).unwrap()[1].clone();
+        let t = |s: &str| Cell::Text(s.into());
+        // (the comma is the decimal mark, or nothing tells which one it is)
+        assert_eq!(row("Item;Pieces;Price\nScrew;1.234;0,05\n")[1..], [t("1.234"), Cell::Number(0.05)]);
+        assert_eq!(row("Item;Pieces;Change\nNut;12.500;-1.234\n")[1..], [t("12.500"), t("-1.234")]);
+        assert_eq!(row("Item;Version;Pieces;Price\nNut;2.5;1.234;0,05\n")[2], t("1.234"), "one point elsewhere does not outweigh a decimal comma");
+        // (the point is)
+        assert_eq!(row("x;y\n1.234;2.5\n"), [Cell::Number(1.234), Cell::Number(2.5)]);
+        assert_eq!(row("x;y\n1.234;0.125\n"), [Cell::Number(1.234), Cell::Number(0.125)]);
+        assert_eq!(row("x,y\n1.234,2\n"), [Cell::Number(1.234), Cell::Int(2)], "with commas between the fields the point is always the decimal mark");
     }
 
     #[test]
