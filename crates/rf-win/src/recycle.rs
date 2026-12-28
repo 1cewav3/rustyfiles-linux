@@ -534,13 +534,14 @@ pub fn delete_verified(keys: &[String]) -> rf_core::recycle_bin::DeleteReport {
 pub fn empty(confirm: bool) -> anyhow::Result<()> {
     let work = BinWork::wait();
     if confirm {
+        // The user can say No, or another item can arrive while Windows asks.
         drop(work);
+        return empty_locked(true);
     }
-    empty_locked(confirm)?;
-    // The Dock, sidebar and desktop only get a Result. Windows can return success
-    // with items still in the bin (issue 5160).
+    empty_locked(false)?;
+    // The sidebar and desktop already asked. Windows can return success with items left (issue 5160).
     let left = checked_count()?;
-    anyhow::ensure!(left == 0, "{left} item(s) left in the Recycle Bin");
+    anyhow::ensure!(left == 0, crate::tr::tr("Geri Dönüşüm Kutusu'nda {count} öğe kaldı").replace("{count}", &left.to_string()));
     Ok(())
 }
 
@@ -565,7 +566,9 @@ fn checked_count() -> anyhow::Result<u64> {
 }
 
 fn check_empty_storage(dirs: &[PathBuf], complete: bool) -> anyhow::Result<()> {
-    anyhow::ensure!(complete, crate::tr::tr("Geri Dönüşüm Kutusu'nun tamamı okunamadı"));
+    if !complete {
+        log::warn!("recycle bin: some drives could not be checked after Windows reported an empty bin");
+    }
     let left = keys_of_dirs(dirs)?.len();
     if left != 0 {
         log::warn!("recycle bin: Windows counts zero but {left} item(s) remain on disk");
@@ -1443,11 +1446,12 @@ mod tests {
         let dirs = std::slice::from_ref(&dir);
         std::fs::write(dir.join("$IAAAAAA"), b"info").unwrap();
         assert!(check_empty_storage(dirs, true).is_ok());
-        assert!(check_empty_storage(dirs, false).is_err());
+        assert!(check_empty_storage(dirs, false).is_ok(), "an unreadable drive alone does not mean emptying failed");
         let folder = dir.join("$RBBBBBB");
         std::fs::create_dir(&folder).unwrap();
         std::fs::write(folder.join("file"), b"kept").unwrap();
         assert!(check_empty_storage(dirs, true).is_err());
+        assert!(check_empty_storage(dirs, false).is_err(), "still check the drives we could read");
         assert_eq!(std::fs::read(folder.join("file")).unwrap(), b"kept");
         std::fs::remove_dir_all(&dir).unwrap();
         assert!(check_empty_storage(dirs, true).is_err());
