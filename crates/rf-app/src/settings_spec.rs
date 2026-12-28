@@ -319,6 +319,7 @@ pub(crate) const PLACEMENT: &[Place] = {
     p("address_slashes", Some(AppearanceBars), Top),
     p("drive_menu_on_path_click", Some(AppearanceBars), Top),
     p("bookmarks_bar", Some(AppearanceBars), Top),
+    p("bookmarks_bar_in_dialogs", Some(AppearanceBars), Child),
     p("bookmarks_live_drag", Some(AppearanceBars), Child),
     p("bookmarks_bar_tab_height", Some(AppearanceBars), State),
     // 1.2 appearance/sidebar
@@ -1319,6 +1320,7 @@ pub(crate) const LABELS: &[(&str, &str, Shown)] = &[
     ("statusbar_media_duration", "Durum çubuğunda toplam medya süresi", Shown::Switch),
     ("windows_file_explorer_theme", "Windows Dosya Gezgini gibi görünsün", Shown::Switch),
     ("bookmarks_bar", "Yer imleri çubuğu", Shown::Switch),
+    ("bookmarks_bar_in_dialogs", "Aç / Kaydet pencerelerinde yer imleri çubuğu", Shown::Switch),
     ("bookmarks_live_drag", "Sürüklenen yer imine yer açılsın", Shown::Switch),
     ("command_bar_height", "Araç çubuğunun yüksekliği", Shown::Name),
     ("commandbar_on_home", "Araç çubuğu Ana Sayfa'da da kalsın", Shown::Switch),

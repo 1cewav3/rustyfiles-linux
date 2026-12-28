@@ -10156,7 +10156,7 @@ impl Workspace {
         let menu_name = crate::i18n::tx("Özel komutlar", "Custom commands");
         let bar_border = self.bar_border(p, windows_theme);
         // under the bookmarks bar its line is the bar's top edge (two lines made the top a pixel thicker)
-        let bookmarks_above = self.picker.is_none() && cx.global::<crate::settings::Settings>().bookmarks_bar;
+        let bookmarks_above = self.has_bookmarks_bar(cx);
 
         // Settings -> Folder sizes: a button beside the others that measures every folder listed. None while sizes are measured
         // by themselves, or outside a folder.
@@ -10380,7 +10380,7 @@ impl Workspace {
         };
         let bar_border = self.bar_border(p, windows_theme);
         // under the bookmarks bar its line is the bar's top edge (two lines made the top a pixel thicker)
-        let bookmarks_above = self.picker.is_none() && cx.global::<crate::settings::Settings>().bookmarks_bar;
+        let bookmarks_above = self.has_bookmarks_bar(cx);
 
         let accent_bar = cx.global::<crate::settings::Settings>().accent_commandbar;
         h_flex()

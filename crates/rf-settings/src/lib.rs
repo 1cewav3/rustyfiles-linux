@@ -1952,6 +1952,8 @@ pub struct Settings {
     pub windows_preview_icons: Option<PlaceholderIconsPref>,
     /// The bookmarks bar under the address bar (`bookmarks`, issue 694).
     pub bookmarks_bar: bool,
+    /// The bar in the Open / Save dialogs too (off; it needs `bookmarks_bar`).
+    pub bookmarks_bar_in_dialogs: bool,
     /// A bookmark dragged along the bar takes its new place while it is dragged, the others making room, as tabs do in a browser,
     /// instead of a line where it will go.
     pub bookmarks_live_drag: bool,
@@ -3266,6 +3268,7 @@ impl Default for Settings {
             windows_placeholder_icons: PlaceholderIconsPref::Off,
             windows_preview_icons: None,
             bookmarks_bar: false,
+            bookmarks_bar_in_dialogs: false,
             bookmarks_live_drag: true,
             bookmarks_bar_tab_height: false,
             show_overlays: true,

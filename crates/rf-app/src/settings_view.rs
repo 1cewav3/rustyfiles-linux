@@ -5068,6 +5068,13 @@ fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         (ag(AppearanceGroup::Toolbar), card(
             p,
             L::Bookmark,
+            t!("Aç / Kaydet pencerelerinde yer imleri çubuğu"),
+            Some(t!("Yer imleri çubuğu açıkken diğer programların Aç ve Kaydet pencerelerinde de görünür")),
+            sw("bookmarks-dialogs", p, s.bookmarks_bar_in_dialogs, |s, v| s.bookmarks_bar_in_dialogs = v),
+        )),
+        (ag(AppearanceGroup::Toolbar), card(
+            p,
+            L::Bookmark,
             t!("Sürüklenen yer imine yer açılsın"),
             Some(t!("Sürüklenen yer imi yeni yerini hemen alır, diğerleri kayar (tarayıcı sekmeleri gibi)")),
             sw("bookmarks-live", p, s.bookmarks_live_drag, |s, v| s.bookmarks_live_drag = v),
