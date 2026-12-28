@@ -751,7 +751,12 @@ pub fn read<R: Read + Seek>(r: &mut R) -> Result<Movie> {
             id: t.number as u32,
             kind,
             // (8-bit sound is unsigned in Matroska)
-            fourcc: if t.codec_id.starts_with("A_PCM/INT") && t.bits == 8 { crate::mp4::PCM_U8 } else { fourcc_of(&t.codec_id) },
+            fourcc: match t.private.first_chunk::<4>() {
+                // (which of the ProRes kinds it is stands in the private data)
+                Some(kind) if t.codec_id == "V_PRORES" && !t.encoded => *kind,
+                _ if t.codec_id.starts_with("A_PCM/INT") && t.bits == 8 => crate::mp4::PCM_U8,
+                _ => fourcc_of(&t.codec_id),
+            },
             codec: if t.encoded { Codec::Other } else { codec_of(t) },
             timescale: ticks,
             width: t.width,
