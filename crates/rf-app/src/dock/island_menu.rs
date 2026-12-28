@@ -487,6 +487,8 @@ fn open_now(req: MenuRequest, cx: &mut App) {
         p.list_clicked_away = None;
         p.serial
     };
+    // (the tip of what was clicked would lie over the menu)
+    super::tray_tip::dismiss(cx);
     let mut items = items(req.spot, req.kind == host::Kind::Right, req.mon.is_home(), &req.offered, req.tray);
     if req.spot == Spot::Glass && rf_win::engine_guard::shell_present() {
         items.push(Item::Row(Row::Quit));
