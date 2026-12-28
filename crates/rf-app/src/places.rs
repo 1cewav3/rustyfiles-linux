@@ -217,6 +217,52 @@ pub fn sorted_by_letter(drives: &[Drive]) -> Vec<&Drive> {
     v
 }
 
+/// The user's order of the sidebar's drives (issue 2779) with every drive of `roots` in it. What is in `saved` stays where it is, the
+/// drives that are away now too, so a USB stick comes back to its place. A drive that is not in it yet goes where the fewest drives
+/// stand on the wrong side of it by letter (`roots` is in that order), the last such place: with nothing moved, its usual one. Pure.
+fn whole_drive_order(saved: &[PathBuf], roots: &[PathBuf]) -> Vec<PathBuf> {
+    let mut all: Vec<PathBuf> = Vec::new();
+    for root in saved {
+        if !all.contains(root) {
+            all.push(root.clone());
+        }
+    }
+    for (rank, root) in roots.iter().enumerate() {
+        if all.contains(root) {
+            continue;
+        }
+        let ranks: Vec<Option<usize>> = all.iter().map(|p| roots.iter().position(|r| r == p)).collect();
+        let wrong = |at: usize| ranks.iter().enumerate().filter(|(i, r)| r.is_some_and(|r| (*i < at) != (r < rank))).count();
+        let at = (0..=all.len()).rev().min_by_key(|at| wrong(*at)).unwrap_or(0);
+        all.insert(at, root.clone());
+    }
+    all
+}
+
+/// The drives as the sidebar lists them: in the user's order, by letter while there is none (issue 2779). Pure.
+pub fn in_drive_order(saved: &[PathBuf], mut drives: Vec<Drive>) -> Vec<Drive> {
+    if !saved.is_empty() {
+        let roots: Vec<PathBuf> = drives.iter().map(|d| d.root.clone()).collect();
+        let all = whole_drive_order(saved, &roots);
+        drives.sort_by_key(|d| all.iter().position(|p| *p == d.root));
+    }
+    drives
+}
+
+/// The order to keep once the drive `from` was dropped on `to`: after it when moved down, before it when moved up, as with the pinned
+/// folders. By root, not by index: a drive can come or go during the drag. None when nothing changes. Pure.
+pub fn moved_drive_order(saved: &[PathBuf], roots: &[PathBuf], from: &std::path::Path, to: &std::path::Path) -> Option<Vec<PathBuf>> {
+    let mut all = whole_drive_order(saved, roots);
+    let from = all.iter().position(|p| p == from)?;
+    let to = all.iter().position(|p| p == to)?;
+    if from == to {
+        return None;
+    }
+    let root = all.remove(from);
+    all.insert(to, root);
+    Some(all)
+}
+
 /// Drive for desktop's virtual volume reports Windows space, not the Google account quota.
 pub fn is_google_drive_mount(d: &Drive) -> bool {
     cfg!(windows) && matches_google_drive_mount(d.kind, d.external, &d.fs, &d.label)
@@ -2333,6 +2379,55 @@ mod drive_name_tests {
         let drives = [drive('l', "Видео разное", DriveKind::Fixed), drive('K', " DOC PROJECTS ", DriveKind::Fixed), drive('C', "SYSTEMA", DriveKind::Fixed), drive('A', "", DriveKind::Network)];
         let names: Vec<String> = super::sorted_by_letter(&drives).into_iter().map(super::drive_name_letter_first).collect();
         assert_eq!(names, ["A:  Ağ Sürücüsü", "C:  SYSTEMA", "K:  DOC PROJECTS", "L:  Видео разное"]);
+    }
+
+    fn roots(letters: &str) -> Vec<std::path::PathBuf> {
+        letters.chars().map(|l| format!("{l}:\\").into()).collect()
+    }
+
+    /// The letters as the sidebar lists the drives `present` with the order `saved`.
+    fn listed(saved: &str, present: &str) -> String {
+        let drives = present.chars().map(|l| drive(l, "", DriveKind::Fixed)).collect();
+        super::in_drive_order(&roots(saved), drives).iter().map(|d| d.letter).collect()
+    }
+
+    fn moved(saved: &str, present: &str, from: char, to: char) -> Option<String> {
+        let (from, to) = (roots(&from.to_string()), roots(&to.to_string()));
+        super::moved_drive_order(&roots(saved), &roots(present), &from[0], &to[0]).map(|l| l.iter().map(|p| p.to_string_lossy().chars().next().unwrap()).collect())
+    }
+
+    /// Issue 2779: the sidebar's drives stand in the order the user gave them.
+    #[test]
+    fn drives_are_listed_in_the_users_order() {
+        assert_eq!(listed("", "CDE"), "CDE", "nothing moved: by letter, as before");
+        assert_eq!(listed("ECD", "CDE"), "ECD");
+        assert_eq!(listed("DDC", "CD"), "DC", "a letter twice in the file counts once");
+        // a drive that is away leaves no gap, and is back in its place when it returns
+        assert_eq!(listed("ECD", "CD"), "CD");
+        assert_eq!(listed("CED", "CDE"), "CED");
+        // a drive that was never in the order goes where its letter puts it
+        assert_eq!(listed("DC", "CDE"), "DCE");
+        assert_eq!(listed("DC", "ACD"), "ADC");
+        assert_eq!(listed("CDEF", "CDEFG"), "CDEFG");
+        assert_eq!(listed("FCD", "CDEF"), "FCDE");
+        assert_eq!(listed("CDG", "CDEFG"), "CDEFG");
+        assert_eq!(listed("XY", "CD"), "CD", "an order of drives that are all away");
+    }
+
+    /// Issue 2779: down goes after the drive it is dropped on, up before it, and the drives that are away keep their places.
+    #[test]
+    fn a_dragged_drive_takes_the_place_it_is_dropped_on() {
+        assert_eq!(moved("", "CDE", 'C', 'E').as_deref(), Some("DEC"));
+        assert_eq!(moved("", "CDE", 'E', 'C').as_deref(), Some("ECD"));
+        assert_eq!(moved("DEC", "CDE", 'C', 'D').as_deref(), Some("CDE"));
+        // E is away: it stays behind D, and is there again when it is back
+        assert_eq!(moved("CDEF", "CDF", 'F', 'C').as_deref(), Some("FCDE"));
+        assert_eq!(listed("FCDE", "CDEF"), "FCDE");
+        // a new drive (G) is written down with the first move
+        assert_eq!(moved("DC", "CDG", 'G', 'D').as_deref(), Some("GDC"));
+        assert_eq!(moved("", "CD", 'C', 'C'), None);
+        assert_eq!(moved("", "CD", 'E', 'C'), None, "the drive was pulled out during the drag");
+        assert_eq!(moved("", "CD", 'C', 'E'), None);
     }
 
     #[test]
