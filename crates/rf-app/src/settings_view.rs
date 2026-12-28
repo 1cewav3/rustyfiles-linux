@@ -6267,7 +6267,11 @@ fn confirm_apply_layout(window: &mut Window, cx: &mut App) {
         crate::prompt::notice(t!("Her klasöre uygula"), t!("Kendi düzenini hatırlayan bir klasör yok: her klasör buradaki varsayılanlarla açılıyor.").to_string(), window, cx);
         return;
     }
-    let message = t!("Kendi düzenini hatırlayan {n} klasör onu unutur ve yeniden açılınca buradaki düzeni, boyutları, sıralamayı ve gruplamayı alır. Sütunları kalır.").replace("{n}", &n.to_string());
+    let message = crate::organizer::plural(
+        n,
+        t!("Kendi düzenini hatırlayan 1 klasör onu unutur ve yeniden açılınca buradaki düzeni, boyutları, sıralamayı ve gruplamayı alır. Sütunları kalır."),
+        t!("Kendi düzenini hatırlayan {n} klasör onu unutur ve yeniden açılınca buradaki düzeni, boyutları, sıralamayı ve gruplamayı alır. Sütunları kalır."),
+    );
     crate::prompt::show(
         t!("Her klasöre uygula"),
         Some(message),

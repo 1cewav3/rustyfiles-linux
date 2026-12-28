@@ -1615,7 +1615,7 @@ pub(crate) fn reset_lines(s: &Settings, changed: &[&'static str], page: &str) ->
     if out.is_empty() && more > 0 {
         out.push(t!("{page} sayfasının ayarları: {n}").replace("{page}", page).replace("{n}", &more.to_string()));
     } else if more > 0 {
-        out.push(t!("ve {n} ayar daha").replace("{n}", &more.to_string()));
+        out.push(crate::organizer::plural(more, t!("ve 1 ayar daha"), t!("ve {n} ayar daha")));
     }
     out
 }
