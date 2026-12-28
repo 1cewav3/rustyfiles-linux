@@ -217,30 +217,15 @@ fn any_important(releases: &[(String, String)], current: &str, target: &str) -> 
 /// The waiting version whose release notes were already read by [`learn_importance`].
 static IMPORTANCE_LEARNED: Mutex<Option<String>> = Mutex::new(None);
 
-fn github_token() -> Option<String> {
-    std::env::var("GITHUB_TOKEN").ok().map(|s| s.trim().to_owned()).filter(|s| !s.is_empty())
-}
-
-/// Only the API needs the token. A stale token in the environment must not prevent a public check (discussion 4485).
+/// The repository's newest releases as GitHub's API lists them. Without a token, also when the environment holds one: it is the
+/// user's, and a check that is refused has the public feed ([`release_tags`]).
 fn github_releases(repo: &str, count: usize, timeout: Duration) -> Result<Vec<serde_json::Value>, velopack::Error> {
     let api = repo.replace("https://github.com/", "https://api.github.com/repos/");
-    let url = format!("{api}/releases?per_page={count}");
     let options = velopack::HttpOptions {
         Headers: vec![velopack::HttpHeader { Name: "Accept".into(), Value: "application/vnd.github+json".into() }],
         TimeoutMilliseconds: timeout.as_millis() as u64,
     };
-    let anonymous = || download_url_as_string(&url, Some(&options));
-    let text = if let Some(token) = github_token() {
-        let mut authenticated = options.clone();
-        authenticated.Headers.push(velopack::HttpHeader { Name: "Authorization".into(), Value: format!("Bearer {token}") });
-        match download_url_as_string(&url, Some(&authenticated)) {
-            Err(e) if e.to_string().starts_with("http status: 401") => anonymous()?,
-            result => result?,
-        }
-    } else {
-        anonymous()?
-    };
-    Ok(serde_json::from_str(&text)?)
+    Ok(serde_json::from_str(&download_url_as_string(&format!("{api}/releases?per_page={count}"), Some(&options))?)?)
 }
 
 /// Reads the latest releases' notes from GitHub and remembers whether the update to `target` is an important one. One request, only
