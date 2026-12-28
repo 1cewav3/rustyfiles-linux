@@ -1862,7 +1862,7 @@ fn addon_row(info: &AddonInfo, p: &Palette, cx: &mut App) -> AnyElement {
             let mut row = h_flex().gap_2().flex_wrap().items_center();
             // a program of its own (HyperTask, RustyWallpaper, Atonacht): opened from here. It had no other way in (Discord, 2026-12-10: "I don't even know how
             // to start it"). HyperDownload is not: it runs in the background and its window is the app's Downloads page.
-            let program = (id != crate::hyperdownload::ID && id != "hyperdrive").then(|| addons::program(&id)).flatten();
+            let program = addons::opens(&id).then(|| addons::program(&id)).flatten();
             let can_open = program.is_some();
             if let Some(exe) = program {
                 // hypersnip's own start is its settings window, so its card says so with a Settings button, and Open takes a snip
@@ -1900,7 +1900,7 @@ fn addon_row(info: &AddonInfo, p: &Palette, cx: &mut App) -> AnyElement {
                 ));
             }
             // a desktop shortcut, only when asked for (the Start menu entry is made on its own)
-            if id != "hyperdrive" && addons::can_add_desktop_link(&id) {
+            if addons::can_add_desktop_link(&id) {
                 let did = id.clone();
                 row = row.child(action(SharedString::from(format!("addon-desktop-{id}")), p, t!("Masaüstüne kısayol"), false, move |_, cx| {
                     let did = did.clone();
@@ -2515,7 +2515,7 @@ mod tests {
             assert!(file.sha256.len() == 64 && file.sha256.bytes().all(|b| b.is_ascii_hexdigit()));
         }
         assert_ne!(info.files["x64"].sha256, info.files["arm64"].sha256);
-        let mut have = crate::addons::Installed { version: "0.0.1".into(), exe: "rclone.exe".into() };
+        let mut have = crate::addons::Installed { version: "0.0.1".into(), exe: "rclone.exe".into(), name: None };
         assert!(super::newer_than_installed(info, Some(&have)));
         have.version = info.version.clone();
         assert!(!super::newer_than_installed(info, Some(&have)));
