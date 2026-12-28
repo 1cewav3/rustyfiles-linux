@@ -351,6 +351,8 @@ final class Transfer: @unchecked Sendable {
         let source: URL
         var target: URL
         var replace: Bool
+        /// Keep both: it gets a number.
+        var numbered = false
     }
 
     private func run(card: StatusCenter.Card, window: NSWindow?) throws -> [URL] {
@@ -396,11 +398,29 @@ final class Transfer: @unchecked Sendable {
                 switch answer {
                 case .skip: steps.remove(at: i)
                 case .replace: steps[i].replace = true
-                case .keepBoth:
-                    let t = steps[i].target
-                    steps[i].target = FileOps.unique(t.deletingPathExtension().lastPathComponent, ext: t.pathExtension, in: t.deletingLastPathComponent())
+                case .keepBoth: steps[i].numbered = true
                 }
             }
+        }
+
+        // Two items of one name, from two folders, both arrive, the later one with a number. (It took the other's place in a
+        // Replace, and in Keep both they got one name.)
+        let caseSensitive = (try? dest.resourceValues(forKeys: [.volumeSupportsCaseSensitiveNamesKey]).volumeSupportsCaseSensitiveNames) == true
+        var given: Set<String> = []
+        func key(_ u: URL) -> String {
+            let name = u.lastPathComponent.precomposedStringWithCanonicalMapping
+            return caseSensitive ? name : name.lowercased()
+        }
+        for i in steps.indices {
+            let t = steps[i].target, stem = t.deletingPathExtension().lastPathComponent, ext = t.pathExtension
+            var n = 1
+            while given.contains(key(steps[i].target)) || steps[i].numbered && Self.identity(steps[i].target.path) != nil {
+                n += 1
+                steps[i].numbered = true
+                steps[i].replace = false
+                steps[i].target = t.deletingLastPathComponent().appendingPathComponent(ext.isEmpty ? "\(stem) (\(n))" : "\(stem) (\(n)).\(ext)")
+            }
+            given.insert(key(steps[i].target))
         }
 
         // out of an archive: their links were made elsewhere, and are looked at again here (also after an error or Stop).

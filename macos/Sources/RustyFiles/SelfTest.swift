@@ -823,12 +823,13 @@ enum SelfTest {
         let um = FileUndo.shared.manager
         um.removeAllActions()
         var copied = false
-        for items in [[whole, twin], [src], [secret]] {
+        Transfer(.copy, [whole, twin], into: to).start(window: nil) { _ in }
+        for items in [[src], [secret]] {
             Transfer(.copy, items, into: to).start(window: nil) { _ in copied = true }
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
             check(!copied, "a copy that can't read a file does not finish as done")
-            check(names(to.appendingPathComponent("whole")).isEmpty, "a folder is not copied into another one of its name")
+            check(names(to).contains("whole (2)") && names(to.appendingPathComponent("whole")).isEmpty, "a folder is not copied into another one of its name")
             // the user gives the name of the incomplete copy to another folder
             let theirs = to.appendingPathComponent("locked")
             try? fm.removeItem(at: theirs)
@@ -838,7 +839,7 @@ enum SelfTest {
             check(!um.canUndo, "a copy that made nothing leaves nothing to undo")
             // (out of the Trash again)
             for _ in 1...2 { um.redo() }
-            check(names(to) == ["locked", "whole"], "redo brings back what a failed copy made")
+            check(names(to) == ["locked", "whole", "whole (2)"], "redo brings back what a failed copy made")
             um.removeAllActions()
             let image = root.appendingPathComponent("disk.dmg"), volume = root.appendingPathComponent("volume")
             guard hdiutil(["create", "-size", "8m", "-fs", "ExFAT", "-volname", "RFTEST", image.path]),
@@ -907,7 +908,7 @@ enum SelfTest {
                 check(fm.fileExists(atPath: mine.path), "Stop deletes nothing when something else is in the new folder")
                 check(!fm.fileExists(atPath: to[2].path), "Stop deletes a half copied folder")
                 check(next.flatMap(text) == "m", "a copy with a speed limit does not overwrite a file that is there by then")
-                replacing(root, then: done)
+                replacing(root) { sameNames(root, then: done) }
             }
         }
     }
@@ -1030,6 +1031,42 @@ enum SelfTest {
             check(read(volume, "l.txt") == "old" && read(from, "l.txt") == "new", "and undo takes both back")
             um.removeAllActions()
             _ = hdiutil(["detach", "-force", volume.path])
+            done()
+        }
+    }
+
+    /// 12d. two items of one name, from two folders, both arrive, whatever is done with an item of that name that is there already.
+    private static func sameNames(_ root: URL, then done: @escaping () -> Void) {
+        let fm = FileManager.default, um = FileUndo.shared.manager
+        func texts(_ dir: URL) -> [String: String] {
+            var out: [String: String] = [:]
+            for n in (try? fm.contentsOfDirectory(atPath: dir.path)) ?? [] { out[n] = try? String(contentsOf: dir.appendingPathComponent(n), encoding: .utf8) }
+            return out
+        }
+        Task { @MainActor in
+            for kind in [Transfer.Kind.copy, .move] {
+                for (answer, want) in [(nil, ["x.txt": "p", "x (2).txt": "q"]), (.replace, ["x.txt": "p", "x (2).txt": "q"]),
+                                       (.keepBoth, ["x.txt": "old", "x (2).txt": "p", "x (3).txt": "q"]), (.skip, ["x.txt": "old"])] as [(Resolve?, [String: String])] {
+                    let what = "\(kind), \(answer.map { "\($0)" } ?? "no such name there")", dir = root.appendingPathComponent("same-names/" + what)
+                    let from = ["p", "q"].map(dir.appendingPathComponent), to = dir.appendingPathComponent("to")
+                    for d in from + [to] { try? fm.createDirectory(at: d, withIntermediateDirectories: true) }
+                    for d in from { try? d.lastPathComponent.write(to: d.appendingPathComponent("x.txt"), atomically: true, encoding: .utf8) }
+                    if answer != nil { try? "old".write(to: to.appendingPathComponent("x.txt"), atomically: true, encoding: .utf8) }
+                    let before = (from + [to]).map(texts)
+                    um.removeAllActions()
+                    ConflictDialog.answer = answer
+                    Transfer(kind, from.map { $0.appendingPathComponent("x.txt") }, into: to).start(window: nil) { _ in }
+                    let card = StatusCenter.shared.cards.first
+                    for _ in 0..<100 where card?.state == .running { try? await Task.sleep(for: .milliseconds(20)) }
+                    ConflictDialog.answer = nil
+                    let gone = kind == .move && answer != .skip
+                    check(texts(to) == want && from.map(texts) == (gone ? [[:], [:]] : Array(before.prefix(2))),
+                          "two items of one name both arrive (\(what)): \(texts(to))")
+                    if um.canUndo { um.undo() }
+                    check((from + [to]).map(texts) == before, "and undo puts all back (\(what))")
+                }
+            }
+            um.removeAllActions()
             done()
         }
     }
