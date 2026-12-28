@@ -174,6 +174,17 @@ fn lens_spec(data: &exif::Exif) -> Option<String> {
     Some(field.display_value().with_unit(data).to_string())
 }
 
+// Some FC4280 exports label a prime with 1/100 of its focal length,
+// rounded to tenths (e.g. "0.2 mm f/2.8" for a 24 mm exposure).
+fn inspire_lens(model: &str, lens: &str, focal: &str) -> Option<String> {
+    if model != "FC4280" { return None; }
+    match (lens, focal) {
+        ("0.2 mm f/2.8", "24 mm") => Some("24 mm f/2.8".into()),
+        ("0.9 mm f/3.5", "90 mm") => Some("90 mm f/3.5".into()),
+        _ => None,
+    }
+}
+
 /// Returns non-empty properties as (label, value).
 pub fn media_props(path: &Path) -> Vec<(&'static str, String)> {
     ensure_com();
@@ -199,19 +210,27 @@ pub fn media_props(path: &Path) -> Vec<(&'static str, String)> {
         }
         if key == PKEY_Photo_CameraModel && rf_convert::is_picture(&ext) {
             // A handler may expose exposure data even when the camera model is absent.
+            let focal = property(&PKEY_Photo_FocalLength);
             for (label, field) in [
                 ("Kamera markası", PKEY_Photo_CameraManufacturer),
                 ("Lens modeli", PKEY_Photo_LensModel),
                 ("F sayısı", PKEY_Photo_FNumber),
                 ("ISO duyarlılığı", PKEY_Photo_ISOSpeed),
                 ("Pozlama süresi", PKEY_Photo_ExposureTime),
-                ("Objektif odak uzaklığı", PKEY_Photo_FocalLength),
             ] {
                 if let Some(value) = property(&field) {
-                    out.push((label, value));
+                    let corrected = if field == PKEY_Photo_LensModel && value.starts_with("0.")
+                        && let Some(model) = property(&PKEY_Photo_CameraModel)
+                        && let Some(mm) = &focal {
+                        inspire_lens(&model, &value, mm)
+                    } else { None };
+                    out.push((label, corrected.unwrap_or(value)));
                 } else if field == PKEY_Photo_LensModel && let Some(spec) = raw.as_ref().and_then(lens_spec) {
                     out.push(("Lens özellikleri", spec));
                 }
+            }
+            if let Some(value) = focal {
+                out.push(("Objektif odak uzaklığı", value));
             }
         }
     }
@@ -290,6 +309,16 @@ pub fn set_editable(path: &Path, old: &Editable, new: &Editable) -> anyhow::Resu
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn inspire_exports_keep_the_aperture_and_actual_focal_length() {
+        use super::inspire_lens;
+        assert_eq!(inspire_lens("FC4280", "0.2 mm f/2.8", "24 mm").as_deref(), Some("24 mm f/2.8"));
+        assert_eq!(inspire_lens("FC4280", "0.9 mm f/3.5", "90 mm").as_deref(), Some("90 mm f/3.5"));
+        assert_eq!(inspire_lens("FC9113", "0.2 mm f/2.8", "24 mm"), None);
+        assert_eq!(inspire_lens("FC4280", "0.2 mm f/2.8", "90 mm"), None);
+        assert_eq!(inspire_lens("FC4280", "24.0 mm f/2.8", "24 mm"), None);
+        assert_eq!(inspire_lens("FC4280", "0.2 mm f/2.8", "8.7 mm"), None);
+    }
     #[test]
     fn camera_names_ignore_padding_and_missing_fields() {
         let mut tiff = b"II*\0\x08\0\0\0".to_vec();
