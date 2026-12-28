@@ -845,7 +845,7 @@
     {
       "id": "kinoplay",
       "name": "KinoPlay",
-      "version": "0.1.0",
+      "version": "0.1.1",
       "license": "MIT",
       "by": "community",
       "author": "leonsivanaDev",
@@ -853,18 +853,19 @@
       "source": "https://github.com/leonsivanaDev/kinoplay",
       "files": {
         "x64": {
-          "url": "https://github.com/leonsivanaDev/kinoplay/releases/download/v0.1.0/kinoplay-0.1.0-x64.zip",
-          "sha256": "3cbbea4971f952b6785d5db1cf0fd9349c95d9d94cbac714071ac588d4842e6a",
-          "size": 8151963
+          "url": "https://github.com/leonsivanaDev/kinoplay/releases/download/v0.1.1/kinoplay-0.1.1-x64.zip",
+          "sha256": "52ef7c5c2cfdba84056b29817f1f1364d88aa65df4ed08e25b65379cdbfce8fe",
+          "size": 8112174
         }
       },
-      "icon": "https://raw.githubusercontent.com/leonsivanaDev/kinoplay/main/assets/app_icon.png",
-      "summary": "Fast native Rust & GPUI video and audio player with Blurred glass UI.",
-      "description": "KinoPlay is a lightweight, native media player for Windows built with Rust and GPUI. It provides instant cached library startup, responsive uniform grid cards, sorting and grouping by date, name, and size, full-canvas video playback with auto-hiding controls, a docked Mini-Player, and Windows / RustyFiles Open With integration.",
-      "usage": "Install it, then press Open to browse your Music and Videos or pass any media file path on the command line. Use Configuracion -> Asociar con RustyFiles / Windows to register KinoPlay in Open With.",
+      "uninstall": "--uninstall",
+      "icon": "https://raw.githubusercontent.com/leonsivanaDev/kinoplay/v0.1.1/assets/app_icon.png",
+      "summary": "Fast native Rust & GPUI video and audio player with Blurred glass UI (requires ffmpeg & ffprobe in PATH).",
+      "description": "KinoPlay is a lightweight, native media player for Windows built with Rust and GPUI. It provides instant cached library startup, responsive uniform grid cards, sorting and grouping by date, name, and size, full-canvas video playback with auto-hiding controls, a docked Mini-Player, and Windows Open With integration. Note: requires ffmpeg and ffprobe installed in your system PATH for media probing, decoding, and thumbnails.",
+      "usage": "Make sure ffmpeg and ffprobe are in your PATH, then install and open KinoPlay to browse Music, Videos, and Downloads or pass any media file path on the command line. Use Configuracion -> Asociar con RustyFiles / Windows to register Open With; uninstalling runs kinoplay.exe --uninstall to remove those registry entries.",
       "screenshots": [
-        "https://raw.githubusercontent.com/leonsivanaDev/kinoplay/main/docs/screenshots/home.png",
-        "https://raw.githubusercontent.com/leonsivanaDev/kinoplay/main/docs/screenshots/miniplayer.png"
+        "https://raw.githubusercontent.com/leonsivanaDev/kinoplay/v0.1.1/docs/screenshots/home.png",
+        "https://raw.githubusercontent.com/leonsivanaDev/kinoplay/v0.1.1/docs/screenshots/miniplayer.png"
       ]
     }
   ]
