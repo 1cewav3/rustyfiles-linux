@@ -439,7 +439,7 @@ fn program_in(app: &App, programs: &Programs, read: impl FnOnce(&App) -> Option<
 }
 
 /// `{GUID}\rest` of an "All apps" id as a path: the known folder's place joined with the rest. `None` for any other id.
-fn known_folder_id(id: &str) -> Option<String> {
+pub(super) fn known_folder_id(id: &str) -> Option<String> {
     use windows::Win32::UI::Shell::{KF_FLAG_DEFAULT, SHGetKnownFolderPath};
     let (guid, rest) = id.strip_prefix('{')?.split_once("}\\")?;
     // (the few known folders' places are asked for once each: the dock's menu goes through every app of "All apps")
