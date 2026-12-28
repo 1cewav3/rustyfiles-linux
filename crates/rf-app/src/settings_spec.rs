@@ -916,6 +916,8 @@ pub(crate) enum Needs {
     AsShellNoHistory,
     /// The dock runs in separate-islands layout (not One island or Always one bar).
     SeparateIslands,
+    /// The normal battery icon is shown (not the filled block look, which always shows the number).
+    NormalBatteryIcon,
 }
 
 /// Whether rustyfiles is the Windows shell (never on Linux, which has no Dock).
@@ -948,6 +950,7 @@ impl Needs {
             Needs::AsShell => as_shell(),
             Needs::AsShellNoHistory => as_shell() && !s.shell_clip_panel,
             Needs::SeparateIslands => s.dock_enabled && !s.dock_unified && !s.dock_backdrop_always,
+            Needs::NormalBatteryIcon => s.dock_enabled && !s.dock_battery_block,
         }
     }
 
@@ -964,7 +967,7 @@ impl Needs {
             }),
             Needs::Switcher => Some(|s| s.shell_own_switcher = true),
             Needs::TrayHost => Some(|s| s.shell_tray_host = true),
-            Needs::Nothing | Needs::DockOn | Needs::AutoHide | Needs::HyperIsland | Needs::Glass | Needs::StartBeside | Needs::AsShell | Needs::AsShellNoHistory | Needs::SeparateIslands => None,
+            Needs::Nothing | Needs::DockOn | Needs::AutoHide | Needs::HyperIsland | Needs::Glass | Needs::StartBeside | Needs::AsShell | Needs::AsShellNoHistory | Needs::SeparateIslands | Needs::NormalBatteryIcon => None,
         }
     }
 
@@ -985,6 +988,7 @@ impl Needs {
             Needs::Switcher => t!("Alt+Tab Windows'unkini açıyor: bu ayar yalnızca “Alt+Tab rustyfiles'ın pencere değiştiricisini açsın” açıkken işe yarar."),
             Needs::TrayHost => t!("Programların tepsi simgeleri Dock'ta değil: bu ayar yalnızca “Programların tepsi simgeleri Dock'ta” açıkken işe yarar."),
             Needs::SeparateIslands => t!("Bu ayar yalnızca ayrı adalar düzeninde geçerlidir; Tek ada veya Her zaman tek çubuk seçiliyken kullanılamaz."),
+            Needs::NormalBatteryIcon => t!("Bu ayar yalnızca normal pil simgesini değiştirir; dolu blok görünümü sayıyı her zaman gösterir."),
         }
     }
 }
