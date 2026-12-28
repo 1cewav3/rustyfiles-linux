@@ -13479,6 +13479,12 @@ impl FolderView {
             let named: Vec<(String, &std::path::Path)> = pinned.iter().map(|f| (crate::places::pin_title(f, names), f.path.as_path())).collect();
             crate::places::pin_labels(&named)
         };
+        // the room for a name in one of these cards: the page's padding (p_6), the gaps (gap_3), the card's padding (p_3) and border
+        // off. All but the border grow with the text size.
+        let pin_name_w = {
+            let (rem, cols) = (window.rem_size(), f32::from(tile_cols(avail, 140., 220., 12.)));
+            ((self.content_width - rem * 3. - rem * 0.75 * (cols - 1.)) / cols - rem * 1.5 - px(2.)).floor()
+        };
         for (i, f) in pinned.into_iter().enumerate() {
             let path = f.path.clone();
             let menu_path = f.path.clone();
@@ -13499,7 +13505,20 @@ impl FolderView {
             pinned_grid = pinned_grid.child(
                 card(("pin", i).into())
                     .child(home_icon(picture.or(shell_icon), f.icon, 28., (!windows_file_explorer_theme).then_some(p.accent)))
-                    .child(div().text_sm().when(crate::i18n::active().is_rtl(), |d| d.flex()).child(labels[i].clone()))
+                    // (a right-to-left name in lines of its own, as in the grid: GPUI's own wrapping put its end on the first line)
+                    .child(if crate::rtl::has_rtl(&labels[i]) {
+                        let style = window.text_style();
+                        let size = rems(0.875).to_pixels(window.rem_size());
+                        let width = |s: &str| {
+                            let text: SharedString = s.to_string().into();
+                            let run = style.to_run(text.len());
+                            window.text_system().shape_line(text, size, &[run], None).width
+                        };
+                        let lines = rtl_lines(&labels[i], pin_name_w, usize::MAX, &width);
+                        div().text_sm().children(lines.iter().map(|line| crate::rtl::at_start(div().whitespace_nowrap().overflow_hidden(), line.clone())))
+                    } else {
+                        crate::rtl::at_start(div().text_sm(), labels[i].clone())
+                    })
                     .when(picked(0, i, &path), |d| d.bg(p.selection).border_color(p.accent).child(home_reveal_probe(home_probe_view.clone())))
                     .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| this.home_tile_click(path.clone(), ev, cx)))
                     // the sidebar's menu for the folder (Open in a new tab, Remove from the sidebar, …), as the drive tiles have it
@@ -13576,16 +13595,16 @@ impl FolderView {
                                 .gap_2()
                                 .items_center()
                                 .child(home_icon(pack_icon(cx, places::drive_icon_names(d.kind), 20.).or(shell_icon), places::drive_icon(&d), 20., (!windows_file_explorer_theme).then_some(p.text_secondary)))
-                                .child(
+                                .child(crate::rtl::at_start(
                                     div()
                                         .id(("drive-name", i))
                                         .min_w_0()
                                         .overflow_hidden()
                                         .text_ellipsis()
                                         .whitespace_nowrap()
-                                        .tooltip(move |_, cx| rf_ui::tooltip::text(&tip, cx))
-                                        .when(crate::i18n::active().is_rtl(), |d| d.flex()).child(full),
-                                ),
+                                        .tooltip(move |_, cx| rf_ui::tooltip::text(&tip, cx)),
+                                    full,
+                                )),
                         )
                         .child(
                             div()
@@ -13651,15 +13670,15 @@ impl FolderView {
                                         // the whole name on hover, as it is cut short when it does not fit
                                         let full: SharedString = crate::places::drive_name(&d).into();
                                         let tip = full.clone();
-                                        div()
+                                        let cell = div()
                                             .id(("drive-name", i))
                                             .text_sm()
                                             .min_w_0()
                                             .overflow_hidden()
                                             .text_ellipsis()
                                             .whitespace_nowrap()
-                                            .tooltip(move |_, cx| rf_ui::tooltip::text(&tip, cx))
-                                            .when(crate::i18n::active().is_rtl(), |d| d.flex()).child(full)
+                                            .tooltip(move |_, cx| rf_ui::tooltip::text(&tip, cx));
+                                        crate::rtl::at_start(cell, full)
                                     })
                                     .when(!cloud_mount && !d.no_media, |tile| tile.child(
                                         div()
@@ -13779,7 +13798,7 @@ impl FolderView {
                             .gap_3()
                             .items_center()
                             .child(home_icon(pack_icon(cx, &["multimedia-player", "drive-removable-media"], 28.), L::Usb, 28., Some(p.text_secondary)))
-                            .child(div().flex_1().min_w_0().text_sm().overflow_hidden().text_ellipsis().whitespace_nowrap().when(crate::i18n::active().is_rtl(), |d| d.flex()).child(d.name)),
+                            .child(crate::rtl::at_start(div().flex_1().min_w_0().text_sm().overflow_hidden().text_ellipsis().whitespace_nowrap(), d.name)),
                     )
                     .on_click(cx.listener(move |this, _, _, cx| this.navigate(loc.clone(), cx))),
             );
@@ -13795,7 +13814,7 @@ impl FolderView {
                             .gap_2()
                             .items_center()
                             .child(div().size(px(10.)).flex_shrink_0().rounded_full().bg(crate::tags::color(color)))
-                            .child(div().flex_1().min_w_0().text_sm().overflow_hidden().text_ellipsis().whitespace_nowrap().when(crate::i18n::active().is_rtl(), |d| d.flex()).child(crate::i18n::td(&name))),
+                            .child(crate::rtl::at_start(div().flex_1().min_w_0().text_sm().overflow_hidden().text_ellipsis().whitespace_nowrap(), crate::i18n::td(&name))),
                     )
                     .child(div().text_xs().text_color(p.text_secondary).when(crate::i18n::active().is_rtl(), |d| d.flex()).child(crate::i18n::items(count)))
                     .on_click(cx.listener(move |this, _, _, cx| this.navigate(Location::Tag(id), cx)))
@@ -13826,7 +13845,7 @@ impl FolderView {
                                 v_flex()
                                     .flex_1()
                                     .min_w_0()
-                                    .child(div().text_sm().overflow_hidden().text_ellipsis().whitespace_nowrap().when(crate::i18n::active().is_rtl(), |d| d.flex()).child(crate::rtl::display_text(&name)))
+                                    .child(crate::rtl::at_start(div().text_sm().overflow_hidden().text_ellipsis().whitespace_nowrap(), crate::rtl::display_text(&name)))
                                     .child(div().text_xs().text_color(p.text_secondary).overflow_hidden().text_ellipsis().whitespace_nowrap().child(shown_target)),
                             ),
                     )
@@ -13947,17 +13966,11 @@ impl FolderView {
                         None if use_win => div().size(px(16.)).flex_shrink_0().into_any_element(),
                         picture => home_icon(picture, icons::icon_for(cat), 16., Some(theme::kind_color(cat, p.dark))),
                     })
-                    .child(div().w(px(260.)).flex_shrink_0().overflow_hidden().text_ellipsis().whitespace_nowrap().when(crate::i18n::active().is_rtl(), |d| d.flex()).child(crate::rtl::display_text(&shown)))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .overflow_hidden()
-                            .text_ellipsis()
-                            .whitespace_nowrap()
-                            .text_color(p.text_tertiary)
-                            .when(crate::i18n::active().is_rtl(), |d| d.flex()).child(crate::rtl::display_path(&parent)),
-                    )
+                    .child(crate::rtl::at_start(div().w(px(260.)).flex_shrink_0().overflow_hidden().text_ellipsis().whitespace_nowrap(), crate::rtl::display_text(&shown)))
+                    .child(crate::rtl::at_start(
+                        div().flex_1().min_w_0().overflow_hidden().text_ellipsis().whitespace_nowrap().text_color(p.text_tertiary),
+                        crate::rtl::display_path(&parent),
+                    ))
                     .child(
                         div()
                             // (at least this wide: Arabic's "1023 ميغابايت" needs more and would be cut)

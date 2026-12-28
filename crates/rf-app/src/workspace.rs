@@ -10994,7 +10994,7 @@ impl Workspace {
                 let text = v_flex()
                     .overflow_hidden()
                     // (room for the eject button, which stands over the name's line so the drive's bar keeps its full width)
-                    .child(div().whitespace_nowrap().overflow_hidden().text_ellipsis().when(eject_letter.is_some(), |d| d.pr(px(22.))).when(crate::i18n::active().is_rtl(), |d| d.flex()).child(label))
+                    .child(crate::rtl::at_start(div().whitespace_nowrap().overflow_hidden().text_ellipsis().when(eject_letter.is_some(), |d| d.pr(px(22.))), label))
                     .children(extra);
                 // On the rail the text is laid out all the same, unseen and taking no width: a row is then as high there as in the
                 // sidebar that comes out of it, whatever the text size and a drive's lines, and nothing under it moves (issue 5330).

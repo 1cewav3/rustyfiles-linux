@@ -1,4 +1,4 @@
-use gpui::{App, Entity, Styled, Window};
+use gpui::{App, Entity, ParentElement, SharedString, Styled, TextOverflow, Window, div};
 use rf_ui::input::InputState;
 pub use rf_ui::input::{first_strong_is_rtl, has_rtl};
 
@@ -30,6 +30,23 @@ pub fn display_path(path: &str) -> String {
         }
     }
     out
+}
+
+/// Puts `text` into its `cell`, at the side its line starts from. In a right-to-left window the cell is a flex row for that; a text
+/// that is itself the item of such a row never gets narrower than its line: a long name lost its beginning, without an ellipsis, or
+/// ran out of its card. In an element of its own it is cut or wrapped as the cell says.
+///
+/// The "…" of a right-to-left text is followed by a mark that keeps it at the end of the text, on the left: in the isolate of
+/// [`display_text`] it stood on the right, before the first word (issue 115). Such a text is one line here; a cell that wraps is
+/// given its lines one by one.
+pub fn at_start<E: Styled + ParentElement>(cell: E, text: impl Into<SharedString>) -> E {
+    let text = text.into();
+    let cell = if first_strong_is_rtl(&text) { cell.text_overflow(TextOverflow::Truncate("…\u{200f}".into())) } else { cell };
+    if crate::i18n::active().is_rtl() {
+        cell.flex().child(div().min_w_0().overflow_hidden().child(text))
+    } else {
+        cell.child(text)
+    }
 }
 
 pub fn display_text(text: &str) -> String {
