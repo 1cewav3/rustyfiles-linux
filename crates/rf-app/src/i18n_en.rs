@@ -161,6 +161,8 @@ pub const EN: &[(&str, &str)] = &[
     ("Kenar çubuğunun satırları incelir, kaydırmadan daha çok yer görünür", "Thinner sidebar rows: more places show without scrolling"),
     ("Explorer'ın sıkışık görünümü gibi: ayrıntılar görünümünde satırlar incelir, ızgarada öğeler birbirine ve adlar simgelerine yaklaşır. Her klasörde geçerlidir.", "Like Explorer's compact view: rows in Details are thinner, and in the grid the items sit closer together and names closer to their pictures. Applies to every folder."),
     ("Dönüşümlü satır renkleri", "Alternating row colors"),
+    ("Boş alanda da satır renkleri", "Extend stripes to empty space"),
+    ("Dönüşümlü satır renkleri açıkken renkler son öğenin altındaki boş alanda da sürer.", "With alternating row colors on, the stripes go on in the empty space below the last item."),
     ("Kılavuz çizgileri", "Grid lines"),
     ("Ayrıntılar görünümünde satırların ve sütunların arasına ince çizgiler çizer. Her klasörde geçerlidir.", "Draws thin lines between the rows and columns of the Details view, in every folder."),
     ("Yatay", "Horizontal"),

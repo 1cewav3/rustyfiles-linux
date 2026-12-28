@@ -5292,6 +5292,14 @@ fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
             Some(t!("Ayrıntılar, Liste ve Sütunlar görünümlerinde satırların biri açık biri koyu olur, yan yana satırlar daha kolay ayırt edilir.")),
             sw("alternating-rows", p, s.alternating_rows, |s, v| s.alternating_rows = v),
         )),
+        // (issue 7292)
+        (ag(AppearanceGroup::Files), card(
+            p,
+            L::Rows2,
+            t!("Boş alanda da satır renkleri"),
+            Some(t!("Dönüşümlü satır renkleri açıkken renkler son öğenin altındaki boş alanda da sürer.")),
+            sw("alternating-rows-fill", p, s.alternating_rows_fill, |s, v| s.alternating_rows_fill = v),
+        )),
         (ag(AppearanceGroup::Files), card(
             p,
             L::Rows3,
