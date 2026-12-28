@@ -1306,6 +1306,15 @@ fn copy_out_of_archive(cx: &mut App, sources: Vec<std::path::PathBuf>, dest: std
     set_route(cx, id, route);
 }
 
+/// A moved child can suggest a new place for its folder even when a skipped file kept the
+/// folder in place. In that case its pin, its tag and the skipped file's tags stay there.
+fn moved_items(
+    items: &[std::path::PathBuf],
+    pairs: &[(std::path::PathBuf, std::path::PathBuf)],
+) -> Vec<(std::path::PathBuf, std::path::PathBuf)> {
+    crate::undo::arrived(rf_core::tags::moved_to(items, pairs))
+}
+
 fn transfer_now(
     cx: &mut App,
     kind: Transfer,
@@ -1447,9 +1456,8 @@ fn transfer_now(
             fileops::transfer_tracked(kind, &sources, &dest, t.clone())
         };
         let pairs = t.results.lock().unwrap().clone();
-        *tags_went.lock().unwrap() = rf_core::tags::moved_to(&tagged, &pairs);
-        // (a folder that is still there, as something in it was skipped, keeps its pin)
-        *pins_went.lock().unwrap() = crate::undo::arrived(rf_core::tags::moved_to(&pinned, &pairs));
+        *tags_went.lock().unwrap() = moved_items(&tagged, &pairs);
+        *pins_went.lock().unwrap() = moved_items(&pinned, &pairs);
         // what now sits directly in the destination: the new item, or the folder a merge went into
         let mut tops: Vec<std::path::PathBuf> = Vec::new();
         let mut seen = std::collections::HashSet::new();
@@ -3235,6 +3243,23 @@ fn fmt_duration_with(secs: f32, (sec, min, hour): (&str, &str, &str)) -> String 
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_partial_move_keeps_the_tags_of_the_folder_and_the_skipped_file() {
+        let dir = std::env::temp_dir().join(format!("rf-move-tags-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let (src, dst) = (dir.join("src"), dir.join("dst"));
+        for folder in [&src, &dst] {
+            std::fs::create_dir(folder).unwrap();
+            std::fs::write(folder.join("taken"), b"x").unwrap();
+        }
+        std::fs::write(dst.join("moved"), b"y").unwrap();
+        let tagged = [src.clone(), src.join("taken"), src.join("moved")];
+        let pairs = [(src.join("moved"), dst.join("moved"))];
+        // Moving the folder's tag also moves every tag inside it, including "taken".
+        assert_eq!(super::moved_items(&tagged, &pairs), pairs);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     /// Issue 1151: of a folder, the pictures right in it are converted, less those already in the format.
     #[test]
     fn the_pictures_right_in_a_folder_are_found() {
