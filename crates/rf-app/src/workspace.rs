@@ -9715,6 +9715,7 @@ impl Workspace {
         // a phone's folder takes a cut, a delete and a paste through Windows' engine (issue 221); its items are not renamed here
         let in_shell = matches!(tab.location(), Location::Shell { .. });
         let can_organize = can_sort_or_filter(tab.location());
+        let rules_can_run = organizer_can_run(tab.location());
         let writable_sel = has_sel;
         // Ferry sends files from the disk: not a phone's items, nor an archive's (by the name alone: nothing is asked of the disk here)
         let ferry_sel = has_sel && in_folder && !in_shell && !tab.location().path().is_some_and(crate::archive_view::is_browsable_path_by_name);
@@ -10029,6 +10030,10 @@ impl Workspace {
                 // (off unless asked for: discussion 677) the archive submenus of the right-click menu, for the selection
                 "compress" => extra("compress").then(|| drop("cb-compress", L::Archive, None, "Sıkıştır", has_sel && in_folder, look("compress"), cx, |_, _| crate::ctx_menu::BarMenu::Compress).into_any_element()),
                 "extract" => (extra("extract") || in_archive).then(|| drop("cb-extract", L::FolderOutput, None, "Çıkar", archives_sel, look("extract"), cx, |_, _| crate::ctx_menu::BarMenu::Extract).into_any_element()),
+                // (off unless asked for: issue 1887) the organizer's rules on the open folder: its preview, or the offer to add a rule
+                "organize" => extra("organize").then(|| {
+                    cmd("cb-organize", L::WandSparkles, "Klasörü düzenle", rules_can_run, look("organize"), cx, |_, w, cx| w.dispatch_action(Box::new(OrganizeFolder), cx)).into_any_element()
+                }),
                 "viewdetails" => layout_button(name, "cb-viewdetails", L::List, t!("Ayrıntılar"), ViewMode::Details, GridStyle::Tiles, cx, |this, _, cx| {
                     this.with_tab(cx, |v, cx| v.set_layout(ViewMode::Details, GridStyle::Tiles, cx))
                 }),
@@ -17842,6 +17847,13 @@ fn can_sort_or_filter(loc: &Location) -> bool {
     loc.path().is_some() || loc.cloud_address().is_some() || matches!(loc, Location::Shell { .. })
 }
 
+/// Whether the toolbar's "Organize folder" can be pressed at `loc` (issue 1887): a folder on the disk. Not in a search, where the list
+/// is not the folder the rules would run on, and not inside an archive, whose files no rule can move. From the names alone: this is
+/// asked on every frame.
+fn organizer_can_run(loc: &Location) -> bool {
+    matches!(loc, Location::Path(_)) && loc.path().is_some_and(|p| !crate::archive_view::is_browsable_path_by_name(p))
+}
+
 /// Cycles between double-click (`Never`) and single-click (`Always`) opening for the shortcut (issue 2232).
 fn next_click_pref(now: crate::settings::ClickPref) -> crate::settings::ClickPref {
     match now {
@@ -17877,7 +17889,7 @@ fn should_probe_sidebar_path(path: &Path) -> bool {
 
 #[cfg(test)]
 mod picker_single_pane_tests {
-    use super::{Location, can_sort_or_filter, dual_pane_allowed, filter_button_enabled, search_button_tip, search_key_is_for_settings, should_probe_sidebar_path};
+    use super::{Location, can_sort_or_filter, dual_pane_allowed, filter_button_enabled, organizer_can_run, search_button_tip, search_key_is_for_settings, should_probe_sidebar_path};
     use std::path::{Path, PathBuf};
 
     #[test]
@@ -17903,6 +17915,20 @@ mod picker_single_pane_tests {
         assert!(!filter_button_enabled(false, &Location::Home));
         assert!(filter_button_enabled(true, &Location::Home));
         assert!(filter_button_enabled(false, &phone));
+    }
+
+    /// Issue 1887: the toolbar's "Organize folder" is for a folder on the disk only.
+    #[test]
+    fn the_organize_button_is_for_folders_on_the_disk() {
+        assert!(organizer_can_run(&Location::Path(PathBuf::from(r"C:\Downloads"))));
+        assert!(organizer_can_run(&Location::Path(PathBuf::from(r"D:\"))), "a drive: the rule editor says why it cannot have rules");
+        assert!(!organizer_can_run(&Location::Path(PathBuf::from(r"C:\Downloads\old.zip"))), "an archive opened like a folder");
+        assert!(!organizer_can_run(&Location::Path(PathBuf::from(r"C:\Downloads\old.zip\photos"))));
+        assert!(!organizer_can_run(&Location::Search { root: PathBuf::from(r"C:\Downloads"), query: "jpg".into() }));
+        assert!(!organizer_can_run(&Location::Shell { parsing: r"::{20D04FE0-3AEA-1069-A2D8-08002B30309D}\\\?\usb#phone".into(), name: "Phone".into() }));
+        for page in [Location::Home, Location::RecycleBin, Location::Settings, Location::Downloads] {
+            assert!(!organizer_can_run(&page));
+        }
     }
 
     /// Issue 6634: Ctrl+F in Settings went to the toolbar's search, which looks for files.

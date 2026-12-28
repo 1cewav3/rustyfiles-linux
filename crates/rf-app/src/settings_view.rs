@@ -1913,6 +1913,7 @@ fn toolbar_icon_of(key: &str) -> L {
         "selectsame" => L::Files,
         "compress" => L::Archive,
         "extract" => L::FolderOutput,
+        "organize" => L::WandSparkles,
         // (as in the View menu, `ctx_menu::layout_items`)
         "viewdetails" => L::List,
         "viewlist" => L::TextAlignJustify,
@@ -5901,7 +5902,7 @@ fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         move || {
             use crate::toolbar_layout::{Look, SEP};
             // (key, id, label, off unless asked for)
-            const BUTTONS: [(&str, &str, &str, bool); 40] = [
+            const BUTTONS: [(&str, &str, &str, bool); 41] = [
                 ("new", "tb-new", "Yeni", false),
                 ("newfolder", "tb-newfolder", "Yeni klasör", true),
                 ("cut", "tb-cut", "Kes", false),
@@ -5930,6 +5931,7 @@ fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
                 ("selectsame", "tb-selectsame", "Aynı türdekileri seç", true),
                 ("compress", "tb-compress", "Sıkıştır", true),
                 ("extract", "tb-extract", "Çıkar", true),
+                ("organize", "tb-organize", "Klasörü düzenle", true),
                 ("viewdetails", "tb-viewdetails", "Ayrıntılar görünümü", true),
                 ("viewlist", "tb-viewlist", "Liste görünümü", true),
                 ("viewcards", "tb-viewcards", "Kart görünümü", true),
