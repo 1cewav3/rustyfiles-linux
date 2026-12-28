@@ -3296,7 +3296,7 @@ extension FileListController {
         }
     }
 
-    private func cancelSpringLoad() {
+    func cancelSpringLoad() {
         springTimer?.invalidate()
         springTimer = nil
         springTarget = nil

@@ -2316,7 +2316,47 @@ enum SelfTest {
             }
         }
         grouped()
-        done()
+        springLoading(root, then: done)
+    }
+
+    /// A folder a drag rests on opens; one the drag has left, or was given up over, does not.
+    private static func springLoading(_ root: URL, then done: @escaping () -> Void) {
+        let dir = root.appendingPathComponent("spring"), file = root.appendingPathComponent("spring-from/a.txt"), fm = FileManager.default
+        for u in [dir.appendingPathComponent("folder"), file.deletingLastPathComponent()] { try? fm.createDirectory(at: u, withIntermediateDirectories: true) }
+        fm.createFile(atPath: file.path, contents: Data("1".utf8))
+        let d = UserDefaults.standard, key = "com.apple.springing.delay", grouped = withoutGroups()
+        d.set(0.3, forKey: key)
+        var steps = [ViewMode.details, .tiles].flatMap { mode in ["rests", "leaves", "ends"].map { (mode: mode, drag: $0) } }
+        @MainActor func next() {
+            guard !steps.isEmpty else {
+                d.removeObject(forKey: key)
+                grouped()
+                return done()
+            }
+            let (mode, what) = steps.removeFirst(), (list, window) = dropList(dir, mode)
+            var opened = false
+            list.onOpenFolder = { _ in opened = true }
+            let view: NSView = mode == .details ? list.table : list.tiles
+            let row = mode == .details ? list.table.rect(ofRow: 0) : list.tiles.layoutAttributesForItem(at: IndexPath(item: 0, section: 0))?.frame ?? .zero
+            let drag = TestDrag(window: window, at: view.convert(NSPoint(x: row.minX + min(row.width / 2, 80), y: row.midY), to: nil), from: nil)
+            drag.draggingPasteboard.clearContents()
+            drag.draggingPasteboard.writeObjects([file as NSURL])
+            _ = view.draggingEntered(drag)
+            _ = view.draggingUpdated(drag)
+            if what == "leaves" { view.draggingExited(drag) }
+            // (as AppKit does: only where the view has it)
+            if what == "ends", view.responds(to: #selector(NSView.draggingEnded(_:))) { view.draggingEnded(drag) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+                MainActor.assumeIsolated {
+                    check(opened == (what == "rests"), "\(mode): " + (what == "rests" ? "a folder a drag rests on opens" : what == "leaves" ? "a folder the drag has left stays closed" : "a folder stays closed when the drag over it ends"))
+                    drag.draggingPasteboard.releaseGlobally()
+                    list.onOpenFolder = nil
+                    window.orderOut(nil)
+                    next()
+                }
+            }
+        }
+        next()
     }
 
     /// 24. a file brought from elsewhere and let go between two tiles raised an exception (issue 3800):
