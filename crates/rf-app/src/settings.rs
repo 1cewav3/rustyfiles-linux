@@ -1963,6 +1963,23 @@ dock_own_notifications = 3
         let text = toml::to_string_pretty(&custom).unwrap();
         assert!(Settings::parse_lenient(&text).unwrap().middle_drag_scroll);
     }
+
+    #[test]
+    fn the_click_for_the_convert_ring_is_the_wheel_until_a_key_is_chosen() {
+        use rf_settings::RingClick as R;
+        let click = |text: &str| Settings::parse_lenient(text).unwrap().menu.convert_ring_click;
+        assert_eq!(click("[menu]\nconvert_ring = true\n"), R::Wheel, "a file from before the choice");
+        let mut custom = Settings::default();
+        custom.menu.convert_ring_click = R::Ctrl;
+        assert_eq!(click(&toml::to_string_pretty(&custom).unwrap()), R::Ctrl);
+        // ctrl, shift, alt
+        let keys = [(false, false, false), (true, false, false), (false, true, false), (false, false, true), (true, true, false)];
+        let opens = |c: R| keys.map(|(ctrl, shift, alt)| c.is(ctrl, shift, alt));
+        assert_eq!(opens(R::Wheel), [true; 5], "as before, whatever is held");
+        assert_eq!(opens(R::Ctrl), [false, true, false, false, false]);
+        assert_eq!(opens(R::Shift), [false, false, true, false, false]);
+        assert_eq!(opens(R::Alt), [false, false, false, true, false]);
+    }
 }
 
 #[cfg(test)]

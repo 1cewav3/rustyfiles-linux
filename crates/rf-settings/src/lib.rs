@@ -911,6 +911,31 @@ pub struct ArchiveChoices {
     pub own: String,
 }
 
+/// The click that opens the convert ring on a file (`MenuPrefs::convert_ring`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum RingClick {
+    /// The wheel, whatever keys are held.
+    #[default]
+    Wheel,
+    /// The wheel with this key held and no other: the wheel alone then does what it does on a file the converter has nothing for.
+    Ctrl,
+    Shift,
+    Alt,
+}
+
+impl RingClick {
+    /// Whether a wheel click with these keys held is the one.
+    pub fn is(self, ctrl: bool, shift: bool, alt: bool) -> bool {
+        match self {
+            Self::Wheel => true,
+            Self::Ctrl => ctrl && !shift && !alt,
+            Self::Shift => shift && !ctrl && !alt,
+            Self::Alt => alt && !ctrl && !shift,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct MenuPrefs {
@@ -928,6 +953,8 @@ pub struct MenuPrefs {
     /// The convert ring: resting while dragging files over the folder they come from shows their target formats around the
     /// pointer, and letting go on one converts them (the converter's step 1c, Filee-style).
     pub convert_ring: bool,
+    /// Which click on a file opens it.
+    pub convert_ring_click: RingClick,
     pub tags: bool,
     /// "Seç": select all, none, invert (Discord, 2026-11-29: "a new context sub menu that gives you options to quickly select/de-select
     /// items without having to rely on keyboard shortcuts").
@@ -1009,6 +1036,7 @@ impl Default for MenuPrefs {
             compress: true,
             convert: true,
             convert_ring: true,
+            convert_ring_click: RingClick::Wheel,
             tags: true,
             select: true,
             shelf: true,
