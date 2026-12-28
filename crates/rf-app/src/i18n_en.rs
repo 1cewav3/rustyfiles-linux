@@ -1924,6 +1924,8 @@ pub const EN: &[(&str, &str)] = &[
     ("Bir program bir klasörü Explorer'da açınca pencere kapanır ve klasör burada açılır. Bu Bilgisayar ve Denetim Masası Explorer'da kalır.", "When any program opens a folder in Explorer, the window closes and the folder opens here. This PC and Control Panel stay in Explorer."),
     // rustyfiles pinned to the taskbar with Windows' own question (issue 184)
     ("Görev çubuğunda rustyfiles", "rustyfiles on the taskbar"),
+    ("Dosya Gezgini'nin menüsünde “rustyfiles'ta aç”", "\"Open in rustyfiles\" in File Explorer's menu"),
+    ("Dosya Gezgini'nde bir klasöre, sürücüye ya da boş alana sağ tıklayınca çıkar. Windows 11'de “Daha fazla seçenek göster” altındadır.", "Appears when you right-click a folder, a drive or the empty space in File Explorer. On Windows 11 it is under \"Show more options\"."),
     ("Windows önce size sorar. Görev çubuğundaki Dosya Gezgini simgesi yine Dosya Gezgini'ni açabilir.", "Windows asks you first. The File Explorer icon on the taskbar may still open File Explorer."),
     ("Windows önce size sorar. Görev çubuğundaki Dosya Gezgini simgesi yine Dosya Gezgini'ni açabilir. Bu taşınabilir kopya Başlat menüsüne de eklenir: Windows yalnızca orada olan programları sabitler.", "Windows asks you first. The File Explorer icon on the taskbar may still open File Explorer. This portable copy is added to the Start menu too: Windows pins only programs that are there."),
     ("rustyfiles sabitlendi. Kaldırmak için görev çubuğundaki simgesine sağ tıklayın.", "rustyfiles is pinned. To unpin it, right-click its icon on the taskbar."),

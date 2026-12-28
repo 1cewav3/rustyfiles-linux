@@ -24,6 +24,8 @@ use crate::t;
 /// "Show more options" — the same idea as Files' filter list.
 const HIDDEN_VERBS: &[&str] = &[
     "open",
+    // (our own entry for Explorer's menu, `rf_win::default_fm::MENU_VERB`)
+    "rustyfiles.open",
     "opennewwindow",
     "opennewtab",
     "opennewprocess",
