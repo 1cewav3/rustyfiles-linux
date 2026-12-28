@@ -32,7 +32,11 @@ enum TagStore {
         return index > 0 && index < colors.count ? colors[index] : nil
     }
 
-    static func color(of name: String) -> NSColor? { all.first { $0.name == name }.flatMap { color($0.color) } }
+    static func color(of name: String) -> NSColor? {
+        if let tag = all.first(where: { $0.name == name }) { return color(tag.color) }
+        // a Finder colour tag left out of the user's own list still has its colour (issue 7148)
+        return NSWorkspace.shared.fileLabels.firstIndex(of: name).flatMap { color($0) }
+    }
 
     static let colorNames: [String] = [
         String(localized: "No colour"), String(localized: "Gray"), String(localized: "Green"), String(localized: "Purple"),

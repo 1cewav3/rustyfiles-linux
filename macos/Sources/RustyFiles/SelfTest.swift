@@ -37,6 +37,15 @@ enum SelfTest {
                 && SidebarSectionOrderView.moving(sidebarOrder, from: 1, before: 0).first == .pinned
                 && SidebarSectionOrderView.moving(sidebarOrder, from: 1, before: 2) == sidebarOrder,
               "a sidebar drop can move a section to either end or leave it in place")
+        do {
+            // a user's own tag list without Finder's red: a file tagged red still gets a red dot (issue 7148)
+            let finderRed = NSWorkspace.shared.fileLabels.count > 6 ? NSWorkspace.shared.fileLabels[6] : ""
+            let savedTags = UserDefaults.standard.object(forKey: "tagList")
+            TagStore.all = [TagStore.Tag(name: "selftest-only", color: 2)]
+            check(!finderRed.isEmpty && TagStore.color(of: finderRed) == TagStore.color(6) && TagStore.color(of: "no such tag") == nil,
+                  "a Finder colour tag has its colour even when the user's tag list leaves it out (issue 7148)")
+            UserDefaults.standard.set(savedTags, forKey: "tagList")
+        }
 
         do {
             let fakeLib = root.appendingPathComponent("Library")
