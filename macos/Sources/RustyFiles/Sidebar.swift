@@ -210,6 +210,7 @@ final class SidebarView: FlippedView {
         let known: [(FileManager.SearchPathDirectory, String)] = [
             (.desktopDirectory, "place-desktop"), (.downloadsDirectory, "place-downloads"), (.documentDirectory, "place-documents"),
             (.picturesDirectory, "place-pictures"), (.musicDirectory, "place-music"), (.moviesDirectory, "place-movies"),
+            (.developerDirectory, "place-developer"),
         ]
         let path = url.standardizedFileURL.path
         for (dir, icon) in known where fm.urls(for: dir, in: .userDomainMask).first?.standardizedFileURL.path == path { return icon }
