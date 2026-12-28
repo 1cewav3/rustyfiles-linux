@@ -625,6 +625,7 @@ fn shell_image(path: &Path, size: u32, kind: Kind) -> anyhow::Result<SourcedImag
         && !folder
         && matches!(kind, Kind::Thumbnail | Kind::ThumbnailOnly)
         && crate::syncroots::thumbnail_provider(path).is_some()
+        && on_this_pc(path)
         && let Some(b) = fresh_sync_root_thumbnail(&factory, thumb_px)
     {
         return Ok((b, Some(PictureSource::Thumbnail)));
@@ -682,6 +683,13 @@ fn shell_image(path: &Path, size: u32, kind: Kind) -> anyhow::Result<SourcedImag
         return r.map(|b| (crate::look::decode::tiff_upright(path, b), shell_source(icon)));
     }
     r.map(|b| (b, shell_source(icon)))
+}
+
+/// Whether a synced file's data is on this PC: a picture forced out of one that is only online could download it.
+fn on_this_pc(path: &Path) -> bool {
+    use rf_core::entry::attrs;
+    use std::os::windows::fs::MetadataExt;
+    std::fs::symlink_metadata(path).is_ok_and(|m| m.file_attributes() & (attrs::OFFLINE | attrs::RECALL_ON_OPEN | attrs::RECALL_ON_DATA_ACCESS) == 0)
 }
 
 /// A synced file's thumbnail extracted by its registered provider, ignoring Windows' shared thumbnail cache.
