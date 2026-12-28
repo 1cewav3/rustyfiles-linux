@@ -895,6 +895,14 @@ pub(super) fn left_width_on(mon: MonId, cx: &App) -> Option<f32> {
     cx.try_global::<Host>().and_then(|h| h.dock(mon)).map(|d| d.widths.left)
 }
 
+/// The one island of Start and the apps stands at the screen's left end ("Everything at the left" with the left island merged): it
+/// gets narrower and wider at its other end only. It did so around its centre, and a thin Dock began far from the edge.
+pub(super) fn starts_at_the_edge(mon: MonId, cx: &App) -> bool {
+    let Some(host) = cx.try_global::<Host>() else { return false };
+    let p = &host.prefs;
+    p.apps_left && !p.unified && !p.position.is_vertical() && host.dock(mon).and_then(|d| d.geo).is_some_and(|g| g.merged)
+}
+
 /// The leading row's share of the rest glass. Space is reserved for apps even when there are many idle pins (issue 1939).
 pub(super) fn leading_width_on(mon: MonId, cx: &App) -> f32 {
     let Some(d) = cx.try_global::<Host>().and_then(|h| h.dock(mon)) else { return 0.0 };
