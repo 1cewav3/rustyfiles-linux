@@ -431,6 +431,11 @@ impl Ops {
 
     /// Stops operation `id`. Gives back the reply of the question it was waiting on, if any
     /// (answered "cancel" here), so the dialog showing it can be taken away.
+    /// Whether the question of `id` is asked in the dialog right now.
+    pub(crate) fn asked_in_dialog(&self, id: u64, cx: &App) -> bool {
+        self.ops.iter().find(|o| o.id == id).and_then(|o| o.question.as_ref()).is_some_and(|q| crate::conflict_dialog::shows(&q.reply, cx))
+    }
+
     fn cancelled(&mut self, id: u64) -> Option<std::rc::Rc<std::cell::RefCell<Option<crate::conflict_dialog::Reply>>>> {
         let op = self.ops.iter_mut().find(|o| o.id == id)?;
         op.cancel.store(true, Ordering::Relaxed);

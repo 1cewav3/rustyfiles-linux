@@ -10354,16 +10354,16 @@ impl FolderView {
             && !crate::places::is_google_drive_mount(d))
     }
 
-    /// The drives "Send to" lists after the SendTo folder's entries, as Explorer's does: the removable and the network ones (root,
-    /// name, icon).
+    /// The drives and devices "Send to" lists after the SendTo folder's entries.
     pub(crate) fn send_to_drives(&self, cx: &App) -> Vec<(PathBuf, String, rf_ui::IconName)> {
         use rf_win::drives::DriveKind;
-        self.places
-            .read(cx)
+        let places = self.places.read(cx);
+        places
             .drives
             .iter()
             .filter(|d| matches!(d.kind, DriveKind::Removable | DriveKind::Network))
             .map(|d| (d.root.clone(), places::drive_name(d), places::drive_icon(d)))
+            .chain(places::send_to_devices(&places.devices))
             .collect()
     }
 
