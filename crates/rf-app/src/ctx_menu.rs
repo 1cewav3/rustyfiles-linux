@@ -999,6 +999,9 @@ impl FolderView {
         let extract_from = v.len();
         if mp.compress && !items.is_empty() && items.iter().all(|p| rf_archive::is_supported(p)) {
             v.push(extract_item(items, cx));
+        } else if mp.compress && in_archive && let Some(archive) = crate::archive_view::archive_of_all(items) {
+            // files and folders inside an open archive: only what is selected comes out (issue 6925)
+            v.push(extract_members_item(items, &archive, cx));
         }
         raise(&mut v, extract_from, &mut type_at);
         // in a tag's view: take that tag off here, without going to the item's folder (issue 469)
@@ -2402,6 +2405,27 @@ pub(crate) fn extract_item(items: &[PathBuf], cx: &App) -> Item {
     };
     let list = items.to_vec();
     Item::sub_click(t!("Çıkar"), icon(L::FolderOutput), sub_items, move |_, cx| crate::status_center::extract_to(cx, list.clone(), to.clone()))
+}
+
+/// The "Çıkar" row for `items` inside `archive`, which is open like a folder: only they come out, beside the archive or into a folder
+/// chosen. They are copied out as F5 copies them, so names already there are asked about and a password is asked for.
+fn extract_members_item(items: &[PathBuf], archive: &std::path::Path, cx: &App) -> Item {
+    // (beside the archive, where "Buraya çıkar" puts the whole of it: the open place itself is inside the file)
+    let dir = archive.parent().map(|d| d.to_path_buf()).unwrap_or_default();
+    let list = items.to_vec();
+    let here = move |_: &mut Window, cx: &mut App| crate::status_center::transfer(cx, Transfer::Copy, list.clone(), dir.clone());
+    let pick = items.to_vec();
+    let sub_items = vec![
+        Item::action(t!("Buraya çıkar"), icon(L::FolderDown), here.clone()),
+        Item::action(t!("Şuraya çıkar…"), icon(L::FolderSearch), move |_, cx| {
+            crate::status_center::copy_pick_titled(cx, pick.clone(), t!("Çıkarılacak klasör").to_string())
+        }),
+    ];
+    // (a click on the row extracts at once only with "Buraya çıkar" chosen in Settings: the other ways make a folder for a whole archive)
+    match cx.global::<crate::settings::Settings>().quick_extract {
+        crate::settings::QuickExtract::Here => Item::sub_click(t!("Çıkar"), icon(L::FolderOutput), sub_items, here),
+        _ => Item::sub(t!("Çıkar"), icon(L::FolderOutput), sub_items),
+    }
 }
 
 /// What a click on "Sıkıştır" makes: `None` when it only opens the submenu (or RAR is chosen and WinRAR is gone).

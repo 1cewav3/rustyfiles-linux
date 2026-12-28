@@ -1945,8 +1945,12 @@ pub fn extract_pick(cx: &mut App, archives: Vec<std::path::PathBuf>) {
 
 /// Asks for a folder (Windows' folder dialog) and copies the items there: F5 of Total Commander's keys in a tab with one pane.
 pub fn copy_pick(cx: &mut App, sources: Vec<std::path::PathBuf>) {
+    copy_pick_titled(cx, sources, t!("Klasöre kopyala").to_string());
+}
+
+/// [`copy_pick`] with the folder dialog's title given: "Şuraya çıkar…" on items inside an archive asks with its own.
+pub(crate) fn copy_pick_titled(cx: &mut App, sources: Vec<std::path::PathBuf>, title: String) {
     let (tx, rx) = futures::channel::oneshot::channel::<Option<std::path::PathBuf>>();
-    let title = t!("Klasöre kopyala").to_string();
     rf_win::sta::run(move |owner| {
         let _ = tx.send(rf_win::dialogs::pick(owner, &title, rf_win::dialogs::Pick::Folder));
     });
