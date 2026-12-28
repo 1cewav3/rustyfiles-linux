@@ -269,6 +269,11 @@ impl Trail {
             if d < 0.5 {
                 continue;
             }
+            // the places the pointer was seen at before and after this piece (a frame between two of the mouse's reports sees it where
+            // it was, so the same place can stand several times in a row)
+            let newer = self.pts[..i - 1].iter().rev().find(|&&p| p != (ax, ay)).copied();
+            let older = self.pts[i + 1..].iter().find(|&&p| p != (bx, by)).copied();
+            let curve = Curve::new(newer, (ax, ay), (bx, by), older);
             let k = ((d / step) as usize).max(1);
             for c in 0..k {
                 if out.len() >= 2 * max {
@@ -284,11 +289,46 @@ impl Trail {
                 if a * 255.0 < 0.5 {
                     continue;
                 }
-                out.push(Ghost { x: ax + (bx - ax) * t, y: ay + (by - ay) * t, a });
+                let (x, y) = curve.at(t);
+                out.push(Ghost { x, y, a });
             }
         }
         // made newest first; blended oldest first, the newest on top
         out.reverse();
+    }
+}
+
+/// The way between two places the pointer was seen at: a curve through them that also follows the places before and after, so a fast
+/// circle is drawn round and not as a polygon with a corner at every report (issue 7056). A centripetal Catmull-Rom spline: it goes
+/// through every place, and with unevenly spaced ones it makes no loop or cusp, as the uniform one does. Places on a straight line
+/// stay on that line.
+struct Curve {
+    a: (f32, f32),
+    b: (f32, f32),
+    /// The direction and speed at `a` and at `b`.
+    ma: (f32, f32),
+    mb: (f32, f32),
+}
+
+impl Curve {
+    /// From `a` to `b`, which differ; `before` and `after` are their neighbours, None at an end of the path (it runs on straight there).
+    fn new(before: Option<(f32, f32)>, a: (f32, f32), b: (f32, f32), after: Option<(f32, f32)>) -> Self {
+        let before = before.unwrap_or((2.0 * a.0 - b.0, 2.0 * a.1 - b.1));
+        let after = after.unwrap_or((2.0 * b.0 - a.0, 2.0 * b.1 - a.1));
+        let knot = |p: (f32, f32), q: (f32, f32)| (q.0 - p.0).hypot(q.1 - p.1).sqrt().max(1e-3);
+        let (k0, k1, k2) = (knot(before, a), knot(a, b), knot(b, after));
+        let ma = |p: f32, a: f32, b: f32| k1 * ((a - p) / k0 - (b - p) / (k0 + k1)) + (b - a);
+        let mb = |a: f32, b: f32, n: f32| (b - a) + k1 * ((n - b) / k2 - (n - a) / (k1 + k2));
+        Curve { a, b, ma: (ma(before.0, a.0, b.0), ma(before.1, a.1, b.1)), mb: (mb(a.0, b.0, after.0), mb(a.1, b.1, after.1)) }
+    }
+
+    /// The place `t` (0-1) of the way from `a` to `b`.
+    fn at(&self, t: f32) -> (f32, f32) {
+        let (t2, t3) = (t * t, t * t * t);
+        let (ha, hb) = (2.0 * t3 - 3.0 * t2 + 1.0, 3.0 * t2 - 2.0 * t3);
+        let (da, db) = (t3 - 2.0 * t2 + t, t3 - t2);
+        let one = |a: f32, ma: f32, b: f32, mb: f32| ha * a + da * ma + hb * b + db * mb;
+        (one(self.a.0, self.ma.0, self.b.0, self.mb.0), one(self.a.1, self.ma.1, self.b.1, self.mb.1))
     }
 }
 
@@ -1561,6 +1601,42 @@ mod tests {
         // nothing older than the window (0.1 ms of a 1.7 ms step: the last 1.8 px of it)
         t.copies(0.000_1, 10.0, 0.5, 0.0, MAX_COPIES, &mut out);
         assert!(out.iter().all(|g| g.x > 28.0));
+    }
+
+    #[test]
+    fn a_fast_circle_is_drawn_round() {
+        // a circle of 200 px, seen every 40 degrees; `frames` frames a report (a screen faster than the mouse sees a place twice)
+        for frames in [1, 3] {
+            let mut t = Trail::default();
+            for i in 0..9 {
+                let turn = (i as f32 * 40.0).to_radians();
+                for _ in 0..frames {
+                    t.step(((turn.cos() * 200.0).round() as i32, (turn.sin() * 200.0).round() as i32), 0.008 / frames as f32, 0.0, 150);
+                }
+            }
+            let mut out = Vec::new();
+            t.copies(0.15, 10.0, 0.5, 0.0, MAX_COPIES, &mut out);
+            // (the first and the last piece have a neighbour on one side only)
+            let inner: Vec<f32> = out.iter().filter(|g| {
+                let turn = g.y.atan2(g.x).to_degrees().rem_euclid(360.0);
+                (41.0..279.0).contains(&turn)
+            }).map(|g| g.x.hypot(g.y)).collect();
+            assert!(inner.len() > 30, "{}", inner.len());
+            // straight pieces cut the circle by up to 12 px
+            assert!(inner.iter().all(|r| (r - 200.0).abs() < 2.5), "{frames}: {inner:?}");
+        }
+    }
+
+    #[test]
+    fn a_straight_uneven_move_stays_on_its_line_and_never_turns_back() {
+        let mut t = Trail::default();
+        for x in [0, 4, 200, 210, 211, 500] {
+            t.step((x, x * 2), 0.008, 0.0, 150);
+        }
+        let mut out = Vec::new();
+        t.copies(0.15, 10.0, 0.5, 0.0, MAX_COPIES, &mut out);
+        assert!(out.iter().all(|g| (g.y - g.x * 2.0).abs() < 0.01), "{out:?}");
+        assert!(out.windows(2).all(|w| w[0].x <= w[1].x + 0.01), "{out:?}");
     }
 
     #[test]
