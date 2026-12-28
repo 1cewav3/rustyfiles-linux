@@ -248,13 +248,14 @@ fn parse_direct_exe_candidate(id: &str) -> Option<DirectExeCandidate<'_>> {
     is_local_exe_path(p).then(|| DirectExeCandidate::Absolute(p.to_path_buf()))
 }
 
-fn direct_exe_path(id: &str) -> Option<(std::path::PathBuf, bool)> {
+/// The local program file behind an "All apps" id that is a path.
+fn direct_exe_path(id: &str) -> Option<std::path::PathBuf> {
     match parse_direct_exe_candidate(id)? {
-        DirectExeCandidate::Absolute(p) => p.is_file().then_some((p, true)),
+        DirectExeCandidate::Absolute(p) => p.is_file().then_some(p),
         DirectExeCandidate::KnownFolder(raw) => {
             let expanded = super::startpins::known_folder_id(raw)?;
             let p = std::path::PathBuf::from(expanded);
-            (is_local_exe_path(&p) && p.is_file()).then_some((p, false))
+            (is_local_exe_path(&p) && p.is_file()).then_some(p)
         }
     }
 }
@@ -275,20 +276,13 @@ pub fn fetch(src: &IconSource, need: u32) -> anyhow::Result<(Bgra, Used)> {
             if let Some(logo) = package_logo(id, need) {
                 return Ok((logo.bgra, Used::PackageAsset));
             }
-            let direct = direct_exe_path(id);
-            // Direct local .exe entries (e.g. non-MSIX apps in Start) can extract without
-            // waiting on rf-shell-sta. Known-folder ids try the shell first to keep any
-            // custom Start-menu shortcut icon, falling back to the .exe if the shell fails.
-            if let Some((ref exe, true)) = direct
-                && let Some(bgra) = extract_icon_file(exe, 0, need)
-            {
-                return Ok((bgra, Used::ProgramFrame));
-            }
+            // The shell first: a shortcut in Start can have an icon of its own, which the program's file does not know. The file is
+            // read when the shell fails or does not answer in time.
             match shell(Used::Shell) {
                 Ok(hit) => Ok(hit),
                 Err(e) => {
-                    if let Some((ref exe, _)) = direct
-                        && let Some(bgra) = extract_icon_file(exe, 0, need)
+                    if let Some(exe) = direct_exe_path(id)
+                        && let Some(bgra) = extract_icon_file(&exe, 0, need)
                     {
                         return Ok((bgra, Used::ProgramFrame));
                     }
