@@ -220,6 +220,27 @@ impl Viewer for VideoViewer {
             v.update(cx, |v, _| v.menu_bottom = bottom);
         }
     }
+    fn keys(&self, cx: &App) -> Vec<&'static str> {
+        // (the letters of video editors and web players; the arrows stay the list's)
+        if self.view.as_ref().is_some_and(|v| v.read(cx).failed.is_none()) { vec!["k", "p", "j", "l"] } else { Vec::new() }
+    }
+    fn on_key(&mut self, key: &str, mods: &Modifiers, _window: &mut Window, cx: &mut App) -> bool {
+        if mods.modified() {
+            return false;
+        }
+        let Some(view) = &self.view else { return false };
+        view.update(cx, |v, cx| {
+            match key {
+                "k" | "p" => v.toggle_play(cx),
+                "j" => v.jump_by(-10.0, cx),
+                "l" => v.jump_by(10.0, cx),
+                _ => return false,
+            }
+            // the controls come up, as with the pointer: they say what the key did
+            v.show_controls(cx);
+            true
+        })
+    }
     fn cleanup(&mut self) {
         self.view = None;
     }
@@ -349,6 +370,24 @@ mod start_tests {
         assert!(may_start(false, Some(2.0), 0.0, f, soon), "the picture begins two seconds into the file");
         assert!(!may_start(false, Some(30.0), 30.0, f, soon), "jumped before it started: the picture of that place");
         assert!(may_start(false, None, 0.0, f, PICTURE_WAIT), "it never comes");
+    }
+}
+
+/// Where the next jump starts: at the last one's target while the player has not told of it yet (`pos` is up to 250 ms old, and two
+/// quick presses went forward by one).
+fn jump_from(last: Option<(f64, Duration)>, pos: f64) -> f64 {
+    last.filter(|(_, ago)| *ago < SEEK_HOLD).map_or(pos, |(target, _)| target)
+}
+
+#[cfg(test)]
+mod jump_tests {
+    use super::{Duration, jump_from};
+
+    #[test]
+    fn quick_jumps_add_up() {
+        assert_eq!(jump_from(Some((14.0, Duration::from_millis(100))), 4.0), 14.0, "the player still says 4 s");
+        assert_eq!(jump_from(Some((14.0, Duration::from_secs(3))), 17.0), 17.0, "long ago: from where it is now");
+        assert_eq!(jump_from(None, 4.0), 4.0);
     }
 }
 
@@ -1115,6 +1154,28 @@ impl Render for MediaView {
                 .p_4()
                 .child(div().text_color(p.text).child(t!("Bu dosya oynatılamıyor")))
                 .child(div().text_xs().text_color(p.text_secondary).child(e.clone()))
+                // (not for a file still being downloaded: what is shown is HyperDownload's stream, no file another program could open)
+                .children(crate::look::stream::parse(&self.path).is_none().then(|| {
+                    div()
+                        .id("media-open-outside")
+                        .mt_2()
+                        .px_3()
+                        .py_1p5()
+                        .rounded(crate::theme::RADIUS_SM)
+                        .border_1()
+                        .border_color(p.border)
+                        .text_sm()
+                        .text_color(p.text)
+                        .hover(|s| s.bg(p.hover))
+                        .active(|s| s.bg(p.pressed))
+                        // (a press here is not the start of dragging the file out of the preview)
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .child(t!("Varsayılan programla aç"))
+                        .on_click(cx.listener(|v, _, window, _| {
+                            crate::look::window::open_as_usual(v.path.clone());
+                            window.remove_window();
+                        }))
+                }))
                 .into_any_element();
         }
         if !self.video {
@@ -1489,11 +1550,12 @@ impl MediaView {
             .into_any_element()
     }
 
-    /// Back or forward by `by` seconds (the music view's buttons).
+    /// Back or forward by `by` seconds (the music view's buttons, J and L).
     fn jump_by(&mut self, by: f64, cx: &mut Context<Self>) {
         let (_, pos, dur) = self.play_state();
         if dur > 0.0 {
-            self.seek_fraction(((pos + by) / dur).clamp(0.0, 1.0));
+            let from = jump_from(self.seek_hold.map(|(f, at)| (f * dur, at.elapsed())), pos);
+            self.seek_fraction(((from + by) / dur).clamp(0.0, 1.0));
             cx.notify();
         }
     }
