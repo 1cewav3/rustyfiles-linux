@@ -2207,6 +2207,9 @@ pub struct Settings {
     /// The path in the address bar shows the folders' names on the disk (`C:\Users\me\Documents`) instead of the names Windows
     /// translates them to (`C:\Kullanıcılar\me\Belgeler`), as typed or used by programs (issue 442). Off: Explorer's look.
     pub address_real_names: bool,
+    /// A slash between the folders in the address bar (`C:/Users/me`) instead of an arrow, and in the path above each pane. Only the look:
+    /// a copied path has Windows' own backslashes. Off: Explorer's look.
+    pub address_slashes: bool,
     /// Double-clicking a ZIP/7z/tar opens it like a folder (read-only).
     pub browse_archives: bool,
     /// Double-clicking an archive extracts it, as a click on "Çıkar" does (`quick_extract`), whatever `browse_archives` says (issue 3055).
@@ -3332,6 +3335,7 @@ impl Default for Settings {
             sidebar_tree_follow: true,
             address_commands: true,
             address_real_names: false,
+            address_slashes: false,
             browse_archives: true,
             extract_on_open: false,
             archive_remember_passwords: true,
