@@ -759,6 +759,7 @@ pub fn raise_no_activate(hwnd: isize) {
 
 /// Topmost visible, non-cloaked root window containing screen point `(x, y)` (device px), skipping `skip` (`0` when none).
 /// Walks Z-order without sending `WM_NCHITTEST` so it is safe while another window is dragging.
+/// A window that lets the pointer through there ([`lets_pointer_through`]) does not count, though its rectangle holds the point.
 pub fn root_window_at_screen_excluding(x: i32, y: i32, skip: isize) -> isize {
     use windows::Win32::Foundation::RECT;
     use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
@@ -776,7 +777,7 @@ pub fn root_window_at_screen_excluding(x: i32, y: i32, skip: isize) -> isize {
                     let _ = DwmGetWindowAttribute(h, DWMWA_CLOAKED, (&mut cloaked as *mut u32).cast(), std::mem::size_of::<u32>() as u32);
                     if cloaked == 0 {
                         let mut r = RECT::default();
-                        if GetWindowRect(h, &mut r).is_ok() && x >= r.left && x < r.right && y >= r.top && y < r.bottom {
+                        if GetWindowRect(h, &mut r).is_ok() && x >= r.left && x < r.right && y >= r.top && y < r.bottom && !lets_pointer_through(h, x, y) {
                             return raw;
                         }
                     }
@@ -786,6 +787,23 @@ pub fn root_window_at_screen_excluding(x: i32, y: i32, skip: isize) -> isize {
         }
     }
     0
+}
+
+/// Whether `h` is see-through for the pointer at the screen point: fully transparent there, or a hole in its shape, like an invisible
+/// overlay another program keeps over the whole screen. Windows answers for this one window and sends it no message, so a program
+/// that hangs holds nothing up. Only the client area can be asked about; the frame and the title bar always count as solid.
+fn lets_pointer_through(h: HWND, x: i32, y: i32) -> bool {
+    use windows::Win32::Foundation::{POINT, RECT};
+    use windows::Win32::Graphics::Gdi::ScreenToClient;
+    use windows::Win32::UI::WindowsAndMessaging::{CWP_ALL, ChildWindowFromPointEx, GetClientRect};
+    let mut p = POINT { x, y };
+    let mut r = RECT::default();
+    unsafe {
+        ScreenToClient(h, &mut p).as_bool()
+            && GetClientRect(h, &mut r).is_ok()
+            && p.x >= 0 && p.x < r.right && p.y >= 0 && p.y < r.bottom
+            && ChildWindowFromPointEx(h, p, CWP_ALL).0.is_null()
+    }
 }
 
 /// Takes a window off the screen at once; it stays alive. For a window that is closing: what is still done before it is destroyed
@@ -973,6 +991,69 @@ mod draw_cloaked_tests {
         }
         assert_eq!(painted, label.0 as isize, "the label was drawn inside the call");
         assert_ne!(ex & WS_EX_TRANSPARENT.0, 0, "clicks still go through it afterwards");
+    }
+}
+
+#[cfg(test)]
+mod window_at_point_tests {
+    use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, WPARAM};
+    use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, DefWindowProcW, DestroyWindow, LWA_ALPHA, RegisterClassW, SW_SHOWNOACTIVATE, SetLayeredWindowAttributes, ShowWindow,
+        WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    };
+    use windows::core::w;
+
+    unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+        unsafe { DefWindowProcW(hwnd, msg, wp, lp) }
+    }
+
+    /// A tiny window on top of all, `seen` or fully see-through.
+    fn small_window(seen: bool) -> HWND {
+        let inst = unsafe { GetModuleHandleW(None) }.unwrap();
+        let class = w!("rustyfiles-window-at-point-test");
+        let wc = WNDCLASSW { lpfnWndProc: Some(wndproc), hInstance: inst.into(), lpszClassName: class, ..Default::default() };
+        unsafe {
+            RegisterClassW(&wc);
+            let ex = WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_LAYERED;
+            let h = CreateWindowExW(ex, class, w!(""), WS_POPUP, 40, 40, 8, 8, None, None, Some(inst.into()), None).unwrap();
+            SetLayeredWindowAttributes(h, COLORREF(0), if seen { 255 } else { 0 }, LWA_ALPHA).unwrap();
+            let _ = ShowWindow(h, SW_SHOWNOACTIVATE);
+            h
+        }
+    }
+
+    #[test]
+    fn a_see_through_window_on_top_covers_nothing_and_a_solid_one_does() {
+        let below = small_window(true).0 as isize;
+        let overlay = small_window(false).0 as isize;
+        let mut ours = vec![below, overlay];
+        // (a window of another program that comes up over ours for a moment is not what is asked about)
+        let at = |ours: &[isize], skip| {
+            let mut found = 0;
+            for _ in 0..20 {
+                found = super::root_window_at_screen_excluding(43, 43, skip);
+                if ours.contains(&found) {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            found
+        };
+        let alone = [below, overlay].map(|h| super::lets_pointer_through(HWND(h as *mut _), 43, 43));
+        let through = at(&ours, 0);
+        let above = small_window(true).0 as isize;
+        ours.push(above);
+        let covered = at(&ours, 0);
+        let skipped = at(&ours, above);
+        for h in [above, overlay, below] {
+            let _ = unsafe { DestroyWindow(HWND(h as *mut _)) };
+        }
+        let all = format!("below {below}, overlay {overlay}, above {above}");
+        assert_eq!(alone, [false, true], "only the overlay is see-through ({all})");
+        assert_eq!(through, below, "the overlay lets the pointer through ({all})");
+        assert_eq!(covered, above, "a window that takes the pointer covers the others ({all})");
+        assert_eq!(skipped, below, "the window left out is never the answer, nor the overlay under it ({all})");
     }
 }
 
