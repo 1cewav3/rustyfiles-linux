@@ -513,6 +513,7 @@ final class SidebarListView: HoverView {
                 if !tags.contains(name) { tags.append(name) }
                 try? (u as NSURL).setResourceValue(tags, forKey: .tagNamesKey)
             }
+            FileOps.notifyChanged(urls.map { $0.deletingLastPathComponent() })
             return true
         }
         if items[i].kind == .trash {

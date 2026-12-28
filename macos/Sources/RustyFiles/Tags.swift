@@ -56,7 +56,8 @@ enum TagStore {
 
     /// Gives `new` in place of `old` (nil: takes it away) on every file that has `old`.
     nonisolated static func retag(_ old: String, to new: String?) {
-        for path in files(tagged: old) {
+        let paths = files(tagged: old)
+        for path in paths {
             var u = URL(fileURLWithPath: path)
             var tags = (try? u.resourceValues(forKeys: [.tagNamesKey]).tagNames) ?? []
             tags.removeAll { $0 == old }
@@ -64,6 +65,8 @@ enum TagStore {
             try? (u as NSURL).setResourceValue(tags, forKey: .tagNamesKey)
             u.removeAllCachedResourceValues()
         }
+        let folders = paths.map { URL(fileURLWithPath: $0).deletingLastPathComponent() }
+        DispatchQueue.main.async { MainActor.assumeIsolated { FileOps.notifyChanged(folders) } }
     }
 
     static func rename(_ i: Int) {
