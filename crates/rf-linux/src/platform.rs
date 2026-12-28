@@ -3984,6 +3984,14 @@ pub mod handover {
         dir.join(format!("{app}-{}.sock", unsafe { libc::getuid() }))
     }
 
+    /// Held from the last look for a first instance until this one has its socket. The kernel lets go of it when the process ends, however
+    /// it ends; the file stays. `None` (it cannot be made): the launch goes on without it.
+    fn start_lock(app: &str) -> Option<std::fs::File> {
+        let f = std::fs::File::options().create(true).truncate(false).write(true).open(socket_path(app).with_extension("lock")).ok()?;
+        f.lock().ok()?;
+        Some(f)
+    }
+
     pub struct Ack(Option<UnixStream>);
     impl Ack {
         fn answer(&mut self, word: &str) -> bool {
@@ -4063,6 +4071,12 @@ pub mod handover {
         // A "no" is asked again for a moment: the running one may be between two states (a window closing, one being made). Going on
         // at once made a second rustyfiles with a window of its own, which then lived on in the background (issue 2).
         let mut answer = request(app, message, lim);
+        // Nobody there: this one becomes the first, one launch at a time. Two launches from a cold disk wait for the same blocks and get
+        // here together; both found nobody and both stayed. The one that waited for the lock looks again and finds the other.
+        let _starting = answer.is_err().then(|| start_lock(app));
+        if answer.is_err() {
+            answer = request(app, message, lim);
+        }
         let mut tries = 0;
         while matches!(answer, Ok(Some(false))) && tries < 6 {
             std::thread::sleep(Duration::from_millis(250));
@@ -4135,6 +4149,37 @@ pub mod handover {
         }
 
         #[test]
+        fn a_socket_left_by_a_crash_is_taken_over() {
+            let app = format!("rf-test-stale-{}", std::process::id());
+            let lim = Limits { connect: Duration::from_secs(1), stall: Duration::from_secs(1), exit_wait: Duration::from_secs(1) };
+            // a socket file nobody listens on
+            drop(UnixListener::bind(socket_path(&app)).unwrap());
+            assert!(matches!(acquire_in(&app, "", &lim), Role::Primary(_)));
+            assert!(take_listener(&app).is_some());
+            let _ = std::fs::remove_file(socket_path(&app));
+        }
+
+        #[test]
+        fn launches_at_the_same_moment_leave_one_first_instance() {
+            let app = format!("rf-test-together-{}", std::process::id());
+            let lim = Limits { connect: Duration::from_secs(1), stall: Duration::from_millis(100), exit_wait: Duration::from_secs(1) };
+            for _ in 0..5 {
+                let gate = std::sync::Barrier::new(4);
+                let firsts = std::thread::scope(|s| {
+                    let all: Vec<_> = (0..4).map(|_| s.spawn(|| {
+                        gate.wait();
+                        matches!(acquire_in(&app, "/tmp/some folder", &lim), Role::Primary(_))
+                    })).collect();
+                    all.into_iter().map(|t| t.join().unwrap()).filter(|first| *first).count()
+                });
+                assert_eq!(firsts, 1);
+                assert!(take_listener(&app).is_some());
+            }
+            let _ = std::fs::remove_file(socket_path(&app));
+            let _ = std::fs::remove_file(socket_path(&app).with_extension("lock"));
+        }
+
+        #[test]
         fn a_slow_first_instance_keeps_its_socket() {
             let app = format!("rf-test-slow-{}", std::process::id());
             let lim = Limits { connect: Duration::from_secs(1), stall: Duration::from_millis(200), exit_wait: Duration::from_secs(1) };
@@ -4148,17 +4193,6 @@ pub mod handover {
                 ack.done();
             });
             assert_eq!(rx.recv_timeout(Duration::from_secs(2)).unwrap(), "/tmp/some folder");
-            let _ = std::fs::remove_file(socket_path(&app));
-        }
-
-        #[test]
-        fn a_socket_left_by_a_crash_is_taken_over() {
-            let app = format!("rf-test-stale-{}", std::process::id());
-            let lim = Limits { connect: Duration::from_secs(1), stall: Duration::from_secs(1), exit_wait: Duration::from_secs(1) };
-            // a socket file nobody listens on
-            drop(UnixListener::bind(socket_path(&app)).unwrap());
-            assert!(matches!(acquire_in(&app, "", &lim), Role::Primary(_)));
-            assert!(take_listener(&app).is_some());
             let _ = std::fs::remove_file(socket_path(&app));
         }
     }
