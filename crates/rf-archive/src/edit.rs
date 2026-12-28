@@ -16,7 +16,7 @@
 //! protected archive protected; an unprotected archive is never encrypted by an edit.
 
 use std::cell::{Cell, RefCell};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::io::{self, BufReader, BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -1161,8 +1161,26 @@ impl Read for Taped {
     }
 }
 
+/// Where the content of a name of the old tar is, for the hard links that lead to that name.
+#[derive(Clone)]
+enum Content {
+    /// Under this name now.
+    At(Vec<u8>),
+    /// In the entry of this number of the old archive, which is not copied.
+    Left(usize),
+}
+
+/// A name of a tar as its hard links are matched to it: `./a` and `a/` are `a`.
+fn tar_key(name: &[u8]) -> Vec<u8> {
+    name.split(|b| *b == b'/').filter(|c| !c.is_empty() && *c != b".").collect::<Vec<_>>().join(&b'/')
+}
+
 /// Copies the old tar entries (minus the removed ones) into a new builder, then the new items. An entry whose name stays is copied
 /// byte for byte: its name need not be UTF-8, and its records may say more than the reader knows.
+///
+/// A file with more names is in a tar once: its other names are hard links, entries that only say the first name. So a link follows
+/// its file to a new name, and when the file goes and the link stays, the content is written under the link's name. By then the
+/// content has gone by, so it takes a second reading of the old archive, made only in that case.
 fn tar_copy<W: Write>(
     w: W,
     open: &dyn Fn(Rc<Cell<u64>>) -> Result<Box<dyn Read>>,
@@ -1175,11 +1193,15 @@ fn tar_copy<W: Write>(
     let mut tb = tar::Builder::new(w);
     let mut n_removed = 0u64;
     let added: HashSet<&str> = items.iter().map(|i| i.name.as_str()).collect();
+    // (only the names this edit renames or removes)
+    let mut contents: HashMap<Vec<u8>, Content> = HashMap::new();
+    // The names that stay without their content: the number of the entry that has it.
+    let mut owed: BTreeMap<Vec<u8>, usize> = BTreeMap::new();
     let counter = Rc::new(Cell::new(0u64));
     let tape = Rc::new(RefCell::new(Tape { old: open(counter.clone())?, at: 0, from: 0, kept: Vec::new() }));
     let mut ar = tar::Archive::new(Taped(tape.clone()));
     let mut chunk = vec![0; CHUNK];
-    for e in ar.entries().context(crate::tr::tr("Tar okunamadı"))? {
+    for (i, e) in ar.entries().context(crate::tr::tr("Tar okunamadı"))?.enumerate() {
         check(ctx)?;
         let mut e = e.and_then(crate::holes::Entry::new).context(crate::tr::tr("Tar girdisi okunamadı"))?;
         let stored = tar_stored(e.raw()).context(crate::tr::tr("Tar girdisi okunamadı"))?;
@@ -1194,17 +1216,37 @@ fn tar_copy<W: Write>(
         let record = t.is_pax_global_extensions() || t.is_pax_local_extensions() || t.is_gnu_longname() || t.is_gnu_longlink();
         let old_name = e.path_bytes().into_owned();
         let name = String::from_utf8_lossy(&old_name).into_owned();
+        let to = if t.is_hard_link() { e.link_name_bytes().map(|to| to.into_owned()) } else { None };
+        let of = to.as_ref().and_then(|to| contents.get(&tar_key(to)).cloned());
         // (what the list does not show was not asked about: an added item takes the place of the entry of its name)
         let listed = t.is_file() || t.is_dir() || t.is_contiguous() || t.is_gnu_sparse() || t.is_symlink();
         let gone = removed(&name);
         if !record && (gone || !listed && added.contains(norm(&name).as_str())) {
             n_removed += gone as u64;
+            if !t.is_dir() {
+                contents.insert(tar_key(&old_name), of.unwrap_or_else(|| to.map_or(Content::Left(i), Content::At)));
+            }
             continue;
         }
         let new_name = if record { None } else { map(&name).map(|new| tar_renamed(&old_name, &new)) };
+        if let Some(Content::Left(from)) = of {
+            contents.insert(tar_key(&old_name), Content::Left(from));
+            owed.insert(new_name.unwrap_or(old_name), from);
+            continue;
+        }
+        match &new_name {
+            Some(new) if !t.is_dir() => _ = contents.insert(tar_key(&old_name), Content::At(new.clone())),
+            // (of two entries with one name the later one counts)
+            _ if !record && !contents.is_empty() => _ = contents.remove(&tar_key(&old_name)),
+            _ => {}
+        }
+        if !record {
+            owed.remove(new_name.as_ref().unwrap_or(&old_name));
+        }
+        let to = if let Some(Content::At(to)) = of { Some(to) } else { None };
         let failed = || crate::tr::tr("Kopyalanamadı: {name}").replace("{name}", &name);
-        if let Some(new) = new_name {
-            tar_keep(&mut tb, &mut e, &new).with_context(failed)?;
+        if new_name.is_some() || to.is_some() {
+            tar_keep(&mut tb, &mut e, new_name.as_ref().unwrap_or(&old_name), to).with_context(failed)?;
         } else {
             tb.get_mut().write_all(&head).with_context(failed)?;
             tape.borrow_mut().from = 0;
@@ -1230,6 +1272,36 @@ fn tar_copy<W: Write>(
         ctx.emit(false);
     }
     ctx.done = old_len;
+    if !owed.is_empty() {
+        let mut left: HashMap<usize, Vec<Vec<u8>>> = HashMap::new();
+        for (name, from) in owed {
+            left.entry(from).or_default().push(name);
+        }
+        ctx.total = ctx.total.saturating_add(old_len);
+        let read = Rc::new(Cell::new(0u64));
+        let mut ar = tar::Archive::new(open(read.clone())?);
+        for (i, e) in ar.entries().context(crate::tr::tr("Tar okunamadı"))?.enumerate() {
+            check(ctx)?;
+            let mut e = e.and_then(crate::holes::Entry::new).context(crate::tr::tr("Tar girdisi okunamadı"))?;
+            if let Some(names) = left.remove(&i) {
+                let mut h = tar_keep(&mut tb, &mut e, &names[0], None)?;
+                h.set_entry_type(tar::EntryType::Link);
+                h.set_size(0);
+                for name in &names[1..] {
+                    tar_names(&mut tb, &mut h, name, Some(&names[0]))?;
+                    tb.append(&h, io::empty())?;
+                }
+                ctx.current = String::from_utf8_lossy(&names[0]).into_owned();
+            }
+            ctx.done = old_len + read.get();
+            ctx.emit(false);
+            if left.is_empty() {
+                break;
+            }
+        }
+        anyhow::ensure!(left.is_empty(), crate::tr::tr("Tar okunamadı"));
+        ctx.done = 2 * old_len;
+    }
     for item in items {
         tar_put(&mut tb, item, ctx)?;
     }
@@ -1293,12 +1365,12 @@ fn tar_names<W: Write>(tb: &mut tar::Builder<W>, h: &mut tar::Header, name: &[u8
     Ok(())
 }
 
-/// Writes an entry of the old tar under another name.
-fn tar_keep<W: Write, R: Read>(tb: &mut tar::Builder<W>, e: &mut crate::holes::Entry<R>, name: &[u8]) -> Result<()> {
+/// Writes an entry of the old tar under another name, a link with another target if there is one; the header it got.
+fn tar_keep<W: Write, R: Read>(tb: &mut tar::Builder<W>, e: &mut crate::holes::Entry<R>, name: &[u8], to: Option<Vec<u8>>) -> Result<tar::Header> {
     let t = e.header().entry_type();
     let mut h = e.header().clone();
     let link = t.is_symlink() || t.is_hard_link();
-    let to = if link { e.link_name_bytes().map(|to| to.into_owned()) } else { None };
+    let to = to.or_else(|| if link { e.link_name_bytes().map(|to| to.into_owned()) } else { None });
     // the data is read whole, holes filled in, so the header has to say that size: the old one may hold another, or none
     // (a file over 8 GB has it in a record beside the header)
     if t.is_gnu_sparse() {
@@ -1312,7 +1384,7 @@ fn tar_keep<W: Write, R: Read>(tb: &mut tar::Builder<W>, e: &mut crate::holes::E
     h.set_size(size);
     tar_names(tb, &mut h, name, to.as_deref())?;
     tb.append(&h, e.take(size))?;
-    Ok(())
+    Ok(h)
 }
 
 #[cfg(test)]
@@ -1939,6 +2011,189 @@ mod tests {
         let names: Vec<Vec<u8>> = ar.entries().unwrap().map(|e| e.unwrap().path_bytes().into_owned()).collect();
         let name = |rest: &[u8]| ["ż/".as_bytes(), rest].concat();
         assert_eq!(names, [name(b""), name(b"zdj\xeacie"), name(b"zdj\xb1cie"), name(&long)]);
+    }
+
+    /// A tar as Linux writes it: a member is `name=content`, or `name>target` for a hard link (one more name of that file).
+    fn tar_with(name: &str, members: &[&str]) -> PathBuf {
+        let mut tb = tar::Builder::new(Vec::new());
+        for m in members {
+            let mut h = tar::Header::new_gnu();
+            h.set_mode(0o644);
+            h.set_mtime(1_600_000_000);
+            if let Some((name, to)) = m.split_once('>') {
+                h.set_entry_type(tar::EntryType::Link);
+                h.set_size(0);
+                tb.append_link(&mut h, name, to).unwrap();
+            } else {
+                let (name, data) = m.split_once('=').unwrap();
+                h.set_size(data.len() as u64);
+                if name.starts_with("./") {
+                    // (the builder leaves the "./" out)
+                    h.as_gnu_mut().unwrap().name[..name.len()].copy_from_slice(name.as_bytes());
+                    h.set_cksum();
+                    tb.append(&h, data.as_bytes()).unwrap();
+                } else {
+                    tb.append_data(&mut h, name, data.as_bytes()).unwrap();
+                }
+            }
+        }
+        tar_file(name, &tb.into_inner().unwrap())
+    }
+
+    /// The members of a tar in the words of [`tar_with`].
+    fn tar_members(arch: &Path) -> Vec<String> {
+        let mut ar = tar::Archive::new(open_stream(kind_of(arch).unwrap(), arch, Rc::default()).unwrap());
+        ar.entries()
+            .unwrap()
+            .map(|e| {
+                let mut e = e.unwrap();
+                let name = String::from_utf8_lossy(&e.path_bytes()).into_owned();
+                if e.header().entry_type().is_hard_link() {
+                    return format!("{name}>{}", String::from_utf8_lossy(&e.link_name_bytes().unwrap()));
+                }
+                let mut data = String::new();
+                e.read_to_string(&mut data).unwrap();
+                format!("{name}={data}")
+            })
+            .collect()
+    }
+
+    /// The other name of a renamed file went on leading to the old one, which is not there any more, and did not come out.
+    #[test]
+    fn a_renamed_file_in_a_tar_keeps_its_other_names() {
+        for ext in ["tar", "tar.gz", "tar.zst", "tar.xz", "tar.bz2"] {
+            let arch = tar_with(&format!("a.{ext}"), &["x.txt=one", "y.txt>x.txt", "z.txt>y.txt"]);
+            run_rename(&arch, "x.txt", "new.txt", &opts(None)).unwrap();
+            assert_eq!(tar_members(&arch), ["new.txt=one", "y.txt>new.txt", "z.txt>y.txt"], "{ext}");
+            let _ = fs::remove_dir_all(arch.parent().unwrap());
+        }
+        // a folder: the names in it and the names outside; a name of the same start is another folder's
+        let arch = tar_with("a.tar", &["p/x=one", "p/y>p/x", "q/z>p/x", "p2/x=two", "q/w>p2/x", "q/v>p/y", "q/a=three"]);
+        run_rename(&arch, "p", "new", &opts(None)).unwrap();
+        assert_eq!(tar_members(&arch), ["new/x=one", "new/y>new/x", "q/z>new/x", "p2/x=two", "q/w>p2/x", "q/v>new/y", "q/a=three"]);
+        // the folder of the other name only
+        run_rename(&arch, "q", "r", &opts(None)).unwrap();
+        assert_eq!(tar_members(&arch), ["new/x=one", "new/y>new/x", "r/z>new/x", "p2/x=two", "r/w>p2/x", "r/v>new/y", "r/a=three"]);
+        let _ = fs::remove_dir_all(arch.parent().unwrap());
+    }
+
+    /// A tar holds a file with two names once. With its first name went the content, though the other name stayed in the archive.
+    #[test]
+    fn a_file_deleted_from_a_tar_stays_under_its_other_names() {
+        for ext in ["tar", "tar.gz", "tar.zst", "tar.xz", "tar.bz2"] {
+            let arch = tar_with(&format!("a.{ext}"), &["p/x=one", "b=two", "y>p/x", "z>p/x", "w>y", "c>b"]);
+            assert_eq!(run_delete(&arch, &["p/x"]).removed, 1);
+            assert_eq!(tar_members(&arch), ["b=two", "c>b", "w=one", "y>w", "z>w"], "{ext}");
+            let out = arch.with_file_name("out");
+            let st = extract_with(&arch, &out, &opts(None), &mut |_| {}, &|| false).unwrap();
+            assert_eq!((st.files, st.skipped), (5, 0));
+            for (name, data) in [("b", "two"), ("c", "two"), ("w", "one"), ("y", "one"), ("z", "one")] {
+                assert_eq!(fs::read_to_string(out.join(name)).unwrap(), data, "{ext} {name}");
+            }
+            let _ = fs::remove_dir_all(arch.parent().unwrap());
+        }
+        // its folder, with one of the other names in it
+        let arch = tar_with("a.tar", &["p/x=one", "p/y>p/x", "q/z>p/y", "q/a=two"]);
+        run_delete(&arch, &["p"]);
+        assert_eq!(tar_members(&arch), ["q/a=two", "q/z=one"]);
+        // only the name in the middle: the last one leads to the file itself
+        let arch = tar_with("a.tar", &["x=one", "p/y>x", "p/a=two", "z>p/y"]);
+        run_delete(&arch, &["p"]);
+        assert_eq!(tar_members(&arch), ["x=one", "z>x"]);
+        // every name of it
+        let arch = tar_with("a.tar", &["p/x=one", "p/y>p/x", "b=two"]);
+        run_delete(&arch, &["p"]);
+        assert_eq!(tar_members(&arch), ["b=two"]);
+    }
+
+    /// The same when a new file takes the first name: the other name keeps the old content.
+    #[test]
+    fn a_file_replaced_in_a_tar_keeps_its_old_content_under_its_other_name() {
+        let arch = tar_with("a.tar", &["x.txt=old", "y.txt>x.txt"]);
+        let new = arch.with_file_name("x.txt");
+        fs::write(&new, "new").unwrap();
+        add_with(&arch, &[new], "", &opts(None), &|_| crate::Taken::Replace, &mut |_| {}, &|| false).unwrap();
+        assert_eq!(tar_members(&arch), ["y.txt=old", "x.txt=new"]);
+        // the list does not show the other names: a file added under one takes its place
+        let arch = tar_with("a.tar", &["x=old", "y>x", "z>y"]);
+        let new = arch.with_file_name("y");
+        fs::write(&new, "new").unwrap();
+        add(&arch, &[new], "", &opts(None), &mut |_| {}, &|| false).unwrap();
+        assert_eq!(tar_members(&arch), ["x=old", "z>x", "y=new"]);
+    }
+
+    /// However the target is written, and what was broken before is left as it was.
+    #[test]
+    fn hard_links_of_a_tar_are_found_by_every_spelling_of_their_target() {
+        let arch = tar_with("a.tar", &["./x=one", "y>x", "z>./x"]);
+        assert_eq!(tar_members(&arch), ["./x=one", "y>x", "z>./x"]);
+        run_rename(&arch, "x", "new", &opts(None)).unwrap();
+        assert_eq!(tar_members(&arch), ["new=one", "y>new", "z>new"]);
+        // longer than the field of the header, before and after
+        let long = "long/".repeat(40);
+        let arch = tar_with("a.tar", &[&format!("{long}x=one"), &format!("y>{long}x")]);
+        run_rename(&arch, &format!("{long}x"), "new", &opts(None)).unwrap();
+        assert_eq!(tar_members(&arch), [format!("{long}new=one"), format!("y>{long}new")]);
+        run_rename(&arch, "long", "p", &opts(None)).unwrap();
+        run_delete(&arch, &["p"]);
+        assert_eq!(tar_members(&arch), ["y=one"]);
+        // nothing had that name
+        let arch = tar_with("a.tar", &["p/a=one", "y>p/lost", "b=two"]);
+        run_rename(&arch, "p", "q", &opts(None)).unwrap();
+        run_delete(&arch, &["b"]);
+        assert_eq!(tar_members(&arch), ["q/a=one", "y>p/lost"]);
+        // a later file of the same name is the one that counts
+        let arch = tar_with("a.tar", &["p/x=one", "y>p/x", "z>p/x", "y=two"]);
+        run_delete(&arch, &["p"]);
+        assert_eq!(tar_members(&arch), ["y=two", "z=one"]);
+    }
+
+    /// The targets a PAX archive keeps in a record of their own.
+    #[test]
+    fn hard_links_of_a_pax_tar_follow_too() {
+        let long = "ğ/".repeat(80);
+        let mut tb = tar::Builder::new(Vec::new());
+        let mut h = tar::Header::new_ustar();
+        h.set_size(3);
+        h.set_path("short").unwrap();
+        h.set_cksum();
+        tb.append_pax_extensions([("path", format!("{long}x").as_bytes())]).unwrap();
+        tb.append(&h, &b"one"[..]).unwrap();
+        let mut h = tar::Header::new_ustar();
+        h.set_entry_type(tar::EntryType::Link);
+        h.set_size(0);
+        h.set_path("y").unwrap();
+        h.set_link_name("short").unwrap();
+        h.set_cksum();
+        tb.append_pax_extensions([("linkpath", format!("{long}x").as_bytes())]).unwrap();
+        tb.append(&h, io::empty()).unwrap();
+        let arch = tmp("pax").join("a.tar");
+        fs::write(&arch, tb.into_inner().unwrap()).unwrap();
+        assert_eq!(tar_members(&arch), [format!("{long}x=one"), format!("y>{long}x")]);
+        run_rename(&arch, &format!("{long}x"), "new", &opts(None)).unwrap();
+        assert_eq!(tar_members(&arch), [format!("{long}new=one"), format!("y>{long}new")]);
+        run_delete(&arch, &["ğ"]);
+        assert_eq!(tar_members(&arch), ["y=one"]);
+    }
+
+    /// An edit that has to read the archive twice can be stopped in the second reading as well.
+    #[test]
+    fn a_cancelled_edit_of_a_tar_with_hard_links_changes_nothing() {
+        let arch = tar_with("a.tar", &["x=one", "y>x", "b=two"]);
+        let bytes = fs::read(&arch).unwrap();
+        let mut stopped = 0;
+        for after in 0.. {
+            let asked = Cell::new(0);
+            let r = delete(&arch, &["x".into()], &opts(None), &mut |_| {}, &|| asked.replace(asked.get() + 1) >= after);
+            if r.is_ok() {
+                break;
+            }
+            stopped += 1;
+            assert_eq!(fs::read(&arch).unwrap(), bytes);
+            assert!(!part_path(&arch).exists());
+        }
+        assert!(stopped > 3, "{stopped}");
+        assert_eq!(tar_members(&arch), ["b=two", "y=one"]);
     }
 
     #[test]
