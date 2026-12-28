@@ -1134,8 +1134,9 @@ pub fn remove(id: &str) -> Result<(), String> {
     }
     let name = link_name(id);
     let r = std::fs::remove_dir_all(&dir).map_err(|e| e.to_string());
-    if let (Some(name), Some(s)) = (name, crate::settings::Settings::load_readonly()) {
-        sync_entry(id, &name, s.addons_in_start);
+    if let Some(name) = name {
+        // (with no settings file yet the shortcuts still go: a removed add-on leaves none behind)
+        sync_entry(id, &name, crate::settings::Settings::load_readonly().is_none_or(|s| s.addons_in_start));
     }
     CHANGES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     r
