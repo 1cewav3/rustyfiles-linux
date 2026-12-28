@@ -329,6 +329,13 @@ pub fn shell_picture_here(path: &Path, size: u32) -> Option<Bgra> {
     shell_image(path, size, if path.is_dir() { Kind::Thumbnail } else { Kind::ThumbnailOnly }).ok().map(|(picture, _)| picture)
 }
 
+/// Whether `path` is a folder on the network. Windows draws the first pictures in it on its preview and keeps those in a `Thumbs.db` in
+/// that folder, whatever it is told, and the process that asked holds the file open: the folder could not be renamed or deleted (issue
+/// 7439; let go only once a dozen other folders had been drawn). So such a preview is made in a helper that ends right after.
+pub fn network_folder(path: &Path) -> bool {
+    crate::drives::is_network_path(path) && path.is_dir()
+}
+
 /// Whether the shell's picture of `path` would load a DLL from outside Windows that must not run in this process: a file whose
 /// thumbnail provider is such a DLL, or for a folder the provider of any file in it.
 ///
@@ -524,7 +531,8 @@ fn sourced_image(path: &Path, size: u32, kind: Kind) -> anyhow::Result<SourcedIm
     if matches!(kind, Kind::Thumbnail | Kind::ThumbnailOnly)
         && let Some(outside) = OUTSIDE_SHELL.get()
     {
-        match loads_foreign_provider(path) {
+        // (a folder on the network always goes there: see `network_folder`)
+        match if network_folder(path) { Ok(true) } else { loads_foreign_provider(path) } {
             Ok(false) => {}
             Ok(true) => {
                 return match (outside(path, size), kind) {
@@ -705,7 +713,7 @@ mod source_tests {
 /// The thumbnail of a file on the network, which Windows is told not to keep. It keeps those in a `Thumbs.db` in the file's own folder,
 /// and the process that asked (this one) holds that file open: the folder could then not be renamed or deleted (issue 7439; measured on a
 /// share: refused for as long as the test ran, 40 s, and not at all without the file). One that is there already is still read.
-/// (A folder's preview is another matter: Windows keeps the pictures it draws in there whatever the flags say.)
+/// (A folder's preview is another matter: see [`network_folder`].)
 fn unkept_thumbnail(factory: &IShellItemImageFactory, size: u32) -> windows::core::Result<HBITMAP> {
     use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
     use windows::Win32::UI::Shell::{IShellItem, IThumbnailCache, LocalThumbnailCache, WTS_EXTRACTDONOTCACHE};
