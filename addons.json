@@ -955,7 +955,7 @@
     {
       "id": "rustytree",
       "name": "RustyTree",
-      "version": "2612.28.5",
+      "version": "2612.28.7",
       "license": "MIT",
       "by": "community",
       "author": "gad-ass",
@@ -963,25 +963,25 @@
       "source": "https://github.com/gad-ass/rustytree",
       "files": {
         "x64": {
-          "url": "https://github.com/gad-ass/rustytree/releases/download/v2612.28.5/rustytree-2612.28.5-x64.zip",
-          "sha256": "d78e91ce216af39407d95227d6eed36bf4e4318414e9c39398ff6faccc9167ef",
-          "size": 7487043
+          "url": "https://github.com/gad-ass/rustytree/releases/download/v2612.28.7/rustytree-2612.28.7-x64.zip",
+          "sha256": "8d4b67cf18dffcb01576b638b42b59f624b562ac2870b91e1ef04295b1eb68ce",
+          "size": 7533924
         },
         "arm64": {
-          "url": "https://github.com/gad-ass/rustytree/releases/download/v2612.28.5/rustytree-2612.28.5-arm64.zip",
-          "sha256": "0d55335883a1cfaca2a098189040695b08f0337a45f98eddf3566df02eccddf4",
-          "size": 7046743
+          "url": "https://github.com/gad-ass/rustytree/releases/download/v2612.28.7/rustytree-2612.28.7-arm64.zip",
+          "sha256": "ad68ecff50cb2926c43739e8d7a1bb8d7803d481228e8060b5ee0274572c472c",
+          "size": 7098030
         }
       },
       "uninstall": "--uninstall",
-      "icon": "https://github.com/gad-ass/rustytree/releases/download/v2612.28.5/rustytree-256.png",
+      "icon": "https://github.com/gad-ass/rustytree/releases/download/v2612.28.7/rustytree-256.png",
       "summary": "See what takes up the space on a drive: a folder tree beside a map of tiles",
-      "description": "RustyTree scans a drive or a folder and shows the folder tree and a treemap side by side, already while it scans. Tiles are coloured by size, by file type or by depth, and there are lists of the largest files, of the file types and of files with the same content. A filter shows only the files you ask for, and numbered pictures are one row and one tile. It lists older versions too (film_v1, film_v2), says where something does not fit together, and marks nothing by itself. Space shows a file before you delete it, in the preview of rustyfiles (1.3.3 or later). Deleting goes to the Recycle Bin only, after a question, and is refused where the bin would not keep the file. It follows rustyfiles' theme, accent, font, text size, glass and language; 88 of its 177 texts were translated by machine. It needs no administrator rights; a faster scan of NTFS drives asks for them only when you choose it. It sends nothing over the network. The program is unsigned.",
+      "description": "RustyTree scans a drive or a folder and shows the folder tree and a treemap side by side, already while it scans. Tiles are coloured by size, by file type or by depth, and there are lists of the largest files, of the file types and of files with the same content, where a whole image sequence or simulation counts as one. A filter shows only the files you ask for, and numbered pictures are one row and one tile. It lists older versions too (film_v1, film_v2), says where something does not fit together, and marks nothing by itself. Space shows a file before you delete it, in the preview of rustyfiles (1.3.3 or later). Deleting goes to the Recycle Bin only, after a question, and is refused where the bin would not keep the file. It follows rustyfiles' theme, accent, font, text size, glass and language; 89 of its 178 texts were translated by machine. It needs no administrator rights; a faster scan of NTFS drives asks for them only when you choose it. It sends nothing over the network. The program is unsigned.",
       "usage": "Install it, press Open and choose a drive or a folder. Click a tile to find the file in the tree, double-click to look at one folder alone. The settings can add \"Scan with RustyTree\" to the menu of folders and drives (off until you turn it on); removing the add-on removes it.",
       "screenshots": [
-        "https://raw.githubusercontent.com/gad-ass/rustytree/v2612.28.5/docs/pictures/numbered.png",
-        "https://raw.githubusercontent.com/gad-ass/rustytree/v2612.28.5/docs/pictures/older-versions.png",
-        "https://raw.githubusercontent.com/gad-ass/rustytree/v2612.28.5/docs/pictures/filter.png"
+        "https://raw.githubusercontent.com/gad-ass/rustytree/v2612.28.7/docs/pictures/numbered.png",
+        "https://raw.githubusercontent.com/gad-ass/rustytree/v2612.28.7/docs/pictures/older-versions.png",
+        "https://raw.githubusercontent.com/gad-ass/rustytree/v2612.28.7/docs/pictures/filter.png"
       ]
     },
     {
