@@ -23,7 +23,7 @@ use crate::t;
 
 /// QuickLook'un resim görüntüleyicisinin tanıdığı uzantılar.
 pub const EXTENSIONS: &[&str] = &[
-    "jpg", "jpeg", "jfif", "jpe", "png", "apng", "gif", "bmp", "dib", "ico", "cur", "webp", "avif", "heic", "heif", "tif", "tiff", "svg",
+    "jpg", "jpeg", "jfif", "jpe", "png", "apng", "gif", "bmp", "dib", "ico", "cur", "webp", "avif", "heic", "heif", "hif", "tif", "tiff", "svg",
     "svgz", "tga", "psd", "psb", "dds", "exr", "hdr", "jxl", "qoi", "pbm", "pgm", "ppm", "pnm", "wdp", "jxr", "arw", "cr2", "cr3", "crw", "dng",
     "erf", "kdc", "mef", "mos", "mrw", "nef", "nrw", "orf", "pef", "raf", "raw", "rw2", "rwl", "sr2", "srf", "srw", "x3f",
 ];
@@ -77,11 +77,16 @@ impl Viewer for ImageViewer {
     fn render(&mut self, _window: &mut Window, _cx: &mut App) -> AnyElement {
         self.view.as_ref().map_or_else(|| div().into_any_element(), |v| v.clone().into_any_element())
     }
-    fn more_menu(&self) -> Vec<MoreItem> {
+    fn more_menu(&self, cx: &App) -> Vec<MoreItem> {
         let Some(v) = self.view.clone() else { return vec![] };
+        let has_exif = !v.read(cx).exif.is_empty();
         let item = |label: &'static str, f: fn(&mut ImageView, &mut Window, &mut Context<ImageView>)| {
             let v = v.clone();
-            MoreItem { label: label.into(), action: Rc::new(move |window: &mut Window, cx: &mut App| v.update(cx, |iv, cx| f(iv, window, cx))) }
+            MoreItem {
+                label: label.into(),
+                enabled: true,
+                action: Rc::new(move |window: &mut Window, cx: &mut App| v.update(cx, |iv, cx| f(iv, window, cx))),
+            }
         };
         vec![
             item(t!("Panoya kopyala"), |v, _, cx| v.copy(cx)),
@@ -89,10 +94,12 @@ impl Viewer for ImageViewer {
             item(t!("Sola döndür"), |v, _, cx| v.turn(3, cx)),
             item(t!("Sağa döndür"), |v, _, cx| v.turn(1, cx)),
             item(t!("Renkleri ters çevir"), |v, _, cx| v.toggle_invert(cx)),
+            // Pictures without EXIF data have no overlay to show, so leaving the item enabled made clicks look broken.
             item(t!("EXIF bilgisi"), |v, _, cx| {
                 v.show_exif = !v.show_exif;
                 cx.notify();
-            }),
+            })
+            .enabled(has_exif),
             item(t!("Zemin: koyu/açık"), |_, _, cx| {
                 crate::look::config::update(cx, |s| {
                     s.look_image_theme = match s.look_image_theme {
@@ -250,7 +257,8 @@ impl Ready {
 }
 
 fn ready(d: rf_win::look::decode::Decoded) -> Ready {
-    let has_alpha = d.frames.first().is_some_and(|(b, _)| b.data.chunks_exact(4).any(|p| p[3] < 255));
+    // A GIF can open on an opaque canvas and clear it before the next frame.
+    let has_alpha = d.frames.iter().any(|(b, _)| b.data.chunks_exact(4).any(|p| p[3] < 255));
     let delays = d.frames.iter().map(|(_, ms)| *ms).collect();
     let frames = d.frames.into_iter().filter_map(|(b, _)| render_image_owned(b)).collect();
     Ready { source: d.source, width: d.width, height: d.height, exif: d.exif, has_alpha, delays, frames, turned: 0 }
@@ -894,6 +902,23 @@ mod tests {
         assert_eq!(turn_of_key("r", &Modifiers { alt: true, ..ctrl }), None);
         assert_eq!(turn_of_key("r", &Modifiers::default()), None);
         assert_eq!(turn_of_key("c", &ctrl), None);
+    }
+
+    #[test]
+    fn transparency_after_an_opaque_first_frame_needs_the_checkerboard() {
+        let frame = |alpha| Bgra { width: 1, height: 1, data: vec![0, 0, 255, alpha] };
+        for alpha in [255, 0, 128] {
+            let image = super::ready(rf_win::look::decode::Decoded {
+                source: super::DecodedSource::Image,
+                frames: vec![(frame(255), 30), (frame(alpha), 70)],
+                orientation: 1,
+                exif: Vec::new(),
+                width: 1,
+                height: 1,
+            });
+            assert_eq!(image.has_alpha, alpha < 255);
+            assert_eq!(image.delays, [30, 70]);
+        }
     }
 
     #[test]

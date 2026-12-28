@@ -224,11 +224,15 @@ pub struct CalView {
     pattern: String,
     am: String,
     pm: String,
+    /// Windows' enabled additional clocks, read once when the panel opens rather than on every render frame.
+    other_clocks: Vec<clock::OtherClock>,
     /// The seconds' ticker; it exists only while the panel is open.
     _tick: Option<Task<()>>,
     /// The day under the pointer (cell index in the grid). The hover look comes from this state and a repaint at once: a style-only
     /// hover waited for the next tick of the seconds (up to a second or two) before it showed.
     hot_day: Option<usize>,
+    /// A part of a wheel notch not used yet (a touchpad turns in small parts).
+    wheel_rest: f32,
 }
 
 impl CalView {
@@ -242,6 +246,7 @@ impl CalView {
             anim: None,
             focus: cx.focus_handle(),
             hot_day: None,
+            wheel_rest: 0.0,
             stops: RefCell::new(HashMap::new()),
             model: CalModel::new(calendar::today()),
             first_dow: 0,
@@ -249,6 +254,7 @@ impl CalView {
             pattern: "HH:mm:ss".into(),
             am: "AM".into(),
             pm: "PM".into(),
+            other_clocks: Vec::new(),
             _tick: None,
         }
     }
@@ -271,6 +277,7 @@ impl CalView {
         let f = clock::system_formats();
         self.am = f.am;
         self.pm = f.pm;
+        self.other_clocks = clock::other_clocks();
         self.start_ticker(cx);
         cx.notify();
     }
@@ -312,6 +319,7 @@ impl CalView {
         self._watch = None;
         self._tick = None;
         self.hot_day = None;
+        self.wheel_rest = 0.0;
         cx.notify();
     }
 
@@ -358,10 +366,13 @@ impl CalView {
     /// Windows' additional clocks, a line each: the clock's name, and its time without the seconds (and the day, when it is another
     /// day there).
     fn render_others(&self, look: &Look) -> Vec<AnyElement> {
+        if self.other_clocks.is_empty() {
+            return Vec::new();
+        }
         let today = clock::local_time();
         let short = self.pattern.replace(":ss", "").replace(".ss", "");
-        clock::other_clocks()
-            .into_iter()
+        self.other_clocks
+            .iter()
             .filter_map(|c| {
                 let t = c.now()?;
                 let mut when = clock::format_pattern(&short, &t, &self.am, &self.pm);
@@ -375,7 +386,7 @@ impl CalView {
                         .justify_between()
                         .items_center()
                         .px_2()
-                        .child(div().text_color(look.pal.text_secondary().hsla()).truncate().child(c.name))
+                        .child(div().text_color(look.pal.text_secondary().hsla()).truncate().child(c.name.clone()))
                         .child(div().child(when))
                         .into_any_element(),
                 )
@@ -384,6 +395,20 @@ impl CalView {
     }
 
     // ------------------------------------------------------------------ drawing the parts
+
+    /// The wheel over the days turns the months, as it does in Windows' own calendar: down is later, a notch is a month.
+    fn wheel(&mut self, ev: &ScrollEvent, cx: &mut Context<Self>) {
+        let lines = match ev.delta {
+            ScrollDelta::Lines(p) => p.y,
+            ScrollDelta::Pixels(p) => f32::from(p.y) / 16.0,
+        };
+        let notches = rf_win::appvolume::take_notches(&mut self.wheel_rest, rf_win::appvolume::notches_of_lines(lines, rf_win::appvolume::wheel_lines()));
+        cx.stop_propagation();
+        if notches != 0 && self.model.can_step(-notches) {
+            self.model.step_month(-notches);
+            cx.notify();
+        }
+    }
 
     fn render_nav(&self, look: &Look, labels: &calendar::LocalizedLabels, cx: &mut Context<Self>) -> AnyElement {
         let (prev_ok, next_ok) = (self.model.can_step(-1), self.model.can_step(1));
@@ -626,7 +651,7 @@ impl Render for CalView {
         self.labels.update(lang, self.model.chosen.year, self.model.chosen.month, self.model.today);
         let labels = &self.labels;
         // The island's glass is growing into this panel (`grow_host.rs`): the motion decides what is seen, the 120 ms easing stays out of it.
-        let grown = super::grow_host::view_frame(super::panel::CALENDAR, cx);
+        let grown = super::grow_host::view_frame(super::panel::CALENDAR, window, cx);
         let fill = glass_watch::dock_panel_fill(look.dark, grown.map_or_else(|| self.popup.as_ref().is_none_or(|g| g.fallback()), |g| g.plain));
         let frame = match (self.anim, grown) {
             (_, Some(_)) | (None, None) => geo::Frame { opacity: 1.0, drop_px: 0.0, done: true },
@@ -643,8 +668,7 @@ impl Render for CalView {
             .opacity(frame.opacity)
             .mt(px(frame.drop_px))
             .child(div().h(px(DATE_H)).flex_shrink_0().flex().items_center().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).child(labels.long_date().to_owned()))
-            .child(self.render_nav(&look, labels, cx))
-            .child(self.render_grid(&look, labels, cx))
+            .child(v_flex().id("cal-month").flex_shrink_0().gap(px(GAP)).on_scroll(cx.listener(|this, ev: &ScrollEvent, _, cx| this.wheel(ev, cx))).child(self.render_nav(&look, labels, cx)).child(self.render_grid(&look, labels, cx)))
             .children(self.render_agenda(&look, window))
             .child(
                 div()
@@ -660,10 +684,12 @@ impl Render for CalView {
             )
             .children(self.render_others(&look))
             .child(self.render_link(&look, cx));
+        let font = super::host::dock_font(cx);
         div()
             .id("calendar-panel")
             .relative()
             .size_full()
+            .when_some(font, |d, f| d.font_family(f))
             .when(grown.is_none(), |d| d.bg(fill))
             .children(grown.map(|g| super::grow_view::wash(&g, fill)))
             .children(grown.and_then(|g| super::grow_view::hairline(&g, look.pal)))
