@@ -934,6 +934,7 @@ impl Places {
                 first_recent_now: false,
             };
         this.refresh(cx);
+        this.refresh_recycle_icon(cx);
         this.watch_recent(cx);
         // the drives the user hides (Settings > Files and folders, a drive's own menu) leave and come back at once
         let mut hidden = rf_win::drives::hidden();
@@ -2187,6 +2188,15 @@ pub(crate) fn recycle_icon_state(recycle_full: Option<bool>) -> u8 {
     recycle_full.map_or(0, |full| if full { 2 } else { 1 })
 }
 
+/// The sidebar's own icon of the Recycle Bin and its names in an icon pack: a filled one while something is in the bin.
+pub(crate) fn recycle_look(recycle_full: Option<bool>) -> (rf_ui::IconName, &'static [&'static str]) {
+    if recycle_full == Some(true) {
+        (rf_ui::IconName::TrashFull, &["user-trash-full", "user-trash"])
+    } else {
+        (rf_ui::IconName::Trash, &["user-trash"])
+    }
+}
+
 fn apply_recycle_full(current: &mut Option<bool>, full: bool) -> bool {
     if *current == Some(full) {
         return false;
@@ -2229,10 +2239,13 @@ mod steady_device_tests {
     fn recycle_icon_state_tracks_transitions_from_full_to_empty() {
         let mut full = None;
         assert_eq!(super::recycle_icon_state(full), 0);
+        assert_eq!(super::recycle_look(full).0, rf_ui::IconName::Trash, "not known yet");
         assert!(super::apply_recycle_full(&mut full, true));
+        assert_eq!(super::recycle_look(full).0, rf_ui::IconName::TrashFull);
         assert_eq!(super::recycle_icon_state(full), 2);
         assert!(!super::apply_recycle_full(&mut full, true));
         assert!(super::apply_recycle_full(&mut full, false));
+        assert_eq!(super::recycle_look(full).0, rf_ui::IconName::Trash);
         assert_eq!(super::recycle_icon_state(full), 1);
     }
 }
