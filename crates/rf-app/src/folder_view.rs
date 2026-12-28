@@ -10013,7 +10013,13 @@ impl FolderView {
         if let Some(v) = self.folder_sizes.get(&p) {
             return *v;
         }
-        self.folder_sizes.insert(p.clone(), DirSize::Partial(0));
+        // A size already known is in the column from the first frame: left as "…" until the walk's first answer, the column blinked
+        // at every folder opened (issue 7295). Not with Everything's sizes, whose answers go to the folders still at "…".
+        let known = (!cx.global::<crate::settings::Settings>().folder_sizes_everything)
+            .then(|| rf_win::foldersize::shared_cache().last_known(&p))
+            .flatten();
+        let first = known.map_or(DirSize::Partial(0), DirSize::Done);
+        self.folder_sizes.insert(p.clone(), first);
         if self.size_queue.is_empty() {
             let this = cx.entity().downgrade();
             cx.defer(move |cx| {
@@ -10021,7 +10027,7 @@ impl FolderView {
             });
         }
         self.size_queue.push(p);
-        DirSize::Partial(0)
+        first
     }
 
     /// Sorted by Size with folder sizes on: every folder of the listing is measured, not only those on the screen, so the biggest
@@ -10193,14 +10199,19 @@ impl FolderView {
                                 }
                             }
                         }
+                        // (a batch that ends with the very sizes shown from the start changes nothing above, and they still have
+                        // to go into the entries)
+                        finished |= v.size_batches.iter().any(|(b, _)| b.finished());
                         v.size_batches.retain(|(b, _)| !b.finished());
                         if changed {
                             v.push_hover_size(cx);
-                            // running totals only redraw; a finished size goes into the entries
-                            // (a pass over every folder of the listing), not ten times a second
-                            if finished {
-                                v.resort_for_sizes(cx);
-                            }
+                        }
+                        // running totals only redraw; a finished size goes into the entries
+                        // (a pass over every folder of the listing), not ten times a second
+                        if finished {
+                            v.resort_for_sizes(cx);
+                        }
+                        if changed || finished {
                             cx.notify();
                         }
                         let more = !v.size_batches.is_empty();
