@@ -2566,6 +2566,9 @@ pub struct FolderView {
     _slow_task: Option<Task<()>>,
     /// Where a left-button press started on a row (for drag-out detection).
     drag_origin: Option<RowPress>,
+    /// Linux: the press that has just become a drag, by its entry, and the files it drags (see [`file_drag_source`]).
+    #[cfg(target_os = "linux")]
+    own_drag: Option<(u32, ExternalPaths)>,
     /// Windows' own menu (Shift and a right click) is open over this list: the items' details cards are held back, as they are
     /// under our own menu (issue 310: the card of the item under the pointer stood behind that menu).
     pub(crate) native_menu: bool,
@@ -3039,6 +3042,8 @@ impl FolderView {
             net_place: Default::default(),
             _rename_sub: None,
             drag_origin: None,
+            #[cfg(target_os = "linux")]
+            own_drag: None,
             native_menu: false,
             prepared_menu: None,
             prefetch_serial: 0,
@@ -3754,7 +3759,7 @@ impl FolderView {
                     )
                     .on_mouse_down(MouseButton::Middle, cx.listener(move |this, ev: &MouseDownEvent, _, cx| this.middle_open(vi, ev.modifiers.shift, ev.position, cx)))
                     .when_some(self.path_of(ei), |d, path| file_drop_target(d, path, is_dir, &p, Some(cx.entity().downgrade())))
-                    .map(|d| file_drag_source(d, cx))
+                    .map(|d| file_drag_source(d, self.own_drag(ei), cx))
                     .on_hover(cx.listener(move |this, on: &bool, window, cx| {
                         this.item_hover(vi, *on, window, cx);
                         if hover_select {
@@ -8695,7 +8700,7 @@ impl FolderView {
             )
             .on_mouse_down(MouseButton::Middle, cx.listener(move |this, ev: &MouseDownEvent, _, cx| this.middle_open(vi, ev.modifiers.shift, ev.position, cx)))
             .when_some(self.path_of(ei), |d, path| file_drop_target(d, path, e.is_dir(), &p, Some(cx.entity().downgrade())))
-            .map(|d| file_drag_source(d, cx))
+            .map(|d| file_drag_source(d, self.own_drag(ei), cx))
             // Settings → "Select files and folders on hover"; in a sliced row the tile's fill follows the whole tile.
             .on_hover(cx.listener(move |this, on: &bool, window, cx| {
                 let sliced = part.is_some();
@@ -8896,6 +8901,10 @@ impl FolderView {
         let from_rows = boxes_from_rows(self.view_mode, s.row_selection_box, s.details_box_in_columns);
         let band = row_press_band(self.view_mode, on_name || on_icon || on_text, was_selected, from_rows, plain);
         self.side_press = None;
+        #[cfg(target_os = "linux")]
+        {
+            self.own_drag = None;
+        }
         self.drag_origin = Some(RowPress { origin: ev.position, item: ei, open_on_release: plain && single && !second, on_release, band });
         // Explorer: a click on the name of the item that was already the only one selected
         // renames it, once the double-click time passes without a second click or a drag
@@ -9420,6 +9429,12 @@ impl FolderView {
             self.slow_click = None;
             self.hover_pick = None;
             self.start_drag_out(grabbed, window, cx);
+            #[cfg(target_os = "linux")]
+            if let Some(ExternalDragPayload::Files(files)) = self.drag_out_payload() {
+                let paths = crate::ops::from_grabbed(files.entries().iter().map(|(p, _)| p.clone()).collect(), self.path_of(grabbed).as_ref());
+                self.own_drag = Some((grabbed, ExternalPaths(paths.into_iter().collect())));
+                cx.notify();
+            }
         }
     }
 
@@ -12568,7 +12583,7 @@ impl FolderView {
                     }),
                 )
                 .when_some(self.path_of(ei), |d, path| file_drop_target(d, path, e.is_dir(), &p, Some(cx.entity().downgrade())))
-                .map(|d| file_drag_source(d, cx))
+                .map(|d| file_drag_source(d, self.own_drag(ei), cx))
                 .on_mouse_down(MouseButton::Middle, cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
                     let hit_name = this.hits_name(ei, ev.position);
                     let middle_up = cx.global::<crate::settings::Settings>().middle_click_up;
@@ -18667,26 +18682,62 @@ fn valid_item_drop(sources: &[PathBuf], target: &std::path::Path, is_dir: bool) 
     }
 }
 
-/// Linux: an item is a GPUI drag source as well. The press is followed here as on Windows (`on_drag_motion`), but the OLE drag that
-/// `start_drag_out` asks for does nothing on Linux (`rf_win::dnd::drag_out` is a stub there), so a drag out of the window handed
-/// nothing to the other program. With a GPUI drag running, GPUI gives the dragged files to the compositor as a `text/uri-list` once
-/// the held button leaves the window (Wayland; rf-gpui has no outbound drag on X11 yet). Inside the window the GPUI drag carries
-/// nothing that a drop target here takes, so what a drag does in rustyfiles stays as it was.
+/// Linux: a dragged item is a GPUI drag. The press is followed here as on Windows (`on_drag_motion`), but the OLE drag that
+/// `start_drag_out` asks for does nothing on Linux (`rf_win::dnd::drag_out` is a stub there). So once the press has become a drag, its
+/// item (`files`, see [`FolderView::own_drag`]) gets a GPUI drag of the files, in the type a drag from another program arrives in:
+/// the folders, tabs and sidebar rows here take it the same way (issue 7308: nothing in the window took a dragged item). GPUI starts
+/// it at the next move, from the press it noted; the click listener is there for that alone, since an item without any listener notes
+/// no press. When the held button leaves the window GPUI gives the files to the compositor as a `text/uri-list` (Wayland; rf-gpui has
+/// no outbound drag on X11 yet).
 #[cfg(target_os = "linux")]
-fn file_drag_source(row: Stateful<Div>, cx: &Context<FolderView>) -> Stateful<Div> {
-    let view = cx.entity().downgrade();
-    row.on_drag(DragOut(view), |_, _, _, cx| cx.new(|_| Empty))
-        .external_drag_payload(|d: &DragOut, _, cx| d.0.upgrade()?.read(cx).drag_out_payload())
+fn file_drag_source(row: Stateful<Div>, files: Option<ExternalPaths>, cx: &Context<FolderView>) -> Stateful<Div> {
+    let row = row.on_click(|_, _, _| {});
+    let Some(files) = files else { return row };
+    let (view, dragged) = (cx.entity().downgrade(), cx.entity().downgrade());
+    row.on_drag(files, move |files: &ExternalPaths, at, _, cx| {
+        let _ = view.update(cx, |v, _| v.own_drag = None);
+        let name = files.paths().first().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let label = if files.paths().len() > 1 { format!("{name} +{}", files.paths().len() - 1) } else { name };
+        cx.new(|_| DragLabel { label: label.into(), at })
+    })
+    .external_drag_payload(move |_: &ExternalPaths, _, cx| dragged.upgrade()?.read(cx).drag_out_payload())
 }
 
 #[cfg(not(target_os = "linux"))]
-fn file_drag_source(row: Stateful<Div>, _cx: &Context<FolderView>) -> Stateful<Div> {
+fn file_drag_source(row: Stateful<Div>, _files: Option<ExternalPaths>, _cx: &Context<FolderView>) -> Stateful<Div> {
     row
 }
 
-/// The GPUI drag of [`file_drag_source`]: the view whose selection it hands over.
+/// The dragged files beside the pointer: the first one's name and how many more there are. GPUI draws it where the item stood under
+/// the pointer (`at`), and an item may be as wide as the list, so it is moved to the pointer.
 #[cfg(target_os = "linux")]
-struct DragOut(WeakEntity<FolderView>);
+struct DragLabel {
+    label: SharedString,
+    at: Point<Pixels>,
+}
+
+#[cfg(target_os = "linux")]
+impl Render for DragLabel {
+    fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let p = Palette::for_window(window);
+        div().pl(self.at.x + px(14.)).pt(self.at.y + px(10.)).child(
+            div().max_w(px(260.)).px_2().py_1().rounded_md().bg(p.accent).text_sm().text_color(p.accent_text).truncate().child(self.label.clone()),
+        )
+    }
+}
+
+impl FolderView {
+    /// The files a drag of entry `ei` hands over, while its press has become a drag that GPUI has yet to start (Linux).
+    fn own_drag(&self, ei: u32) -> Option<ExternalPaths> {
+        #[cfg(target_os = "linux")]
+        return self.own_drag.as_ref().filter(|(item, _)| *item == ei).map(|(_, files)| files.clone());
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = ei;
+            None
+        }
+    }
+}
 
 #[cfg(target_os = "linux")]
 impl FolderView {
