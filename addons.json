@@ -886,6 +886,39 @@
           "usage": "Pulsa Abrir: RustyPop espera junto al reloj y la primera vez muestra sus ajustes. Conecta algo, o elige Ver una demo. Un clic en el icono junto al reloj abre los ajustes; el clic derecho permite pausarlo o salir."
         }
       }
+    },
+    {
+      "id": "hypergit",
+      "name": "HyperGit",
+      "version": "1.1.0",
+      "license": "MIT",
+      "by": "community",
+      "author": "AS82mr",
+      "experimental": true,
+      "uninstall": "--uninstall",
+      "source": "https://github.com/AS82mr/HyperGit",
+      "files": {
+        "x64": {
+          "url": "https://github.com/AS82mr/HyperGit/releases/download/v1.1.0/hypergit-1.1.0-x64.zip",
+          "sha256": "3e439e593239eb12b6fafd5b927ac0ecb776634755d367ad2035479003048df1",
+          "size": 13145586
+        },
+        "arm64": {
+          "url": "https://github.com/AS82mr/HyperGit/releases/download/v1.1.0/hypergit-1.1.0-arm64.zip",
+          "sha256": "e6f013cbd02bc80b44c93ac09f3537212026afe33cdd68315ebc9a78dceb6cb5",
+          "size": 12617142
+        }
+      },
+      "icon": "https://github.com/AS82mr/HyperGit/releases/download/v1.1.0/hypergit-256.png",
+      "summary": "Quick Git source control sidebar that follows the active rustyfiles folder: stage, commit, push, pull, branches, history and diff preview.",
+      "description": "HyperGit sits at the edge of the screen (Top, Left, Right, or floating bubble) and tracks the Git repository open in rustyfiles. You can review changes, stage or discard individual files, commit, amend, push, pull, switch or create branches, inspect commit history, revert a single file from an older commit, hold Diff to preview changes, and publish a folder to a new remote repository. It uses Git Credential Manager for account sign-in and goes online only for explicit Git operations you trigger. It follows rustyfiles' look.json live (light, dark, black, colors, accent, font, text size, and Solid, Mica, Mica Alt, Acrylic, or HyperGlass via rf-glass), with standalone themes when opened on its own. No telemetry and no self-updater; updates are handled by rustyfiles.",
+      "usage": "Install it, then press Open. Open a Git folder in rustyfiles or pick a repository from the top bar. Press Ctrl+Alt+G to toggle from anywhere, Esc to collapse, or drag the pill to snap it to Top, Left, Right, or Float. Hold left-click on any Diff button and scroll to preview without moving the pointer. Settings are stored in %APPDATA%\\hypergit\\config.json; optional Start with Windows adds HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run\\HyperGitNative and is removed by --uninstall.",
+      "screenshots": [
+        "https://raw.githubusercontent.com/AS82mr/HyperGit/v1.1.0/assets/hero-changes.png",
+        "https://raw.githubusercontent.com/AS82mr/HyperGit/v1.1.0/assets/history-hold-diff.png",
+        "https://raw.githubusercontent.com/AS82mr/HyperGit/v1.1.0/assets/liquid-glass.png",
+        "https://raw.githubusercontent.com/AS82mr/HyperGit/v1.1.0/assets/publish-and-organizer.png"
+      ]
     }
   ]
 }
