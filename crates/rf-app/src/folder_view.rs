@@ -3813,9 +3813,12 @@ impl FolderView {
         // Clicking a column's empty space deliberately leaves nothing selected (issue 857), so
         // `cursor_next` alone would make the right-hand column vanish. Keep the last shown child
         // folder while the current folder is unchanged.
+        // (nothing selected, that is: beside a selected file no folder's column stands)
+        let nothing_selected = self.cursor_entry().is_none();
         let next_dir = cursor_next.clone().or_else(|| {
             self.col_blank_next
                 .as_ref()
+                .filter(|_| nothing_selected)
                 .filter(|(parent, _)| Some(parent.as_path()) == cur.as_deref())
                 .map(|(_, child)| child.clone())
         });

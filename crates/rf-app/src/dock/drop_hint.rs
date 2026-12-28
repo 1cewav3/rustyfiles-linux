@@ -103,14 +103,6 @@ pub fn clear(cx: &mut App) {
     show(Hint::Off, Hint::Off, cx);
 }
 
-/// The outline (and under the pointer the highlight) over an island's glass (`glass`: left, top, width, height in the island's
-/// window; `None` when the glass is the whole box), `None` when the island has nothing to say. Drawn under the icons.
-///
-/// "It can go here" is a dashed outline of our own drawing, not GPUI's dashed border: that one's dashes are twice the border's
-/// width and cannot move, which read as a faint dotted line on glass (the user, 2026-12-19: longer, thicker dashes that move). With
-/// the animations on the dashes march round the island; off, they stand still. `plus`: the island adds what is dropped at its end
-/// (the left island, whose outline also wraps Start and the search field and read as "drag here to search"), so a "+" at that end
-/// says where it goes.
 /// The "+" badge for an island that appends dropped items at its end (issue 6529).
 /// Drawn after the row of icons so the last icon never covers it, and placed at the bottom end on vertical docks.
 pub fn plus_badge(hint: Hint, pal: Palette, vertical: bool) -> Option<Div> {
@@ -138,6 +130,14 @@ pub fn plus_badge(hint: Hint, pal: Palette, vertical: bool) -> Option<Div> {
     )
 }
 
+/// The outline (and under the pointer the highlight) over an island's glass (`glass`: left, top, width, height in the island's
+/// window; `None` when the glass is the whole box), `None` when the island has nothing to say. Drawn under the icons.
+///
+/// "It can go here" is a dashed outline of our own drawing, not GPUI's dashed border: that one's dashes are twice the border's
+/// width and cannot move, which read as a faint dotted line on glass (the user, 2026-12-19: longer, thicker dashes that move). With
+/// the animations on the dashes march round the island; off, they stand still. `plus`: the island adds what is dropped at its end
+/// (the left island, whose outline also wraps Start and the search field and read as "drag here to search"), so a "+" at that end
+/// says where it goes.
 pub fn overlay(hint: Hint, pal: Palette, glass: Option<[Pixels; 4]>, radius: Pixels, plus: bool) -> Option<Div> {
     let frame = || {
         let d = div().absolute().rounded(radius);
