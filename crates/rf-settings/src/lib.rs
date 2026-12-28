@@ -1199,6 +1199,8 @@ pub enum WebSearch {
     DuckDuckGo,
     Brave,
     Yandex,
+    /// No such row: the search finds only what is on this PC (issue 7283).
+    Off,
 }
 
 
