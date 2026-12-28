@@ -4451,6 +4451,12 @@ impl Workspace {
                 }
             }
             FolderEvent::OpenInOtherPane(loc) => {
+                // (a tab with one pane is split for it, and the keyboard stays in the pane it was in)
+                if this.tabs[this.active].right.is_none() && this.active_tab() == emitter {
+                    this.toggle_dual_pane(window, cx);
+                    this.tabs[this.active].right_active = false;
+                    this.focus_active(window, cx);
+                }
                 if let Some(other) = this.other_pane(emitter) {
                     other.update(cx, |v, cx| v.open_place(loc.clone(), cx));
                 }
