@@ -60,6 +60,19 @@ pub fn display_text(text: &str) -> String {
     }
 }
 
+/// What stands for the part of `name` that does not fit. The isolate of [`display_text`] makes the line run left to right, and a bare
+/// "…" went to the right of a Hebrew or Arabic name, before its first word. A right-to-left mark after it keeps it at the name's end,
+/// as the grid's own cut has it (issue 115). A name that starts in Latin letters gets the plain "…".
+fn ellipsis(name: &str) -> &'static str {
+    if first_strong_is_rtl(name) { "…\u{200f}" } else { "…" }
+}
+
+/// Puts `name`, as [`display_text`] gives it, into its `cell` on one line, cut at its end when it does not fit.
+pub fn cut_name<E: Styled + gpui::ParentElement>(cell: E, name: impl Into<gpui::SharedString>) -> E {
+    let name = name.into();
+    cell.text_overflow(gpui::TextOverflow::Truncate(ellipsis(&name).into())).child(name)
+}
+
 /// The text a rename box holds for `name` and the byte offset of the name inside it. The box holds the same isolate the
 /// committed row shows the name in. Without it a Persian name put its Latin extension on the left in the box and on the
 /// right in the row. Every F2 flipped the name. (issue 3527)
@@ -226,6 +239,19 @@ mod tests {
         assert_eq!(display_text("\u{2067}سلام\u{2069}"), "\u{2067}سلام\u{2069}");
         assert_eq!(display_text("Folder سلام"), "Folder سلام");
         assert_eq!(display_text("123 سلام"), "\u{2067}123 سلام\u{2069}");
+    }
+
+    #[test]
+    fn a_cut_right_to_left_name_ends_in_its_ellipsis() {
+        // Hebrew only; Hebrew, then Latin, with an extension; Arabic: the mark stands behind the "…"
+        for name in ["תיקייה ארוכה מאוד עם שם שלא נכנס", "דוחות Final Report 2025.pdf", "تقارير المشروع الكبير"] {
+            assert_eq!(ellipsis(name), "…\u{200f}", "{name:?}");
+            assert_eq!(ellipsis(&display_text(name)), "…\u{200f}", "{name:?}");
+        }
+        // a name that starts in Latin letters, and one without letters, are cut as they were
+        for name in ["A very long folder name.pdf", "Report דוחות.pdf", "2025-12-28"] {
+            assert_eq!(ellipsis(&display_text(name)), "…", "{name:?}");
+        }
     }
 
     #[test]
