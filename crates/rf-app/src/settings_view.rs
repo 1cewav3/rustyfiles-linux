@@ -2066,7 +2066,7 @@ pub fn render(p: &Palette, window: &mut Window, cx: &mut App, lens_owner: bool, 
         let found = if searchable { ranked_kept(&all, &query, cx) } else { kept(&all).into_iter().enumerate().map(|(i, f)| (f, crate::settings_search::Hit::listed(i))).collect() };
         let found = match filter {
             Some(f) => {
-                let titled = crate::settings_changed::titled(f, &s, filter_page);
+                let titled = crate::settings_changed::titled(f, &s, &crate::look::config::get(cx).clone(), filter_page);
                 found.into_iter().filter(|(x, _)| crate::settings_changed::keeps(f, x.sub, &x.title, x.experimental || experimental_sub(x.sub), titled.as_ref())).collect()
             }
             None => found,
@@ -2572,8 +2572,13 @@ const LOOK_PAGES: [Sub; 2] = [Sub::LookWindow, Sub::LookContent];
 /// A DirectLook page's reset of `directlook.toml`, the way its switches write it (DirectLook reloads). The system-wide switch also
 /// keeps DirectLook's start with Windows: a reset that turns it off takes that away too, as the switch does.
 fn reset_look_page(sub: Sub, cx: &mut App) {
+    reset_look_rows(&crate::settings_reset::look_fields_on(sub), cx);
+}
+
+/// The same for some of DirectLook's fields: a row of the Changed list puts back its own (issue 6082).
+pub(crate) fn reset_look_rows(fields: &[&str], cx: &mut App) {
     let was_wide = LookSettings::load().look_system_wide;
-    look_update(cx, |l| crate::settings_reset::reset_look_fields(l, sub));
+    look_update(cx, |l| crate::settings_reset::reset_look_fields(l, fields));
     if was_wide && !LookSettings::load().look_system_wide {
         look_starts_with_windows(false);
         crate::look::ipc::send(crate::look::ipc::Msg::Wake, true);
@@ -8719,7 +8724,7 @@ impl SpaceOpens {
         s.space_seer = self == SpaceOpens::Seer;
     }
 
-    fn name(self) -> &'static str {
+    pub(crate) fn name(self) -> &'static str {
         match self {
             SpaceOpens::DirectLook => "DirectLook",
             SpaceOpens::QuickLook => "QuickLook",

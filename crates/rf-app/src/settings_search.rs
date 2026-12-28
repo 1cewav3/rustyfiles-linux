@@ -650,6 +650,8 @@ const POPULAR: &[&str] = &[
     "Dock boyutu",
     "Animasyonlar",
     "Explorer pencereleri rustyfiles'a taşınsın",
+    // (before the thumbnail cache, whose title is shorter)
+    "Küçük resimleri göster",
 ];
 
 /// The tables' titles, fields and switches by the title as drawn now (in whatever language is active).
@@ -979,10 +981,8 @@ mod tests {
     /// or the desktop's entries hold them: their Turkish titles and pages, written out. Each title must still stand in the pages'
     /// source as a text of its own, so that renaming the row breaks this list and not, silently, the search.
     const DRAWN_WITH_CX: &[(&str, Sub)] = &[
-        ("Pencere arka planı", Sub::AppearanceGlass),
         ("Cam", Sub::AppearanceGlass),
         ("Her zaman klasik Windows menüsü", Sub::ContextMenu),
-        ("Masaüstüne kar yağsın", Sub::GeneralSeasonal),
         ("rustyfiles nasıl çalışsın", Sub::WindowsExplorer),
         ("Windows başladığında rustyfiles'ı aç", Sub::WindowsStartup),
         ("Oturum açıldığında rustyfiles'ı aç", Sub::WindowsStartup),
@@ -991,8 +991,6 @@ mod tests {
         ("Tüm ayarları varsayılanlara döndür", Sub::GeneralBackup),
         ("Klasörler, Win+E ve Dosya Gezgini rustyfiles'ta açılsın", Sub::WindowsExplorer),
         ("Windows kabuğu olarak rustyfiles (deneysel)", Sub::WindowsExplorer),
-        ("Boşluk şunu açsın", Sub::LookWindow),
-        ("Güncelleme kanalı", Sub::Updates),
         ("Düzenini değiştirdiğiniz klasörler kendi düzenini korur", Sub::FilesLayout),
     ];
 
@@ -1025,8 +1023,8 @@ mod tests {
                 assert!(!parse(ph).words.is_empty(), "{ph:?} is only little words");
             }
         }
-        // (thirty FAQ rows; the two taskbar-layout switches are one choice since M27)
-        assert_eq!(POPULAR.len(), 29);
+        // (thirty FAQ rows; the two taskbar-layout switches are one choice since M27; and the thumbnails' switch)
+        assert_eq!(POPULAR.len(), 30);
         assert_eq!(WORDS.iter().map(|w| w.0).collect::<HashSet<_>>().len(), WORDS.len(), "a title twice in the words");
     }
 
