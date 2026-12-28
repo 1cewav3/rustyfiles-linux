@@ -2117,6 +2117,11 @@ mod pins_follow_tests {
 /// How many looks in a row (5 s apart) a device may be missing from This PC before it leaves the sidebar.
 const DEVICE_MISSES: u8 = 4;
 
+/// Phones have no drive letter. The shell binds their drop handler by parsing name (issue 7191).
+pub(crate) fn send_to_devices(devices: &[rf_win::shellfolder::ShellChild]) -> impl Iterator<Item = (PathBuf, String, L)> + '_ {
+    devices.iter().map(|d| (PathBuf::from(&d.parsing), d.name.clone(), L::Usb))
+}
+
 /// The devices to show after a look at This PC that found `found`: a device that is missing keeps its place until it has been missing
 /// `limit` looks in a row (`misses` counts them). Issue 217: a receiver on the Wi-Fi (Denon AVR-X1800H), a DSL box, are media devices
 /// the shell finds on the network on one look and not on the next, and they came and went in the sidebar every few seconds; Explorer
@@ -2166,6 +2171,15 @@ mod steady_device_tests {
 
     fn dev(name: &str) -> ShellChild {
         ShellChild { name: name.into(), parsing: format!("::{{x}}\\{name}"), is_folder: true, fs_path: None, size: None, modified_ms: None, created_ms: None }
+    }
+
+    #[test]
+    fn send_to_uses_the_device_parsing_name_even_without_a_drive() {
+        let mut phone = dev("Apple iPhone");
+        phone.parsing = r"::{20D04FE0-3AEA-1069-A2D8-08002B30309D}\\\?\usb#phone".into();
+        let (target, label, _) = super::send_to_devices(std::slice::from_ref(&phone)).next().unwrap();
+        assert_eq!(target.as_os_str(), std::ffi::OsStr::new(&phone.parsing));
+        assert_eq!(label, phone.name);
     }
 
     #[test]
