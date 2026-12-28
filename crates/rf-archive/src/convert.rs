@@ -307,7 +307,7 @@ fn tar_walk(kind: Kind, archive: &Path, each: &mut dyn FnMut(Member, &mut dyn Re
     let read = std::rc::Rc::new(Cell::new(0u64));
     let mut ar = tar::Archive::new(open_stream(kind, archive, read.clone())?);
     for e in ar.entries().context(crate::tr::tr("Tar okunamadı"))? {
-        let mut e = e.context(crate::tr::tr("Tar girdisi okunamadı"))?;
+        let mut e = e.and_then(crate::holes::Entry::new).context(crate::tr::tr("Tar girdisi okunamadı"))?;
         let name = String::from_utf8_lossy(&e.path_bytes()).into_owned();
         let t = e.header().entry_type();
         if t.is_dir() || t.is_file() || t.is_contiguous() || t.is_gnu_sparse() {
