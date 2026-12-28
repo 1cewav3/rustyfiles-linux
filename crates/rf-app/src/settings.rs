@@ -1819,6 +1819,14 @@ dock_own_notifications = 3
         assert!(!Settings::parse_lenient(&toml::to_string_pretty(&custom).unwrap()).unwrap().this_pc_opens_home);
     }
 
+    /// The status bar is the active pane's alone until the user asks for both.
+    #[test]
+    fn dual_pane_status_defaults_off_and_round_trips() {
+        assert!(!Settings::default().dual_pane_status);
+        let custom = Settings { dual_pane_status: true, ..Default::default() };
+        assert!(Settings::parse_lenient(&toml::to_string_pretty(&custom).unwrap()).unwrap().dual_pane_status);
+    }
+
     /// The panes' own Back and Up buttons are a new way of the strip: off until the user turns them on, and kept once on.
     #[test]
     fn pane_nav_buttons_default_off_and_round_trip() {

@@ -3577,6 +3577,13 @@ fn general(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
     ));
     v.push(card(
         p,
+        L::Columns2,
+        t!("Çift bölmede her bölmenin durum bilgisi"),
+        Some(t!("Her bölmenin altında kendi klasör ve dosya sayısı ile seçimi yazar; durum çubuğu yalnızca etkin bölmeninkini göstermez")),
+        sw("dual-pane-status", p, s.dual_pane_status, |s, v| s.dual_pane_status = v),
+    ));
+    v.push(card(
+        p,
         L::SquareSplitHorizontal,
         t!("Bölmeler"),
         None,
