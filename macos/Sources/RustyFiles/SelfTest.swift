@@ -1304,9 +1304,67 @@ enum SelfTest {
                 MainActor.assumeIsolated {
                     check(w.window == nil, "a closed window goes from memory")
                     check(w.left == nil && w.right == nil, "a closed window's two panes go from memory")
-                    done()
+                    archiveWork(root, then: done)
                 }
             }
+        }
+    }
+
+    /// 16b. compressing and extracting have a card with Stop.
+    private static func archiveWork(_ root: URL, then done: @escaping () -> Void) {
+        let fm = FileManager.default, um = FileUndo.shared.manager
+        let top = root.appendingPathComponent("archive-work"), src = top.appendingPathComponent("src"), out = top.appendingPathComponent("out")
+        for (path, text) in [("src/a.txt", "a"), ("src/sub/b.txt", "b"), ("out/src/a.txt", "mine")] {
+            let u = top.appendingPathComponent(path)
+            try? fm.createDirectory(at: u.deletingLastPathComponent(), withIntermediateDirectories: true)
+            fm.createFile(atPath: u.path, contents: Data(text.utf8))
+        }
+        func names(_ dir: URL) -> [String] { ((fm.enumerator(atPath: dir.path)?.allObjects as? [String]) ?? []).sorted() }
+        func until(_ ready: () -> Bool) async {
+            let end = Date().addingTimeInterval(20)
+            while !ready(), Date() < end { try? await Task.sleep(for: .milliseconds(50)) }
+        }
+        Task { @MainActor in
+            um.removeAllActions()
+            let zip = top.appendingPathComponent("x.zip")
+            var made: URL?, said: String?, shown: [String]?
+            ArchiveWork.compress([src], to: zip, format: .zip, done: { made = $0 }, failed: { said = $0 })
+            var card = StatusCenter.shared.cards.first
+            check(card?.title.contains("src") == true && card?.state == .running, "compressing has a card (\(card?.title ?? "none"))")
+            await until { card?.state != .running }
+            check(made?.path == zip.path && fm.fileExists(atPath: zip.path) && card?.state == .done, "and makes the archive (\(said ?? "ok"))")
+            ArchiveWork.extract([zip, zip], into: out, { _ in (out.path, "x") }, done: { shown = $0 }, failed: { said = $0 })
+            card = StatusCenter.shared.cards.first
+            check(card?.title.contains("x.zip") == true && card?.state == .running, "extracting has a card (\(card?.title ?? "none"))")
+            await until { card?.state != .running }
+            check(card?.state == .done && shown?.count == 2
+                    && names(out) == ["src", "src/a (2).txt", "src/a (3).txt", "src/a.txt", "src/sub", "src/sub/b (2).txt", "src/sub/b.txt"],
+                  "and puts out both archives, nothing over what is there (\(names(out)))")
+            um.undo()
+            check(!fm.fileExists(atPath: zip.path), "undoing Compress takes the archive away")
+            um.removeAllActions()
+            var noise = Data(count: 60_000_000)
+            noise.withUnsafeMutableBytes { arc4random_buf($0.baseAddress!, $0.count) }
+            try? noise.write(to: top.appendingPathComponent("noise.bin"))
+            made = nil
+            ArchiveWork.compress([top.appendingPathComponent("noise.bin")], to: top.appendingPathComponent("slow.7z"), format: .sevenZ, level: 9,
+                                 done: { made = $0 }, failed: { said = $0 })
+            card = StatusCenter.shared.cards.first
+            await until { (card?.done ?? 0) > 0 }
+            check((card?.total ?? 0) >= 60_000_000, "the card shows how far it is (\(card?.done ?? 0) of \(card?.total ?? 0))")
+            card?.cancel?()
+            await until { card?.state != .running }
+            check(card?.state == .cancelled && made == nil && said == nil, "Stop ends it, with no error (\(said ?? "none"))")
+            let left = names(top).filter { $0.contains("slow") }
+            check(left.isEmpty && !um.canUndo, "and leaves nothing (\(left))")
+            ArchiveWork.extract([top.appendingPathComponent("noise.bin")], into: out, { _ in (out.path, "x") }, done: { _ in }, failed: { said = $0 })
+            card = StatusCenter.shared.cards.first
+            await until { card?.state != .running }
+            var failed = false
+            if case .failed = card?.state { failed = true }
+            check(failed && said != nil, "an archive that can't be read says so (\(said ?? "none"))")
+            StatusCenter.shared.clearFinished()
+            done()
         }
     }
 
