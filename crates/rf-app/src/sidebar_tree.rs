@@ -23,7 +23,7 @@ use rf_win::watch::DirWatch;
 use super::*;
 use rf_ui::tokens::icon;
 
-/// The usual tree row height; extra compact rows are 22 px.
+/// The tree's row height at the sidebar's normal density; `tree_row_h` has the thinner ones.
 const ROW_H: f32 = 30.;
 /// Pixels of indent per level: every level, however deep.
 const INDENT: f32 = 16.;
@@ -49,6 +49,20 @@ const SLIDE_MS: f32 = 180.;
 /// step, and a tree too deep for the sidebar's width is moved sideways instead, as Explorer's is ([`sideways_goal`]).
 fn indent_of(depth: u16) -> f32 {
     INDENT * f32::from(depth)
+}
+
+/// How tall the tree's rows are for the density chosen for the sidebar's rows. Every step has a height of its own: the tree knew only
+/// the last one, so "medium" and "compact" made the pinned places thinner and left the tree under them as it was. Pure.
+fn tree_row_h(s: &crate::settings::Settings) -> f32 {
+    if s.sidebar_extra_compact {
+        22.
+    } else if s.sidebar_compact {
+        26.
+    } else if s.sidebar_medium {
+        28.
+    } else {
+        ROW_H
+    }
 }
 
 /// Where a row starts, from the top of the tree: `taller` are the rows that are more than `row_h` tall and by how much.
@@ -1287,7 +1301,7 @@ impl SidebarTree {
 impl Render for SidebarTree {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = Palette::for_window(window);
-        self.row_h = if cx.global::<crate::settings::Settings>().sidebar_extra_compact { 22. } else { ROW_H };
+        self.row_h = tree_row_h(cx.global::<crate::settings::Settings>());
         self.taller = self.taller_rows(f32::from(window.rem_size()), cx);
         let now = self.now();
         if let Some(row) = self.model.take_scroll_target() {
@@ -1717,6 +1731,15 @@ mod tests {
         }
         assert_eq!(top, 8. * 30. + 35.);
         assert_eq!(super::row_top(8, 30., &[]), 240.);
+    }
+
+    #[test]
+    fn each_sidebar_density_has_its_own_tree_row_height() {
+        let h = |medium, compact, extra| {
+            super::tree_row_h(&crate::settings::Settings { sidebar_medium: medium, sidebar_compact: compact, sidebar_extra_compact: extra, ..Default::default() })
+        };
+        assert_eq!([h(false, false, false), h(true, false, false), h(false, true, false), h(false, false, true)], [30., 28., 26., 22.]);
+        assert_eq!(h(true, true, false), 26., "compact wins over medium, as in the rest of the sidebar");
     }
 
     #[test]
