@@ -584,7 +584,10 @@ fn shell_image(path: &Path, size: u32, kind: Kind) -> anyhow::Result<SourcedImag
     }
     ensure_com();
     let w = wide(path);
-    let factory: IShellItemImageFactory = match unsafe { SHCreateItemFromParsingName(PCWSTR(w.as_ptr()), None) } {
+    let started = std::time::Instant::now();
+    let listed = path.to_str().and_then(crate::shellfolder::listed_on_device).and_then(|item| windows::core::Interface::cast(&item).ok());
+    let by_name = || unsafe { SHCreateItemFromParsingName::<_, _, IShellItemImageFactory>(PCWSTR(w.as_ptr()), None) };
+    let factory: IShellItemImageFactory = match listed.map_or_else(by_name, Ok) {
         Ok(f) => f,
         // A phone's photo (issue 2978: every one stayed an icon, an Android phone over MTP in the report, an iPhone here): its folder
         // does not take its parsing name back, so it is found the way a phone's folder is opened (see `shellfolder::bind`).
@@ -593,6 +596,7 @@ fn shell_image(path: &Path, size: u32, kind: Kind) -> anyhow::Result<SourcedImag
             None => return Err(e.into()),
         },
     };
+    let found = started.elapsed();
     // A folder preview is drawn by the shell at 256 px. Asked at a medium tile size it can come back flattened with no
     // see through ground and the alpha check below then takes it for a black square and shows the plain folder instead
     // (issue 2495: previews stood at small and large grid sizes and vanished at the medium ones). It is asked at its own
@@ -637,6 +641,10 @@ fn shell_image(path: &Path, size: u32, kind: Kind) -> anyhow::Result<SourcedImag
         Kind::ThumbnailOnly | Kind::Cloud => (get_thumb()?, false),
         Kind::CachedThumbnail => (unsafe { factory.GetImage(thumb_sz, SIIGBF(SIIGBF_THUMBNAILONLY.0 | SIIGBF_INCACHEONLY.0 | SIIGBF_BIGGERSIZEOK.0))? }, false),
     };
+    // (says which half was slow for a phone whose pictures do not come in time: finding the photo or making its picture, issue 4916)
+    if on_device(path) && started.elapsed() >= thumb_limit::LIMIT {
+        log::warn!("thumbnail: a device's picture came after {:?}, of which finding the item took {found:?}", started.elapsed());
+    }
     let r = hbitmap_to_bgra(hbmp, icon || folder);
     unsafe {
         let _ = DeleteObject(HGDIOBJ(hbmp.0));
