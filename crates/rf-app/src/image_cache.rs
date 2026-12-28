@@ -1047,7 +1047,8 @@ impl ImageCache {
         crate::themes::folder_icon_file(empty)
     }
 
-    fn theme_icon(&mut self, file: std::path::PathBuf, px: u32, cx: &mut Context<Self>) -> Option<Arc<RenderImage>> {
+    /// The theme folder's picture `file` at `px` pixels, decoded on a worker (`None` until it has come, or when it cannot be read).
+    pub fn theme_icon(&mut self, file: std::path::PathBuf, px: u32, cx: &mut Context<Self>) -> Option<Arc<RenderImage>> {
         let key = key_of(&[&"theme", &file, &px]);
         match self.map.get(&key) {
             Some(Slot::Ready(im)) => return Some(im.clone()),
