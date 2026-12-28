@@ -1151,10 +1151,9 @@ impl SidebarTree {
                     .flex_1()
                     .min_w_0()
                     .overflow_hidden()
-                    .text_ellipsis()
                     .whitespace_nowrap()
                     .when(hidden, |d| d.opacity(0.7))
-                    .child(crate::rtl::display_text(&info.label))
+                    .map(|d| crate::rtl::cut_name(d, crate::rtl::display_text(&info.label)))
                     .children(space),
             )
             .when_some(eject_letter, |d, letter| {

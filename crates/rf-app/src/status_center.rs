@@ -1726,8 +1726,7 @@ fn render_names(op: &OpState, p: &Palette) -> AnyElement {
                         .min_w_0()
                         .whitespace_nowrap()
                         .overflow_hidden()
-                        .text_ellipsis() // adds "..." for long names
-                        .child(crate::rtl::display_text(n)),
+                        .map(|d| crate::rtl::cut_name(d, crate::rtl::display_text(n))), // adds "..." for long names
                 ),
         );
     }
