@@ -645,6 +645,11 @@ fn shell_image(path: &Path, size: u32, kind: Kind) -> anyhow::Result<SourcedImag
         }
         return r.map(|b| (b, None));
     }
+    // Windows turns a JPEG's thumbnail upright but not a TIFF's.
+    // (`CachedThumbnail` is for files that are not on this PC: a look into one would download it)
+    if !icon && !matches!(kind, Kind::CachedThumbnail) && is_tiff(path) {
+        return r.map(|b| (crate::look::decode::tiff_upright(path, b), shell_source(icon)));
+    }
     r.map(|b| (b, shell_source(icon)))
 }
 
@@ -795,6 +800,10 @@ fn is_common_picture(path: &Path) -> bool {
     path.extension().and_then(|e| e.to_str()).is_some_and(|e| {
         ["jpg", "jpeg", "jfif", "png", "bmp", "gif", "webp", "tif", "tiff"].iter().any(|x| e.eq_ignore_ascii_case(x))
     })
+}
+
+pub(crate) fn is_tiff(path: &Path) -> bool {
+    path.extension().is_some_and(|e| e.eq_ignore_ascii_case("tif") || e.eq_ignore_ascii_case("tiff"))
 }
 
 /// The sizes icons come in (Windows' image lists and the usual .ico sizes): an icon asked at another size is asked at the next one up.
@@ -1553,6 +1562,8 @@ const KEPT_ICON: u8 = 10;
 const KEPT_FOLDER: u8 = 11;
 // Videos kept under 1 that start black had Windows' choice: the player's icon, or the same intro on every episode (issue 5878).
 const KEPT_VIDEO: u8 = 8;
+// TIFFs kept under 1 lay as the pixels do in the file, without its orientation.
+const KEPT_TIFF: u8 = 11;
 
 /// Whether `path` has the name of a video our own engine makes the picture of (`rustdecoder::container::EXTENSIONS`).
 fn is_video_name(path: &Path) -> bool {
@@ -1617,6 +1628,7 @@ fn make_or_read_with_cache(
     }
     let kind = match req.kind {
         Kind::Thumbnail if is_video_name(&req.path) => KEPT_VIDEO,
+        Kind::Thumbnail if is_tiff(&req.path) => KEPT_TIFF,
         Kind::Thumbnail => 1,
         Kind::ThumbnailOnly => 2,
         // Windows already keeps these pictures. Do not query file metadata or write another disk-cache entry.
