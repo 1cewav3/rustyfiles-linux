@@ -151,6 +151,10 @@ pub const BLURAY_PCM: [u8; 4] = *b"bdpc";
 /// 8-bit PCM is signed.
 pub const PCM_U8: [u8; 4] = *b"raw ";
 
+/// The fourccs of PCM tracks whose bytes are G.711 samples, as QuickTime names them: A-law and µ-law. Each byte is one sample of 16 bits.
+pub const A_LAW: [u8; 4] = *b"alaw";
+pub const MU_LAW: [u8; 4] = *b"ulaw";
+
 impl Codec {
     /// A short name for audio codecs, `"other"` for the rest.
     pub fn audio_name(&self) -> &'static str {
@@ -964,6 +968,7 @@ fn parse_stsd(b: &[u8], t: &mut Track) -> Result<()> {
                 b"twos" => Codec::Pcm { bits: if bits == 8 { 8 } else { 16 }, float: false, big_endian: true },
                 b"sowt" => Codec::Pcm { bits: if bits == 8 { 8 } else { 16 }, float: false, big_endian: false },
                 &PCM_U8 if bits == 8 => Codec::Pcm { bits: 8, float: false, big_endian: false },
+                &A_LAW | &MU_LAW => Codec::Pcm { bits: 8, float: false, big_endian: false },
                 b"in24" => Codec::Pcm { bits: 24, float: false, big_endian: !little_endian(&kids) },
                 b"in32" => Codec::Pcm { bits: 32, float: false, big_endian: !little_endian(&kids) },
                 b"fl32" => Codec::Pcm { bits: 32, float: true, big_endian: !little_endian(&kids) },
