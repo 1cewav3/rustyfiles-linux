@@ -11575,6 +11575,19 @@ impl FolderView {
         }
     }
 
+    /// A double click on a row of the preview pane's Folder contents: that row's own item, given by its full path (issue 7620).
+    /// A folder opens in this tab; a file opens as from the list (a shortcut to a folder opens that folder).
+    pub(crate) fn open_preview_row(&mut self, path: PathBuf, is_dir: bool, cx: &mut Context<Self>) {
+        if is_dir {
+            self.navigate(Location::Path(path), cx);
+            return;
+        }
+        let me = cx.entity().downgrade();
+        open_file_or_link(path, cx, move |loc, cx| {
+            let _ = me.update(cx, |v, cx| v.navigate(loc, cx));
+        });
+    }
+
     pub fn open_selected(&mut self, cx: &mut Context<Self>) {
         // (Enter: the file may be the one that plays under the pointer)
         crate::sound_tiles::stop(cx);
