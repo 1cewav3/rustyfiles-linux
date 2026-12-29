@@ -1789,6 +1789,16 @@ pub(crate) fn active_folder(cx: &App) -> Option<PathBuf> {
     None
 }
 
+/// The folder view with the keyboard, while a rustyfiles window (not an Open / Save dialog's) is the one in front and shows a folder:
+/// what HyperSearch's commands work on.
+pub(crate) fn folder_in_front(cx: &App) -> Option<Entity<FolderView>> {
+    let front = cx.active_window()?.window_id();
+    let ws = cx.try_global::<OpenWorkspaces>()?.0.iter().find(|(h, _)| h.window_id() == front)?.1.upgrade()?;
+    let ws = ws.read(cx);
+    let view = ws.active_tab().clone();
+    (ws.picker.is_none() && matches!(view.read(cx).location(), Location::Path(_)) && view.read(cx).location().path().is_some()).then_some(view)
+}
+
 /// The folders open in the tabs of rustyfiles' windows (not an Open / Save dialog's), each once, in the order of the windows and their
 /// tabs. Issue 226: the dialog offers them as tabs of its own, one click away.
 #[cfg(windows)]

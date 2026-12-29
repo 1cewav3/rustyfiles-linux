@@ -2452,6 +2452,9 @@ pub struct Settings {
     /// Keys of the user's own ("shift-space") that open and close the preview of the selected file in HyperSearch, as Space does in a
     /// folder; Esc then closes an open preview before the search. Empty by default: Shift+Enter alone previews.
     pub quick_search_preview_keys: String,
+    /// Short commands for the folder open in the rustyfiles window HyperSearch is opened from ("mkdir name", "sel *.jpg", "?" for all of
+    /// them). Off by default: what is typed is then only looked for.
+    pub quick_search_commands: bool,
     /// A tap of the Windows key alone opens HyperSearch instead of Start, Windows' or ours (issue 5062). Off by default. It needs
     /// `quick_search`, and works with and without the Dock.
     pub quick_search_win_key: bool,
@@ -3561,6 +3564,7 @@ impl Default for Settings {
             quick_search_typos: false,
             quick_search_recent: true,
             quick_search_preview_keys: String::new(),
+            quick_search_commands: false,
             quick_search_win_key: false,
             quick_search_bar: false,
             quick_search_allow_fullscreen: false,

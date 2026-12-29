@@ -19,6 +19,7 @@ use rf_ui::{Icon, IconName as L, tokens::icon};
 use rf_ui::input::{InputEvent, InputState};
 use gpui::*;
 use rf_ui::{FluentBuilder as _, h_flex, v_flex};
+use rf_win::look::target::TargetKind;
 use serde::{Deserialize, Serialize};
 
 use crate::image_cache::ImageCache;
@@ -27,7 +28,10 @@ use crate::t;
 use crate::theme::{self, Palette};
 
 mod bar_look;
+mod commands;
 mod result_menu;
+
+pub(crate) use commands::list as command_list;
 
 /// The shortcut editor records into the quick-search hotkey under this name (keymap_editor).
 pub const CAPTURE_ACTION: &str = "@quick-search";
@@ -44,6 +48,8 @@ const ROW_H: f32 = 46.;
 const LIST_ROWS: f32 = 17.;
 /// The height of a section title over its rows (`render`: text_xs, 8 above and 4 below).
 const TITLE_H: f32 = 28.;
+/// How long a typed command waits for the folder of the Explorer window in front.
+const OUTSIDE_WAIT: Duration = Duration::from_secs(1);
 /// How long the window waits for the recent list before it opens without it.
 const FIRST_LIST_WAIT: Duration = Duration::from_millis(30);
 /// What a match on an app's program file name is worth less than the same match on its display name.
@@ -632,8 +638,8 @@ pub(crate) fn remember_for(query: &str, item: &Item) {
 }
 
 pub(crate) fn remember(item: &Item) {
-    // a typed web search or calculation is not something to offer again (and stays off the disk)
-    if matches!(item.target, Target::Web { .. } | Target::Calc { .. }) {
+    // a typed web search or calculation is not something to offer again (and stays off the disk), nor is a command
+    if matches!(item.target, Target::Web { .. } | Target::Calc { .. } | Target::Command { .. }) {
         return;
     }
     let key = item.target.key();
@@ -796,7 +802,7 @@ pub(crate) fn best_is_a_file(query: &str) -> bool {
 /// Keeps the choice of `target` for the typed `query` (not a web search, not without a query). The use count is another matter
 /// ([`remember`]).
 pub(crate) fn remember_pick(query: &str, target: &Target) {
-    if matches!(target, Target::Web { .. } | Target::Calc { .. }) {
+    if matches!(target, Target::Web { .. } | Target::Calc { .. } | Target::Command { .. }) {
         return;
     }
     let key = target.key();
@@ -963,6 +969,8 @@ pub enum Target {
     /// The Recycle Bin (issue 3208): none of the search's sources stands for it, so it is offered
     /// by its own name and opens in rustyfiles.
     RecycleBin,
+    /// A command for the open folder (`commands.rs`): nothing to remember, it depends on where it was typed.
+    Command { does: commands::Does },
 }
 
 impl Target {
@@ -975,12 +983,15 @@ impl Target {
             Target::Setting { launch, name } => format!("setting:{launch}:{}", name.to_lowercase()),
             Target::Calc { result } => format!("calc:{result}"),
             Target::RecycleBin => "recycle-bin".to_string(),
+            Target::Command { does } => format!("command:{does:?}"),
         }
     }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Section {
+    /// A command for the open folder (`commands.rs`): typed for exactly this.
+    Command,
     Recent,
     /// The answer to a typed calculation: above everything else, without a header.
     Calc,
@@ -1189,7 +1200,8 @@ fn near_paths(query: &str) -> Vec<Item> {
 }
 
 /// Searches every source for `query` (blocks: run off the UI thread).
-fn search(query: &str, engine: WebSearch, with_bookmarks: bool, index_on: bool, show_recent: bool) -> Found {
+/// `here`: the folder the commands are for, when they are on (`Settings::quick_search_commands`); `None` in it: no folder is open.
+fn search(query: &str, engine: WebSearch, with_bookmarks: bool, index_on: bool, show_recent: bool, here: Option<Option<&commands::Here>>) -> Found {
     if let Some(url) = direct_web_url(query) {
         let item = Item { title: url.clone(), detail: t!("Tarayıcıda aç").to_string(), target: Target::Url { url }, section: Section::Web, score: 0 };
         return Found { items: vec![item], index_building: false, index_off: false };
@@ -1206,6 +1218,10 @@ fn search(query: &str, engine: WebSearch, with_bookmarks: bool, index_on: bool, 
         // nothing typed: what was opened most lately, unless the setting says to show nothing (`quick_search_recent`)
         return Found { items: if show_recent { recent() } else { Vec::new() }, index_building: false, index_off: false };
     }
+    let commands = here.map(|here| commands::found(query, here)).unwrap_or_default();
+    if commands.alone {
+        return Found { items: commands.rows, index_building: false, index_off: false };
+    }
     let mut local = search_local(query, engine, with_bookmarks);
     let mut files = search_files(query, index_on);
     let answer = crate::calc::answer(query);
@@ -1217,7 +1233,7 @@ fn search(query: &str, engine: WebSearch, with_bookmarks: bool, index_on: bool, 
     if answer.is_some() && query.contains('*') {
         files.items.clear();
     }
-    let mut items = merge(query, local, files.items);
+    let mut items = commands::with(commands, merge(query, local, files.items));
     if let Some(result) = answer {
         items.insert(0, calc_item(result));
     }
@@ -1647,6 +1663,8 @@ pub fn toggle(cx: &mut App) {
     }
     // (the file index is let go of while nobody searches: it is read again while the window comes up)
     rf_win::indexer::wake();
+    let here = commands::Here::of(cx);
+    let outside = if here.is_none() { commands::Here::window_outside(cx) } else { None };
     let images = match host(cx).images.clone() {
         Some(i) => i,
         None => {
@@ -1744,7 +1762,7 @@ pub fn toggle(cx: &mut App) {
         } else if !test {
             rf_win::window::bring_to_front(hwnd);
         }
-        cx.new(|cx| QuickSearch::new(images, ready, max_h, glassy, bar, origin, window, cx))
+        cx.new(|cx| QuickSearch::new(images, ready, max_h, glassy, bar, origin, here, outside, window, cx))
     }) {
         Ok(w) => host(cx).window = Some(w),
         Err(e) => log::warn!("quick search window: {e:#}"),
@@ -1808,13 +1826,17 @@ pub struct QuickSearch {
     /// They were pressed before the rows for the last letter came: the preview opens with them.
     preview_wanted: bool,
     _glass_watch: Option<Task<()>>,
+    /// The open folder, for the commands.
+    here: Option<commands::Here>,
+    /// The folder of the desktop or the Explorer window in front is being asked for; Enter waits, "mkdir name" would search the web.
+    asking: Option<Task<()>>,
     _search: Option<Task<()>>,
     _subs: Vec<Subscription>,
 }
 
 impl QuickSearch {
     #[allow(clippy::too_many_arguments)]
-    fn new(images: Entity<ImageCache>, ready: Option<Vec<Item>>, max_h: f32, glassy: bool, bar: bool, asked: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(images: Entity<ImageCache>, ready: Option<Vec<Item>>, max_h: f32, glassy: bool, bar: bool, asked: Point<Pixels>, here: Option<commands::Here>, outside: Option<(TargetKind, isize)>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let input = cx.new(|cx| InputState::new(window, cx).placeholder(t!("Uygulama, dosya ya da web'de ara")));
         let mut subs = vec![cx.subscribe_in(&input, window, |this: &mut Self, _, ev: &InputEvent, _, cx| {
             if let InputEvent::Change = ev {
@@ -1897,9 +1919,14 @@ impl QuickSearch {
             preview_held: None,
             preview_wanted: false,
             _glass_watch: glass_watch,
+            here,
+            asking: None,
             _search: None,
             _subs: subs,
         };
+        if let Some(window) = outside {
+            this.ask_outside(window, cx);
+        }
         match ready {
             Some(items) => this.items = items,
             None => this.run_search(cx),
@@ -1951,6 +1978,24 @@ impl QuickSearch {
         cx.defer(|cx| crate::settings::update(cx, |s| s.quick_search_bar_moved = None));
     }
 
+    fn ask_outside(&mut self, window: (TargetKind, isize), cx: &mut Context<Self>) {
+        let found = cx.background_spawn(async move { commands::Here::outside(window) });
+        // (Explorer may not answer: Enter is not held for longer)
+        let late = cx.background_executor().timer(OUTSIDE_WAIT);
+        self.asking = Some(cx.spawn(async move |this, cx| {
+            let found = match futures::future::select(found, late).await {
+                futures::future::Either::Left((found, _)) => found,
+                futures::future::Either::Right(_) => None,
+            };
+            let _ = this.update(cx, |this, cx| {
+                (this.here, this.asking) = (found, None);
+                if commands::names_one(&this.input.read(cx).value()) {
+                    this.run_search(cx);
+                }
+            });
+        }));
+    }
+
     fn run_search(&mut self, cx: &mut Context<Self>) {
         self.generation += 1;
         self.menu_requested = false;
@@ -1959,7 +2004,8 @@ impl QuickSearch {
         let query = self.input.read(cx).value().to_string();
         let s = cx.global::<Settings>();
         let (engine, with_bookmarks, index_on, show_recent) = (s.web_search, s.quick_search_bookmarks, s.name_index, s.quick_search_recent);
-        let work = cx.background_spawn(async move { search(&query, engine, with_bookmarks, index_on, show_recent) });
+        let (commands_on, here) = (s.quick_search_commands, self.here.clone());
+        let work = cx.background_spawn(async move { search(&query, engine, with_bookmarks, index_on, show_recent, commands_on.then_some(here.as_ref())) });
         self._search = Some(cx.spawn(async move |this, cx| {
             let found = work.await;
             let _ = this.update(cx, |this, cx| {
@@ -1980,6 +2026,7 @@ impl QuickSearch {
                     this.preview_held = held;
                 }
                 if let Some(how) = this.pending.take() {
+                    // (kept once more while the folder of a command is not known yet)
                     this.activate(how, cx);
                 }
             });
@@ -2048,7 +2095,7 @@ impl QuickSearch {
     }
 
     fn activate(&mut self, how: How, cx: &mut Context<Self>) {
-        if self.items_generation != self.generation {
+        if self.items_generation != self.generation || (self.asking.is_some() && commands::names_one(&self.input.read(cx).value())) {
             self.pending = Some(how);
             return;
         }
@@ -2098,6 +2145,15 @@ impl QuickSearch {
                 self.previewing = true;
                 crate::look::ipc::send(crate::look::ipc::Msg::Show(path.clone(), crate::look::ShowOpts::default()), true);
             }
+            (Target::Path { path, dir: true }, How::Open) if item.section == Section::Command && self.here.as_ref().is_some_and(|h| !h.outside) => {
+                // (".." and "~" go there in the tab they were typed for)
+                let (view, to) = (self.here.as_ref().map(|h| h.view.clone()), rf_core::Location::Path(path.clone()));
+                cx.defer(move |cx| {
+                    if let Some(view) = view.and_then(|v| v.upgrade()) {
+                        view.update(cx, |v, cx| v.navigate(to, cx));
+                    }
+                });
+            }
             (Target::Path { path, dir: true }, How::Open) => {
                 // a folder opens in rustyfiles
                 let msg = path.display().to_string();
@@ -2122,13 +2178,30 @@ impl QuickSearch {
                 });
             }
             (Target::Calc { result }, _) => cx.write_to_clipboard(ClipboardItem::new_string(result.clone())),
+            (Target::Command { does: commands::Does::Fill(text) }, _) => {
+                let text = text.clone();
+                // (this view is being updated, and the box needs its window)
+                cx.defer(move |cx| {
+                    if let Some(w) = host(cx).window {
+                        let _ = w.update(cx, |this, window, cx| {
+                            this.input.update(cx, |s, cx| s.set_value(text, window, cx));
+                            this.run_search(cx);
+                        });
+                    }
+                });
+                return;
+            }
+            (Target::Command { does }, _) => {
+                let (does, here) = (does.clone(), self.here.clone());
+                cx.defer(move |cx| commands::run(does, here.as_ref(), cx));
+            }
             (Target::RecycleBin, _) => {
                 let msg = "shell:RecycleBinFolder".to_string();
                 cx.defer(move |cx| crate::workspace::route_ipc(msg, cx));
             }
         }
         // (an answer has nothing to preview: every way of choosing it copies and closes)
-        if !matches!(how, How::Preview) || matches!(item.target, Target::Calc { .. }) {
+        if !matches!(how, How::Preview) || matches!(item.target, Target::Calc { .. } | Target::Command { .. }) {
             let query = self.input.read(cx).value().to_string();
             remember_for(&query, &item);
             close_later(cx);
@@ -2372,6 +2445,7 @@ fn close_later<T>(cx: &mut Context<T>) {
 
 pub(crate) fn section_title(s: Section) -> &'static str {
     match s {
+        Section::Command => t!("Komutlar"),
         Section::Recent => t!("Son kullanılanlar"),
         Section::Best => t!("En iyi eşleşme"),
         Section::Apps => t!("Uygulamalar"),
@@ -2412,6 +2486,7 @@ impl QuickSearch {
             Target::Setting { .. } => L::Settings,
             Target::Calc { .. } => L::Copy,
             Target::RecycleBin => L::Trash,
+            Target::Command { does } => does.icon(),
         };
         let bar = self.bar;
         div()
@@ -2657,6 +2732,8 @@ impl Render for QuickSearch {
         // the section titles are list children too: the height they take is not a result row's
         let titles = child - n;
         let on_answer = matches!(self.items.get(self.selected), Some(Item { target: Target::Calc { .. }, .. }));
+        // (a command has no folder to be shown in and nothing to preview)
+        let on_command = matches!(self.items.get(self.selected), Some(Item { target: Target::Command { .. }, .. }));
         let margin = if bar { bar_look::MARGIN } else { 0. };
         let width = if bar { bar_look::WIDTH + 2. * margin } else { WIDTH };
         let vh = window.viewport_size().height;
@@ -2872,7 +2949,7 @@ impl Render for QuickSearch {
                             let mut hints: Vec<SharedString> = Vec::new();
                             if on_answer {
                                 hints.push(format!("\u{21b5} {}", t!("Panoya kopyala")).into());
-                            } else {
+                            } else if !on_command {
                                 hints.push(t!("Ctrl+Enter: klasörde göster").into());
                                 hints.push(preview_hint.clone());
                             }
@@ -2893,7 +2970,8 @@ impl Render for QuickSearch {
                                     .border_color(p.divider)
                                     .text_xs()
                                     .text_color(p.text_tertiary)
-                                    .when(!on_answer, |d| d.child(t!("Enter: aç")).child(t!("Ctrl+Enter: klasörde göster")).child(preview_hint.clone()))
+                                    .when(on_command, |d| d.child(t!("Enter: çalıştır")))
+                                    .when(!on_answer && !on_command, |d| d.child(t!("Enter: aç")).child(t!("Ctrl+Enter: klasörde göster")).child(preview_hint.clone()))
                                     .when(on_answer, |d| d.child(format!("Enter: {}", t!("Panoya kopyala"))))
                                     .when(find_hint && !query.trim().is_empty(), |d| d.child(format!("Ctrl+F: {}", t!("Her yerde ara"))))
                                     .child(t!("Esc: kapat")),
@@ -3196,7 +3274,7 @@ mod tests {
         let look_up = |path: &std::path::Path, dir| {
             let path_text = path.display();
             [path_text.to_string(), format!("  \"{path_text}\"  "), format!("'{path_text}'")]
-                .map(|query| (search(&query, WebSearch::Google, false, false, false), path.to_path_buf(), dir))
+                .map(|query| (search(&query, WebSearch::Google, false, false, false, None), path.to_path_buf(), dir))
         };
         let results = look_up(&file, false).into_iter().chain(look_up(&folder, true));
         let missing = super::direct_file_path(&folder.join("missing.png").display().to_string());
@@ -3221,7 +3299,7 @@ mod tests {
         let letter = std::env::var("SystemDrive").unwrap().to_ascii_uppercase();
         let root = std::path::PathBuf::from(format!("{letter}\\"));
         for query in [letter.clone(), letter.to_lowercase(), format!(" {letter} "), format!("{letter}\\"), format!("{letter}/")] {
-            let found = search(&query, WebSearch::Google, false, false, false).items;
+            let found = search(&query, WebSearch::Google, false, false, false, None).items;
             assert_eq!(found[0].target, Target::Path { path: root.clone(), dir: true }, "{query:?}");
             assert!(found[0].title.contains(&format!("({letter})")), "{:?}", found[0].title);
         }
@@ -3264,7 +3342,7 @@ mod tests {
         assert_eq!(paths(&root.join("shell-startup.log").display().to_string()), above);
         assert_eq!(paths(&root.join(r"no\such\folder").display().to_string()), above);
         // the web search stays, below them
-        let found = search(&root.join("nope").display().to_string(), WebSearch::Google, false, false, false);
+        let found = search(&root.join("nope").display().to_string(), WebSearch::Google, false, false, false, None);
         assert_eq!(found.items[0].target, above[0]);
         assert_eq!(found.items.last().unwrap().section, Section::Web);
         // and what is no drive path is left to the search
@@ -3280,7 +3358,7 @@ mod tests {
             ("http://[::1]:8080/test", "http://[::1]:8080/test"),
             ("www.example.com/path", "https://www.example.com/path"),
         ] {
-            let found = search(query, WebSearch::Google, false, false, false);
+            let found = search(query, WebSearch::Google, false, false, false, None);
             assert_eq!(found.items.len(), 1);
             let item = &found.items[0];
             assert_eq!(item.section, Section::Web);
