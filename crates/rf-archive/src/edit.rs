@@ -740,6 +740,13 @@ fn rewrite_zip(
             keep_bytes = keep_bytes.saturating_add(f.compressed_size());
         }
     }
+    // The zip crate holds one entry for a name, so writing drops every other file of that name, which the listing shows. Only an
+    // edit that takes them all out goes on.
+    if za.has_duplicate_names() {
+        let mut seen = HashSet::new();
+        let lost = super::list_with(archive, opts)?.into_iter().any(|e| !e.is_dir && !removed(&e.path) && !seen.insert(e.path));
+        anyhow::ensure!(!lost, crate::tr::tr("Bu arşiv biçimi düzenlenemez"));
+    }
     ctx.total = ctx.total.saturating_add(keep_bytes);
     // A file added to a protected archive is protected too, with the password the archive has: without one it went in for anyone to
     // read, and with a mistyped one the archive ended up with two passwords (a private security report).
@@ -1687,6 +1694,37 @@ mod tests {
         let dest = out.join("y");
         extract_with(&arch, &dest, &o, &mut |_| {}, &|| false).unwrap();
         assert!(dest.join("proje/klasor/ic").is_dir());
+        let _ = fs::remove_dir_all(&out);
+    }
+
+    /// A ZIP may hold two files under one name (a tool that appends writes them), and both are listed: an edit kept one of them.
+    #[test]
+    fn an_edit_never_drops_one_of_two_files_of_the_same_name_in_a_zip() {
+        let out = tmp("same-name");
+        let arch = out.join("twice.zip");
+        let mut zw = zip::ZipWriter::new(File::create(&arch).unwrap());
+        for name in ["log1.txt", "log2.txt", "other.txt"] {
+            zw.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+            zw.write_all(name.as_bytes()).unwrap();
+        }
+        zw.finish().unwrap();
+        // (the writer refuses a name twice, so the second is renamed in its two headers)
+        let mut bytes = fs::read(&arch).unwrap();
+        let at: Vec<usize> = bytes.windows(8).enumerate().filter(|(_, w)| *w == b"log2.txt").map(|(i, _)| i).collect();
+        for i in [at[0], at[at.len() - 1]] {
+            bytes[i..i + 8].copy_from_slice(b"log1.txt");
+        }
+        fs::write(&arch, &bytes).unwrap();
+        let all = ["log1.txt", "log1.txt", "other.txt"];
+        assert_eq!(names(&arch, &opts(None)), all);
+        let deleted = delete(&arch, &["other.txt".to_string()], &opts(None), &mut |_| {}, &|| false);
+        assert_eq!((names(&arch, &opts(None)), deleted.is_err()), (all.map(String::from).to_vec(), true));
+        assert!(run_rename(&arch, "other.txt", "else.txt", &opts(None)).is_err());
+        assert_eq!(fs::read(&arch).unwrap(), bytes, "nothing was written");
+        // the two can still be taken out, which leaves an archive that can be edited
+        delete(&arch, &["log1.txt".to_string()], &opts(None), &mut |_| {}, &|| false).unwrap();
+        run_rename(&arch, "other.txt", "else.txt", &opts(None)).unwrap();
+        assert_eq!(names(&arch, &opts(None)), ["else.txt"]);
         let _ = fs::remove_dir_all(&out);
     }
 
