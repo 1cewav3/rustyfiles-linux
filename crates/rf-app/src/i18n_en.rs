@@ -4580,6 +4580,10 @@ pub const EN: &[(&str, &str)] = &[
     ("Varsayılanından farklı bir ayar yok.", "No setting differs from its default."),
     ("Bu sayfada {n} değişiklik daha", "{n} more changes on this page"),
     ("Bu sayfada 1 değişiklik daha", "1 more change on this page"),
+    ("Satırı olmayan 1 değişiklik daha var, örneğin sürüklenen bir genişlik ya da sabitlenen bir klasör. Sayfayı sıfırlamak onu da geri alır.", "1 more change has no row here, such as a width you dragged or a folder you pinned. Resetting the page undoes it too."),
+    ("Satırı olmayan {n} değişiklik daha var, örneğin sürüklenen bir genişlik ya da sabitlenen bir klasör. Sayfayı sıfırlamak onları da geri alır.", "{n} more changes have no row here, such as a width you dragged or a folder you pinned. Resetting the page undoes them too."),
+    ("Yalnızca bu sayfada değiştirdiğiniz ayarlar gösteriliyor.", "Only the settings you changed on this page are shown."),
+    ("Sayfanın tümünü göster", "Show the whole page"),
     ("Burada gösterilecek ayar yok.", "No setting to show here."),
     ("Her biri şimdiki değeri, varsayılanı ve kendi sıfırlamasıyla", "Each with its value now, its default and its own reset"),
     // keep or undo a risky change (settings redesign, M30)
