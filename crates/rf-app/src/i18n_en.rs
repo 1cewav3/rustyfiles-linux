@@ -4677,6 +4677,8 @@ pub const EN: &[(&str, &str)] = &[
     ("İnce çerçeve", "Outlines"),
     ("Yumuşak dolgu", "Soft pills"),
     // Auto-jump to active rustyfiles folder when Open / Save dialog opens (issue 5544)
+    ("Açık rustyfiles klasörleri Aç / Kaydet penceresine sekme olarak gelsin", "Open rustyfiles folders come into the Open / Save window as tabs"),
+    ("Kapalıyken pencerede yalnızca başladığı sekme olur.", "When off, the window has only the tab it starts in."),
     ("Aç / Kaydet penceresi açık rustyfiles klasöründe başlasın", "Start Open / Save dialogs in the active rustyfiles folder"),
     ("Açıkken pencere, son etkin rustyfiles sekmesinin klasöründe açılır; program için sabitlenmiş bir klasör varsa o öne geçer. Kaydet pencerelerindeki dosya adı korunur.", "When on, dialogs open in the last active rustyfiles tab's folder unless a folder is pinned for the app. Pre-filled file names in Save dialogs are preserved."),
     // The steps under the switch for Windows' own Open / Save windows, shown when asked for

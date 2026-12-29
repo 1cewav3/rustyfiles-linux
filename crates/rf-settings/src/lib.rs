@@ -1359,6 +1359,8 @@ pub struct Settings {
     /// while still respecting per-app pinned folders (issue 5544).
     /// Off by default to preserve per-app remembered folders.
     pub dialog_auto_jump: bool,
+    /// The folders open in rustyfiles' windows come into our Open / Save window as tabs (issue 226). Off: only the tab it starts in (issue 7446).
+    pub dialog_open_tabs: bool,
     pub sidebar_open: bool,
     /// The sidebar as a narrow strip of icons (drag it narrow to get there).
     pub sidebar_rail: bool,
@@ -3142,6 +3144,7 @@ impl Default for Settings {
             picker_place: None,
             dialog_placement: DialogPlacement::default(),
             dialog_auto_jump: false,
+            dialog_open_tabs: true,
             sidebar_open: true,
             sidebar_rail: false,
             sidebar_rail_opens_on_hover: true,
@@ -4862,6 +4865,8 @@ mod dialog_auto_jump_tests {
         let s = Settings { dialog_auto_jump: true, ..Default::default() };
         let saved = toml::to_string_pretty(&s).unwrap();
         assert!(Settings::parse_lenient(&saved).unwrap().dialog_auto_jump);
+        assert!(s.dialog_open_tabs && Settings::parse_lenient("").unwrap().dialog_open_tabs, "as it was before the switch (issue 7446)");
+        assert!(!Settings::parse_lenient("dialog_open_tabs = false").unwrap().dialog_open_tabs);
     }
 }
 
