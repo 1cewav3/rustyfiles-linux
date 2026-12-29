@@ -1277,23 +1277,35 @@ fn app_score(id: &str, name: &str, q: &str) -> Option<i32> {
     score_with(name, q, true).max(by_file.max(by_known).map(|s| s - FILE_NAME_MATCH))
 }
 
+/// The apps that match, `listed` before the shortcuts pinned to Start (`pinned`, issue 4730), so that with equal points the app comes
+/// first. A shortcut named as an app is left out: the app stands for it, as it does for a Start menu shortcut.
+fn app_items(listed: &[rf_win::apps::App], pinned: &[rf_win::apps::App], q: &str, lift: &impl Fn(&Target) -> i32) -> Vec<Item> {
+    let found = |app: &rf_win::apps::App| {
+        let t = Target::App { id: app.id.clone(), name: app.name.clone() };
+        let s = app_score(&app.id, &app.name, q)?;
+        Some(Item { score: s + lift(&t), title: app.name.clone(), detail: String::new(), section: Section::Apps, target: t })
+    };
+    let mut items: Vec<Item> = listed.iter().filter_map(found).collect();
+    let an_app_has_it = |name: &str| listed.iter().any(|a| a.name.trim().to_lowercase() == name.trim().to_lowercase());
+    items.extend(pinned.iter().filter_map(found).filter(|i| !an_app_has_it(&i.title)));
+    items
+}
+
 /// The sources that need no file index and answer at once: installed apps, bookmarks (when asked for) and the web search, in that
 /// order. The dock's search shows these on every keystroke and the files when they arrive. `query` must not be blank.
 pub(crate) fn search_local(query: &str, engine: WebSearch, with_bookmarks: bool) -> Vec<Item> {
+    search_local_with(query, engine, with_bookmarks, &[])
+}
+
+/// [`search_local`] with the shortcuts pinned to Start among the apps.
+pub(crate) fn search_local_with(query: &str, engine: WebSearch, with_bookmarks: bool, pinned: &[rf_win::apps::App]) -> Vec<Item> {
     let q = fold(query.trim());
     let (_, lift) = lifts(query);
     let mut items = Vec::new();
     // apps: by their display name, and by the file name of their program (`cmd` finds "Komut İstemi"; see `run_names.rs`). A match on
     // the program's name ranks a little below the same kind of match on the display name.
     let listed = apps();
-    let mut a: Vec<Item> = listed
-        .iter()
-        .filter_map(|app| {
-            let t = Target::App { id: app.id.clone(), name: app.name.clone() };
-            let s = app_score(&app.id, &app.name, &q)?;
-            Some(Item { score: s + lift(&t), title: app.name.clone(), detail: String::new(), section: Section::Apps, target: t })
-        })
-        .collect();
+    let mut a = app_items(&listed, pinned, &q, &lift);
     // a run command, as Windows' search and the Run box have it: the query IS the name of a program (`dxdiag`, `regedit`,
     // `services.msc`). Not offered when an app in the list is that very program (the app's own row stands for it).
     if let Some(exe) = crate::run_names::resolve(query.trim()) {
@@ -3016,6 +3028,21 @@ mod tests {
             assert!(!super::preview_can_have(keys), "{keys}");
         }
         assert_eq!(["shift-space", "f3", "ctrl--", "ctrl-shift-p"].map(super::last_key), ["space", "f3", "-", "p"]);
+    }
+
+    /// Issue 4730: the shortcuts pinned to Start are found by their names, each one, and never beside an app of the same name.
+    #[test]
+    fn a_pinned_shortcut_is_found_after_the_apps_and_not_beside_one_of_its_name() {
+        let app = |name: &str, id: &str| rf_win::apps::App { name: name.into(), id: id.into() };
+        let listed = [app("Phone Link", "phone!App"), app("Firefox", "ff"), app("Paint", "paint!App")];
+        let own = |file: &str| format!(r"C:\cfg\start-pins\{file}.lnk");
+        let pinned = [app("Phone tablet", &own("Phone tablet")), app("firefox ", &own("firefox")), app("Phone", &own("Phone")), app("Phone", &own("Phone (2)"))];
+        let ids = |pinned: &[rf_win::apps::App], q: &str| -> Vec<String> {
+            super::app_items(&listed, pinned, q, &|_: &super::Target| 0).into_iter().map(|i| if let super::Target::App { id, .. } = i.target { id } else { String::new() }).collect()
+        };
+        assert_eq!(ids(&pinned, "phone"), ["phone!App".to_string(), own("Phone tablet"), own("Phone"), own("Phone (2)")]);
+        assert_eq!(ids(&pinned, "firefox"), ["ff"]);
+        assert_eq!(ids(&[], "phone"), ["phone!App"], "nothing pinned: the apps alone, as before");
     }
 
     #[test]
