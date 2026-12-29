@@ -41,6 +41,7 @@ mod fold_memory;
 pub(crate) mod prop_cols;
 /// The file list and input methods: Chinese, Japanese and Korean names typed in it.
 mod list_ime;
+mod rename_caret;
 /// The Photos layout: justified rows of pictures under month headers.
 mod photos;
 /// Combined duration of selected media files for the status bar.
@@ -7266,14 +7267,42 @@ impl FolderView {
     /// Down (`forward`) and Up in the rename box, with "rename_arrows" on: the name is applied and the item below (above) is renamed
     /// (issue 5137). True when the key was meant for that, also at the ends of the list, where it does nothing: the list's own arrows
     /// stop there too. (The wrapped box of the tiles keeps the arrows for its lines and never comes here.)
-    fn rename_arrow(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if !cx.global::<crate::settings::Settings>().rename_arrows || self.multi.is_some() {
+    fn rename_arrow(&mut self, forward: bool, from_end: bool, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let settings = cx.global::<crate::settings::Settings>();
+        if !settings.rename_arrows || (from_end && !settings.rename_keep_caret) || self.multi.is_some() {
             return false;
         }
-        let Some(ei) = self.renaming.as_ref().map(|(i, _)| *i) else { return false };
+        let Some((ei, RenameInput::Single(input))) = &self.renaming else { return false };
+        let ei = *ei;
+        let caret = if settings.rename_keep_caret && self.row_step() == 1 {
+            // Do not commit an unfinished IME composition or carry its selection to another file.
+            if input.update(cx, |s, cx| s.marked_text_range(window, cx).is_some()) {
+                return true;
+            }
+            let field = input.read(cx);
+            let whole = self.entry(ei).is_dir() || self.hidden_extension(ei, cx).is_some();
+            match rename_caret::arrow(&field.value(), field.selected_range(), whole, forward, from_end) {
+                rename_caret::Arrow::Collapse(at) => {
+                    input.update(cx, |s, cx| s.set_selected_range(at..at, cx));
+                    return true;
+                }
+                rename_caret::Arrow::Move(caret) => Some(caret),
+            }
+        } else {
+            None
+        };
         let at = self.visible.iter().position(|&i| i == ei);
         if at.is_some_and(|vi| arrow_has_neighbour(vi, self.visible.len(), self.row_step(), forward)) {
             self.rename_step(forward, window, cx);
+            // A validation error or confirmation can leave us without a new rename box.
+            if let (Some(caret), Some((next, RenameInput::Single(input)))) = (caret, &self.renaming)
+                && *next != ei
+            {
+                input.update(cx, |s, cx| {
+                    let at = caret.position(&s.value(), s.selected_range());
+                    s.set_selected_range(at..at, cx);
+                });
+            }
         }
         true
     }
@@ -17002,7 +17031,7 @@ impl Render for FolderView {
                 }
             }))
             .on_action(cx.listener(|this, _: &SelectNext, window, cx| {
-                if this.rename_arrow(true, window, cx) {
+                if this.rename_arrow(true, false, window, cx) {
                 } else if this.bin_key_move(1, false, cx) {
                 } else if !this.home_arrow(HomeMove::Down, cx) {
                     // (from the ".." row the keyboard comes down onto the first item: with no cursor a move down goes there)
@@ -17011,7 +17040,7 @@ impl Render for FolderView {
                 }
             }))
             .on_action(cx.listener(|this, _: &SelectPrev, window, cx| {
-                if this.rename_arrow(false, window, cx) {
+                if this.rename_arrow(false, false, window, cx) {
                 } else if this.bin_key_move(-1, false, cx) {
                 } else if !this.home_arrow(HomeMove::Up, cx) {
                     // Settings → "parent_row": Up from the first row goes onto the ".." row, as in Total Commander, and Up there
@@ -17316,9 +17345,17 @@ impl Render for FolderView {
                 let bg = this.selected.is_empty();
                 this.show_context_menu(bg, window, cx)
             }))
-            .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| {
+            .on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
                 // a key ends a wheel click's auto-scroll (and still does its own job)
                 this.end_autoscroll(cx);
+                let k = &ev.keystroke;
+                let m = k.modifiers;
+                if m.control && !m.shift && !m.alt && !m.platform && matches!(k.key.as_str(), "up" | "down")
+                    && this.rename_arrow(k.key == "down", true, window, cx)
+                {
+                    cx.stop_propagation();
+                    return;
+                }
                 this.on_typeahead(ev, cx)
             }))
             .on_key_up(cx.listener(|this, ev: &KeyUpEvent, _, cx| this.on_key_up(ev, cx)))

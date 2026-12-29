@@ -4385,6 +4385,8 @@ pub const EN: &[(&str, &str)] = &[
     ("Yeni bir dosya ya da klasör oluşturulunca adı seçili olarak hemen düzenlemeye açılır. Kapalıyken yeni öğe yalnızca seçilir.", "After creating a new file or folder, open its name for editing at once with the name selected. Off: the new item is only selected."),
     // ↑ and ↓ in the rename box (issue 5137)
     ("Ad düzenlenirken ↑ ve ↓ komşu öğenin adına geçer", "↑ and ↓ go to the next name while renaming"),
+    ("↑ ve ↓ ile adlar arasında geçerken imlecin yerini koru", "Keep the caret position when moving between names with ↑ and ↓"),
+    ("Metin seçiliyse ilk basışta ↑ seçimin başına, ↓ sonuna gider. Sondan saymak için Ctrl tuşunu basılı tutun.", "With text selected, ↑ first moves to its start and ↓ to its end. Hold Ctrl to count from the end."),
     ("↓ yazılan adı uygular ve alttaki öğenin adını düzenlemeye açar, ↑ üsttekinin adını. Öğelerin alt alta durduğu görünümlerde çalışır. Sekme tuşu bunu her zaman yapar.", "↓ applies the typed name and edits the name of the item below, ↑ the one above. Works in the views that list items one below another. Tab always does this."),
     // Restart and shut down without asking first (issue 3196)
     ("Yeniden başlat ve kapat sormadan çalışsın", "Restart and shut down without asking first"),

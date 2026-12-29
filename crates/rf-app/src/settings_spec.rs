@@ -638,6 +638,7 @@ pub(crate) const PLACEMENT: &[Place] = {
     p("same_name_number", Some(FilesDelete), Top),
     p("rename_new_item", Some(FilesDelete), Top),
     p("rename_arrows", Some(FilesDelete), Top),
+    p("rename_keep_caret", Some(FilesDelete), Top),
     // 1.4 files/copy
     p("plain_drag", Some(FilesCopy), Top),
     p("spring_folders", Some(FilesCopy), Top),
@@ -1633,6 +1634,7 @@ pub(crate) const LABELS: &[(&str, &str, Shown)] = &[
     ("middle_click_up", "Orta tuşa tıklayınca üst klasöre çık", Shown::Switch),
     ("middle_drag_scroll", "Tekerleği basılı tutarak listeyi kaydır", Shown::Switch),
     ("rename_arrows", "Ad düzenlenirken ↑ ve ↓ komşu öğenin adına geçer", Shown::Switch),
+    ("rename_keep_caret", "↑ ve ↓ ile adlar arasında geçerken imlecin yerini koru", Shown::Switch),
     ("bookmarks_in_new_tab", "Yer imlerini yeni sekmede aç", Shown::Switch),
     ("sidebar_in_new_tab", "Kenar çubuğundakileri yeni sekmede aç", Shown::Switch),
     ("search_as_you_type", "Yazarken alt klasörlerde de ara", Shown::Switch),
