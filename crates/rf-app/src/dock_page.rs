@@ -2033,7 +2033,7 @@ fn takes_over(p: &Palette, s: &Settings, shell_holds_dock: bool) -> Vec<AnyEleme
                 // (the desktop's home is the Desktop page's hero; it needs the Dock like the rest, and the shell holds it on)
                 let (on, set) = crate::desktop_page::switch_of(s, field)?;
                 if s.dock_enabled && !shell_holds_dock {
-                    crate::settings_view::switch("dock-takes-desktop", p, on, move |_, cx| settings::update(cx, |s| set(s, !on)))
+                    sw("dock-takes-desktop", p, on, set)
                 } else {
                     dimmed(div().child(inert_switch("dock-takes-desktop", p, on)), RowState::Inert).into_any_element()
                 }
