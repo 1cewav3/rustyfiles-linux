@@ -2374,7 +2374,7 @@ impl Preview {
             #[cfg(not(windows))]
             let attrs = e.attrs;
             let entry = Entry::new(&e.name, if e.is_dir() { rf_core::EntryKind::Dir } else { rf_core::EntryKind::File }, size, modified, created, attrs);
-            let text = if is_text_like(&e) && e.size > 0 {
+            let text = if is_text_like(&e) && e.size > 0 && !entry.is_cloud_placeholder() {
                 real.and_then(|r| read_text_head(&r)).map(|t| rf_core::textload::break_long_lines(t, TEXT_LINE_LIMIT))
             } else {
                 None
