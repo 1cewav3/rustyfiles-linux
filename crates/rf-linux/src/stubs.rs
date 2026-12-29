@@ -38,6 +38,7 @@ pub mod bench {
         ExplorerPlusPlus,
         DoubleCommander,
         Sigma,
+        WinRust,
     }
     impl AppKind {
         pub fn name(self) -> &'static str {
@@ -50,6 +51,7 @@ pub mod bench {
                 AppKind::ExplorerPlusPlus => "Explorer++",
                 AppKind::DoubleCommander => "Double Commander",
                 AppKind::Sigma => "Sigma",
+                AppKind::WinRust => "WinRust",
             }
         }
         pub fn titles_its_folder(self) -> bool { true }
