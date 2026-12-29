@@ -400,7 +400,7 @@ const CLOAKED_BY_APP: u32 = 1;
 
 /// Whether a window whose `DWMWA_CLOAKED` is `value` is off the screen for the glass. A window opening with the glass
 /// (`set_opening`) is cloaked by its own app until the glass has drawn: that cloak alone does not count. Pure.
-fn counts_as_cloaked(value: u32, opening: bool) -> bool {
+pub(crate) fn counts_as_cloaked(value: u32, opening: bool) -> bool {
     if opening { value & !CLOAKED_BY_APP != 0 } else { value != 0 }
 }
 
