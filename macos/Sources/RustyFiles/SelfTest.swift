@@ -37,6 +37,14 @@ enum SelfTest {
                 && SidebarSectionOrderView.moving(sidebarOrder, from: 1, before: 0).first == .pinned
                 && SidebarSectionOrderView.moving(sidebarOrder, from: 1, before: 2) == sidebarOrder,
               "a sidebar drop can move a section to either end or leave it in place")
+
+        check(FileListController.isDatalessFlags(0x4000_0000) && FileListController.isDatalessFlags(0x4000_0001)
+                && !FileListController.isDatalessFlags(0) && !FileListController.isDatalessFlags(0x8000_0001),
+              "only the SF_DATALESS flag marks an item as online-only")
+        check(!FileListController.isOnlineOnly(a.appendingPathComponent("big.bin").path),
+              "a local file is not treated as online-only")
+        check(!PreviewPane.hoverDetails(a.appendingPathComponent("big.bin"), folder: false).isEmpty,
+              "hover details still read metadata for local files")
         do {
             // a user's own tag list without Finder's red: a file tagged red still gets a red dot (issue 7148)
             let finderRed = NSWorkspace.shared.fileLabels.count > 6 ? NSWorkspace.shared.fileLabels[6] : ""
@@ -276,6 +284,12 @@ enum SelfTest {
             try? "text".write(to: plain.appendingPathComponent("only.txt"), atomically: true, encoding: .utf8)
             check(ThumbnailCache.folderCollage(plain.path, side: 96, scale: 2) == nil,
                   "a folder with no picturable children gets no preview (issue 3249)")
+            check(ThumbnailCache.folderCollage(pics.path, side: 96, scale: 2, onlineOnly: { _ in true }) == nil,
+                  "an online-only folder never probes its dataless children for a collage (issue 7622)")
+            check(ThumbnailCache.folderCollage(pics.path, side: 96, scale: 2, onlineOnly: { $0.hasSuffix("a.png") }) != nil,
+                  "a folder collage skips online-only children and still uses local ones (issue 7622)")
+            check(ThumbnailCache.childThumbnail(pics.appendingPathComponent("a.png").path, side: 96, scale: 2, onlineOnly: { _ in true }) == nil,
+                  "childThumbnail never probes an online-only file (issue 7622)")
             check(ItemDisplay.isPackageDirectory(named: "Demo.app", extraExtensions: [])
                     && !ItemDisplay.isPackageDirectory(named: "Demo", extraExtensions: []),
                   "a package is detected as one, so its tile keeps the package icon (issue 3249)")
