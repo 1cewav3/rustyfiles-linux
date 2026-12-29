@@ -1751,6 +1751,12 @@ pub fn toggle(cx: &mut App) {
     }
 }
 
+/// Opens a rustyfiles tab that searches every drive for `query`.
+fn search_everywhere(query: String, cx: &mut App) {
+    let msg = format!("{}{query}", crate::workspace::SEARCH_PREFIX);
+    cx.defer(move |cx| crate::workspace::route_ipc(msg, cx));
+}
+
 struct DragPress {
     ix: usize,
     child: usize,
@@ -2680,6 +2686,8 @@ impl Render for QuickSearch {
         let keys = cx.global::<Settings>().quick_search_keys.clone();
         let preview_keys = cx.global::<Settings>().quick_search_preview_keys.clone();
         let held_key = last_key(&preview_keys).to_string();
+        // (the preview keys are asked first: with Ctrl+F for them, the hint would name a key that does something else)
+        let find_hint = preview_keys != "ctrl-f";
         let preview_hint: SharedString = if preview_keys.is_empty() {
             t!("Shift+Enter: önizle").into()
         } else {
@@ -2766,6 +2774,15 @@ impl Render for QuickSearch {
                         this.follow_preview(cx);
                         cx.stop_propagation();
                         cx.notify();
+                    }
+                    // the words to a rustyfiles window, which searches every drive for them (the key hints name it)
+                    "f" if m.control && !m.shift && !m.alt => {
+                        cx.stop_propagation();
+                        let query = this.input.read(cx).value().trim().to_string();
+                        if !query.is_empty() {
+                            search_everywhere(query, cx);
+                            close_later(cx);
+                        }
                     }
                     "delete" if m.shift && this.items.get(this.selected).is_some_and(|i| i.section == Section::Recent) => {
                         cx.stop_propagation();
@@ -2859,6 +2876,9 @@ impl Render for QuickSearch {
                                 hints.push(t!("Ctrl+Enter: klasörde göster").into());
                                 hints.push(preview_hint.clone());
                             }
+                            if find_hint {
+                                hints.push(format!("Ctrl+F: {}", t!("Her yerde ara")).into());
+                            }
                             hints.push("\u{2191}\u{2193}  \u{21b5}  Esc".into());
                             d.child(bar_look::footer(crate::keymap_editor::pretty(&keys), hints, &p))
                         })
@@ -2875,6 +2895,7 @@ impl Render for QuickSearch {
                                     .text_color(p.text_tertiary)
                                     .when(!on_answer, |d| d.child(t!("Enter: aç")).child(t!("Ctrl+Enter: klasörde göster")).child(preview_hint.clone()))
                                     .when(on_answer, |d| d.child(format!("Enter: {}", t!("Panoya kopyala"))))
+                                    .when(find_hint && !query.trim().is_empty(), |d| d.child(format!("Ctrl+F: {}", t!("Her yerde ara"))))
                                     .child(t!("Esc: kapat")),
                             )
                         }),
