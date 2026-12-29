@@ -1436,16 +1436,10 @@ fn docx_paragraph(p: roxmltree::Node<'_, '_>, out: &mut Vec<Block>, lists: &mut 
     let quote_style = style_name == "quote" || style_name == "intense quote" || sid == "quote" || sid == "blocktext";
     let num = ppr.and_then(|x| x.children().find(|c| is_el(*c, "numPr")));
     let style_num = cx.style_nums.get(style_id).cloned();
-    let (num_id, ilvl) = match num {
-        Some(np) => (
-            np.children().find(|c| is_el(*c, "numId")).and_then(|c| attr(c, "val")).map(String::from),
-            np.children().find(|c| is_el(*c, "ilvl")).and_then(|c| attr(c, "val")).and_then(|v| v.parse::<u32>().ok()).unwrap_or(0),
-        ),
-        None => match style_num {
-            Some((id, lvl)) => (Some(id), lvl),
-            None => (None, 0),
-        },
-    };
+    // (what the paragraph does not say itself is its style's: Word writes the level alone beside a list style)
+    let own = |name: &str| num.and_then(|np| np.children().find(|c| is_el(*c, name))).and_then(|c| attr(c, "val"));
+    let num_id = own("numId").map(String::from).or_else(|| style_num.as_ref().map(|(id, _)| id.clone()));
+    let ilvl = own("ilvl").and_then(|v| v.parse::<u32>().ok()).or(style_num.map(|(_, lvl)| lvl)).unwrap_or(0);
     let mut spans = Vec::new();
     let mut images = Vec::new();
     docx_runs(p, &Style::default(), &mut spans, &mut images, cx);
@@ -2138,6 +2132,25 @@ mod tests {
         let Block::Table { rows, .. } = &d.blocks[0] else { panic!("{:?}", d.blocks) };
         let text: Vec<Vec<String>> = rows.iter().map(|r| r.iter().map(|c| spans_text(c)).collect()).collect();
         assert_eq!(text, [["wide", "", "c"], ["1", "2", "3"]]);
+    }
+
+    /// Word writes only the level beside a list style's paragraph that was moved in or out: the numbering stays the style's.
+    #[test]
+    fn a_word_list_item_that_names_only_its_level_keeps_its_number() {
+        use std::io::Write as _;
+        let w = "xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"";
+        let p = |num: &str, t: &str| format!("<w:p><w:pPr><w:pStyle w:val=\"ListNumber\"/>{num}</w:pPr><w:r><w:t>{t}</w:t></w:r></w:p>");
+        let level = |n: u32| format!("<w:lvl w:ilvl=\"{n}\"><w:numFmt w:val=\"decimal\"/></w:lvl>");
+        let mut z = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        let o = zip::write::SimpleFileOptions::default();
+        z.start_file("word/styles.xml", o).unwrap();
+        write!(z, "<w:styles {w}><w:style w:styleId=\"ListNumber\"><w:name w:val=\"List Number\"/><w:pPr><w:numPr><w:numId w:val=\"1\"/></w:numPr></w:pPr></w:style></w:styles>").unwrap();
+        z.start_file("word/numbering.xml", o).unwrap();
+        write!(z, "<w:numbering {w}><w:abstractNum w:abstractNumId=\"0\">{}{}</w:abstractNum><w:num w:numId=\"1\"><w:abstractNumId w:val=\"0\"/></w:num></w:numbering>", level(0), level(1)).unwrap();
+        z.start_file("word/document.xml", o).unwrap();
+        write!(z, "<w:document {w}><w:body>{}{}{}</w:body></w:document>", p("", "one"), p("<w:numPr><w:ilvl w:val=\"1\"/></w:numPr>", "under it"), p("<w:numPr><w:ilvl w:val=\"0\"/></w:numPr>", "two")).unwrap();
+        let d = docx(&z.finish().unwrap().into_inner()).unwrap();
+        assert_eq!(crate::doc_write::markdown(&d, &mut Vec::new()), "1. one\n   1. under it\n2. two\n");
     }
 
     #[test]
