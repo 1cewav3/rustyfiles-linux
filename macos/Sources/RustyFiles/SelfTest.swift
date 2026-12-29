@@ -60,6 +60,13 @@ enum SelfTest {
         }
 
         do {
+            // ⌘W is Close Tab, sent to the window in use: Properties has to answer it
+            PropertiesWindow.show([a])
+            let w = NSApp.windows.first { $0.windowController is PropertiesWindow && $0.isVisible }
+            check(w?.tryToPerform(#selector(BrowserWindowController.closeTab(_:)), with: nil) == true && w?.isVisible == false, "⌘W closes Properties")
+        }
+
+        do {
             let folder = try Folder.open(path: a.path, column: .name, ascending: true, foldersFirst: true, showHidden: false)
             let tab = BrowserTab(url: a)
             tab.folder = folder
