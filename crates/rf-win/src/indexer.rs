@@ -796,7 +796,7 @@ pub fn search_every_name(under: &Path, include_hidden: bool, max: usize, rank: &
     if slot.state.load(Ordering::Relaxed) != State::Ready as u8 {
         return None;
     }
-    let ix = slot.index.try_read_for(SEARCH_WAIT)?;
+    let ix = index_of(&slot)?;
     ix.as_ref()?.search_every_name(Some(under), include_hidden, max, rank)
 }
 
