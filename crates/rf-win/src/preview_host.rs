@@ -283,6 +283,24 @@ pub fn lookup_handler(path: &Path) -> HandlerLookup {
     lookup_handler_with(&ext, &WinReg)
 }
 
+/// Whether Windows marked `path` as downloaded from the internet (its `Zone.Identifier` stream names the Internet or the Restricted
+/// zone): the files Office opens in Protected View. Reads a small stream beside the file: not on the interface's thread.
+///
+/// WHY: Word's, Excel's and PowerPoint's preview handlers refuse such a file (Word answers the file with E_NOTIMPL and its
+/// DoPreview with E_FAIL; Excel and PowerPoint load nothing either), after starting Word or Excel for it (Excel takes ~9 s). The
+/// pane then stayed empty without a word, and an e-mail attachment or a download never showed (Word 16.0.20625, Windows 11 26300).
+pub fn from_the_internet(path: &Path) -> bool {
+    let mut stream = path.as_os_str().to_owned();
+    stream.push(":Zone.Identifier");
+    std::fs::read(&stream).ok().and_then(|b| zone_of(&String::from_utf8_lossy(&b))).is_some_and(|zone| zone >= 3)
+}
+
+/// The zone a `Zone.Identifier` stream names (`ZoneId=3` under `[ZoneTransfer]`: 3 the Internet, 4 Restricted sites; 0–2 this
+/// computer, the intranet and trusted sites).
+pub fn zone_of(text: &str) -> Option<u32> {
+    text.lines().find_map(|l| l.trim().trim_start_matches('\u{feff}').strip_prefix("ZoneId=")?.trim().parse().ok())
+}
+
 /// CLSID of the preview handler registered for `path`'s type, if any.
 pub fn handler_for(path: &Path) -> Option<GUID> {
     match lookup_handler(path) {
@@ -1230,6 +1248,42 @@ unsafe fn create_handler(clsid: &GUID) -> Option<IPreviewHandler> {
 }
 
 fn load(hwnd: HWND, path: &Path, rect: RECT, colors: &Colors) -> Option<IPreviewHandler> {
+    // (a handler that does not show the copy gets the file itself, as every other kind does)
+    if let Some(copy) = pdf_in_memory(path)
+        && let Some(ph) = load_from(hwnd, path, Some(&copy), rect, colors)
+    {
+        return Some(ph);
+    }
+    load_from(hwnd, path, None, rect, colors)
+}
+
+/// The largest PDF that is shown from a copy in memory.
+const PDF_COPY_MAX: u64 = 64 << 20;
+
+/// A PDF's bytes as a stream of their own, so that the file is not open while it is shown. `None` for other kinds, larger files and
+/// files that cannot be read.
+///
+/// WHY (issue 2631): the handler keeps its stream for as long as the preview stands. The stream on the file lets other programs read
+/// and write it, but not remove or replace it (`SHCreateStreamOnFileEx` has no way to share that), and that is how Illustrator saves
+/// and Nextcloud brings a new version: both were refused while the file was only selected.
+fn pdf_in_memory(path: &Path) -> Option<windows::Win32::System::Com::IStream> {
+    use std::io::Read;
+    use std::os::windows::fs::OpenOptionsExt;
+    if !path.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf")) {
+        return None;
+    }
+    // 7: shared for reading, writing and removing, for the moment it is read
+    let file = std::fs::OpenOptions::new().read(true).share_mode(7).open(path).ok()?;
+    let size = file.metadata().ok()?.len();
+    if size == 0 || size > PDF_COPY_MAX {
+        return None;
+    }
+    let mut bytes = Vec::with_capacity(size as usize);
+    file.take(PDF_COPY_MAX).read_to_end(&mut bytes).ok()?;
+    unsafe { windows::Win32::UI::Shell::SHCreateMemStream(Some(&bytes)) }
+}
+
+fn load_from(hwnd: HWND, path: &Path, copy: Option<&windows::Win32::System::Com::IStream>, rect: RECT, colors: &Colors) -> Option<IPreviewHandler> {
     let clsid = handler_for(path)?;
     unsafe {
         let ph = create_handler(&clsid)?;
@@ -1240,7 +1294,10 @@ fn load(hwnd: HWND, path: &Path, rect: RECT, colors: &Colors) -> Option<IPreview
         // itself and can hold it against writes. The stream here is opened sharing read and
         // write. Another program can still save over the file while the preview shows it. A
         // handler with no stream route or one that refuses the stream keeps the path routes.
-        if let Ok(init) = ph.cast::<IInitializeWithStream>() {
+        if let Some(copy) = copy {
+            ph.cast::<IInitializeWithStream>().ok()?.Initialize(copy, STGM_READ.0).ok()?;
+            ok = true;
+        } else if let Ok(init) = ph.cast::<IInitializeWithStream>() {
             if let Ok(stream) = SHCreateStreamOnFileEx(PCWSTR(wpath.as_ptr()), (STGM_READ | STGM_SHARE_DENY_NONE).0, 0, false, None) {
                 ok = init.Initialize(&stream, STGM_READ.0).is_ok();
             }
@@ -1497,6 +1554,34 @@ mod mf_tests {
     static TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     #[test]
+    fn the_zone_is_read_from_the_stream_a_download_carries() {
+        // as Edge and Chrome write it, and as Outlook writes it for an attachment
+        assert_eq!(zone_of("[ZoneTransfer]\r\nZoneId=3\r\nReferrerUrl=https://example.com/\r\nHostUrl=https://example.com/a.docx\r\n"), Some(3));
+        assert_eq!(zone_of("[ZoneTransfer]\nZoneId=4"), Some(4));
+        assert_eq!(zone_of("\u{feff}[ZoneTransfer]\r\n  ZoneId=1  \r\n"), Some(1));
+        for odd in ["", "[ZoneTransfer]", "ZoneId=", "ZoneId=three", "HostUrl=https://x/ZoneId=3"] {
+            assert_eq!(zone_of(odd), None, "{odd:?}");
+        }
+    }
+
+    #[test]
+    fn a_file_is_from_the_internet_only_with_the_internet_or_restricted_zone() {
+        let dir = std::env::temp_dir().join(format!("rf-zone-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("a.docx");
+        std::fs::write(&file, b"PK\x03\x04").unwrap();
+        assert!(!from_the_internet(&file));
+        for (zone, expected) in [(0, false), (1, false), (2, false), (3, true), (4, true)] {
+            let mut stream = file.as_os_str().to_owned();
+            stream.push(":Zone.Identifier");
+            std::fs::write(&stream, format!("[ZoneTransfer]\r\nZoneId={zone}\r\n")).unwrap();
+            assert_eq!(from_the_internet(&file), expected, "zone {zone}");
+        }
+        assert!(!from_the_internet(&dir.join("missing.docx")));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn h264_has_a_decoder_and_unknown_codecs_dont() {
         // Windows always ships an H.264 decoder
         assert!(super::mf_decodes("h264"));
@@ -1530,6 +1615,7 @@ mod mf_tests {
 
     #[test]
     fn pdf_preview_isolates_out_of_process_and_detaches_cleanly_across_threads() {
+        use std::os::windows::fs::OpenOptionsExt;
         use std::time::Duration;
         use windows::Win32::UI::WindowsAndMessaging::{
             CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetWindow, GetWindowThreadProcessId,
@@ -1601,6 +1687,11 @@ mod mf_tests {
             assert_ne!(host, 0);
             let actual_owner = unsafe { GetWindow(HWND(host as *mut _), GW_OWNER).map(|h| h.0 as isize).unwrap_or(0) };
             assert_eq!(actual_owner, owner, "host attaches to owner once loaded");
+            // Issue 2631: while the PDF is shown another program can write it anew and can put another file in its place.
+            let newer = pdf_path.with_extension("new");
+            std::fs::write(&newer, tiny_pdf).unwrap();
+            std::fs::rename(&newer, &pdf_path).expect("the shown PDF can be replaced");
+            std::fs::OpenOptions::new().write(true).truncate(true).share_mode(0).open(&pdf_path).expect("nothing holds the shown PDF");
             // Edge's surrogated PDF handler must run its child HWND out-of-process in prevhost.exe
             if clsid == edge_pdf_clsid
                 && let Some(pid) = child_pid
