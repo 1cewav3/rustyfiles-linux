@@ -6943,6 +6943,7 @@ fn files(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
     };
     let (list_thumbs, badge, badge_corner, app_badge) = (s.list_thumbnails, s.video_badge, s.video_badge_corner, s.thumb_app_badge);
     let sharp_pixels = s.thumb_sharp_pixels;
+    let (gif_badge, gif_corner) = (s.gif_badge, s.gif_badge_corner);
     let real_size = s.thumb_real_size;
     let (waves, hover_play) = (s.sound_waves, s.sound_hover_play);
     let (placeholder, preview_placeholder) = (s.windows_placeholder_icons, s.windows_preview_icons);
@@ -6984,6 +6985,21 @@ fn files(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
                         |s, v| {
                             s.video_badge = v != 0;
                             s.video_badge_corner = v == 2;
+                        },
+                    ),
+                )),
+                Kid::of(sub(
+                    &pp,
+                    t!("GIF'lerde oynat işareti"),
+                    Some(t!("Izgarada GIF'lerin küçük resminin üstünde, hareketsiz resimlerden ayırt edilsin diye")),
+                    dropdown(
+                        "gif-badge",
+                        &pp,
+                        if !gif_badge { 0u8 } else if gif_corner { 2 } else { 1 },
+                        vec![(1u8, t!("Ortada").to_string()), (2, t!("Köşede, küçük").to_string()), (0, t!("Yok").to_string())],
+                        |s, v| {
+                            s.gif_badge = v != 0;
+                            s.gif_badge_corner = v == 2;
                         },
                     ),
                 )),

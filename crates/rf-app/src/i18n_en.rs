@@ -3235,6 +3235,8 @@ pub const EN: &[(&str, &str)] = &[
     ("Izgarada ad satırları", "Name lines in the grid"),
     ("Uzun adlar simgenin altında en çok bu kadar satıra yayılır", "Long names take up to this many lines under the icon"),
     ("Videolarda oynat işareti", "Play mark on videos"),
+    ("GIF'lerde oynat işareti", "Play mark on GIFs"),
+    ("Izgarada GIF'lerin küçük resminin üstünde, hareketsiz resimlerden ayırt edilsin diye", "On a GIF's thumbnail in the grid, to tell it from a still picture"),
     ("Izgarada videoların küçük resminin üstünde, resimlerden ayırt edilsin diye", "On a video's thumbnail in the grid, to tell it from a picture"),
     ("Ortada", "In the middle"),
     ("Yinelenen sekmeleri kapat", "Close duplicate tabs"),
