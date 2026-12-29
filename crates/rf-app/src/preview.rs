@@ -302,7 +302,8 @@ enum Extra {
 #[derive(Default)]
 struct FolderTree {
     open: std::collections::HashSet<PathBuf>,
-    children: std::collections::HashMap<PathBuf, Vec<(String, bool, u64)>>,
+    /// The rows read for a folder and how many items it has in all; None when it could not be read.
+    children: std::collections::HashMap<PathBuf, Option<(Vec<(String, bool, u64)>, usize)>>,
     loading: std::collections::HashSet<PathBuf>,
 }
 
@@ -314,7 +315,8 @@ struct FolderRow {
     size: u64,
     depth: usize,
     open: bool,
-    loading: bool,
+    /// Not an item: a line about the folder above it (being read, unreadable, more items than the list holds).
+    note: bool,
 }
 
 /// The rows of `list` under `base`, with the children of every open folder in between.
@@ -322,12 +324,18 @@ fn flatten_folder_rows(list: &[(String, bool, u64)], base: &Path, tree: &FolderT
     for (name, dir, size) in list {
         let path = base.join(name);
         let open = *dir && tree.open.contains(&path);
-        out.push(FolderRow { path: path.clone(), name: name.clone(), dir: *dir, size: *size, depth, open, loading: false });
+        out.push(FolderRow { path: path.clone(), name: name.clone(), dir: *dir, size: *size, depth, open, note: false });
         if open {
-            if let Some(children) = tree.children.get(&path) {
-                flatten_folder_rows(children, &path, tree, depth + 1, out);
-            } else if tree.loading.contains(&path) {
-                out.push(FolderRow { path, name: t!("Yükleniyor…").to_string(), dir: false, size: 0, depth: depth + 1, open: false, loading: true });
+            let note = match tree.children.get(&path) {
+                Some(Some((children, total))) => {
+                    flatten_folder_rows(children, &path, tree, depth + 1, out);
+                    (*total > children.len()).then(|| t!("ve {n} öğe daha").replace("{n}", &(total - children.len()).to_string()))
+                }
+                Some(None) => Some(t!("Klasör okunamadı").to_string()),
+                None => tree.loading.contains(&path).then(|| t!("Yükleniyor…").to_string()),
+            };
+            if let Some(name) = note {
+                out.push(FolderRow { path, name, dir: false, size: 0, depth: depth + 1, open: false, note: true });
             }
         }
     }
@@ -2215,6 +2223,10 @@ impl Preview {
     /// Opens or closes a folder in the Folder contents tree; its children are read off the UI thread the first time.
     fn toggle_folder_tree(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         if self.tree.open.remove(&path) {
+            // (a folder that could not be read is tried again when it is opened again)
+            if matches!(self.tree.children.get(&path), Some(None)) {
+                self.tree.children.remove(&path);
+            }
             cx.notify();
             return;
         }
@@ -2237,9 +2249,7 @@ impl Preview {
                     return;
                 }
                 v.tree.loading.remove(&path);
-                if let Some((rows, _)) = r {
-                    v.tree.children.insert(path, rows);
-                }
+                v.tree.children.insert(path, r);
                 cx.notify();
             });
         })
@@ -2402,16 +2412,14 @@ fn render_extra_sized(
                 flatten_folder_rows(list, folder_path, tree, 0, &mut out);
                 out
             } else {
-                list.iter().map(|(name, dir, size)| FolderRow { path: folder_path.join(name), name: name.clone(), dir: *dir, size: *size, depth: 0, open: false, loading: false }).collect()
+                list.iter().map(|(name, dir, size)| FolderRow { path: folder_path.join(name), name: name.clone(), dir: *dir, size: *size, depth: 0, open: false, note: false }).collect()
             };
             let rows = flat.into_iter().enumerate().map(|(i, row)| {
                 let folder = folder.clone();
                 let row_path = row.path.clone();
                 let is_dir = row.dir;
                 let toggle_path = row.path.clone();
-                let chevron: AnyElement = if row.loading {
-                    div().w(px(14.)).flex_shrink_0().into_any_element()
-                } else if following && row.dir {
+                let chevron: AnyElement = if following && row.dir {
                     div()
                         .id(("pv-extra-toggle", i))
                         .w(px(14.))
@@ -2441,7 +2449,7 @@ fn render_extra_sized(
                     .gap_2()
                     .items_center()
                     .text_xs()
-                    .when(following && folder.is_some() && !row.loading, |d| {
+                    .when(following && folder.is_some() && !row.note, |d| {
                         d.cursor_pointer().hover(|s| s.bg(p.hover)).on_mouse_down(
                             MouseButton::Left,
                             cx.listener(move |_, ev: &MouseDownEvent, _, cx| {
@@ -2455,13 +2463,14 @@ fn render_extra_sized(
                             }),
                         )
                     })
-                    .child(chevron)
-                    .when(!row.loading, |d| {
+                    // (an archive's list has nothing to open, and keeps its rows at the edge)
+                    .when(following, |d| d.child(chevron))
+                    .when(!row.note, |d| {
                         d.child(Icon::new(if row.dir { L::Folder } else { L::File }).size(icon::XS).text_color(p.text_secondary))
                             .child(crate::rtl::cut_name(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap(), crate::rtl::display_text(&row.name)))
                             .children((!row.dir).then(|| div().text_color(p.text_tertiary).child(format::size(row.size))))
                     })
-                    .when(row.loading, |d| d.child(div().flex_1().min_w_0().text_color(p.text_tertiary).child(row.name)))
+                    .when(row.note, |d| d.child(div().flex_1().min_w_0().text_color(p.text_tertiary).child(row.name)))
             });
             v_flex()
                 .id("pv-archive")
@@ -3192,14 +3201,23 @@ mod tests {
         let open = base.join("Sub");
         let tree = FolderTree {
             open: [open.clone()].into_iter().collect(),
-            children: [(open, vec![("b.txt".to_string(), false, 5)])].into_iter().collect(),
+            children: [(open.clone(), Some((vec![("b.txt".to_string(), false, 5)], 1)))].into_iter().collect(),
             ..Default::default()
         };
         let mut rows = Vec::new();
         flatten_folder_rows(&list, base, &tree, 0, &mut rows);
         let seen: Vec<(&str, usize, bool)> = rows.iter().map(|r| (r.name.as_str(), r.depth, r.open)).collect();
         assert_eq!(seen, [("Sub", 0, true), ("b.txt", 1, false), ("a.txt", 0, false)]);
-        assert!(rows.iter().all(|r| !r.loading));
+        assert!(rows.iter().all(|r| !r.note));
+
+        // more items than the list holds, and a folder that cannot be read: a line under the folder says so
+        for (read, lines) in [(Some((vec![("b.txt".to_string(), false, 5)], 9)), 4), (None, 3)] {
+            let tree = FolderTree { open: tree.open.clone(), children: [(open.clone(), read)].into_iter().collect(), ..Default::default() };
+            let mut rows = Vec::new();
+            flatten_folder_rows(&list, base, &tree, 0, &mut rows);
+            assert_eq!(rows.len(), lines);
+            assert!(rows[lines - 2].note && rows[lines - 2].depth == 1);
+        }
 
         let closed = FolderTree { children: tree.children.clone(), ..Default::default() };
         let mut rows = Vec::new();

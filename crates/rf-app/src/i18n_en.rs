@@ -3852,6 +3852,7 @@ pub const EN: &[(&str, &str)] = &[
     ("Arşiv girdisi okunamadı: {name}", "Could not read an archive entry: {name}"),
     ("Geçersiz dosya adı", "Invalid file name"),
     ("Klasör okunamadı: {path}", "Could not read the folder: {path}"),
+    ("Klasör okunamadı", "The folder could not be read"),
     ("Kaynak bulunamadı: {path}", "Source not found: {path}"),
     ("Geçersiz kaynak yolu", "Invalid source path"),
     ("WinRAR “{name}” yerine başka bir öğeyi alabilir: içindeki bir ad nokta ya da boşlukla bitiyor ya da bir aygıtın adı. Adını değiştirin ya da ZIP veya 7z arşivi yapın.", "WinRAR could take another item for “{name}”: a name in it ends with a dot or a space, or belongs to a device. Rename it, or make a ZIP or 7z archive."),
