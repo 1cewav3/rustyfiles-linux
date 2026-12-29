@@ -2793,6 +2793,7 @@ pub const EN: &[(&str, &str)] = &[
     ("Windows'un rengi", "Windows' color"),
     ("Kendi rengim…", "My own color…"),
     ("Rengi #RRGGBB biçiminde yazın, örneğin #F7630C.", "Write the color as #RRGGBB, for example #F7630C."),
+    ("Kullandığınız tema kendi vurgu rengini getiriyor, bu yüzden buradaki seçim şu an görünmüyor. Temayı değiştirince geçerli olur.", "The theme you use brings its own accent color, so the choice here does not show now. It applies once you change the theme."),
     (
         "Düğmelerin, seçimin ve vurguların rengi: Windows'unki, hazır renklerden biri ya da kendi yazdığınız renk.",
         "The color of buttons, the selection and highlights: Windows' own, one of these, or a color you write yourself.",
