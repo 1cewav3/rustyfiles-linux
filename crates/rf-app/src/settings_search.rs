@@ -502,6 +502,7 @@ pub(crate) const WORDS: &[(&str, &str)] = &[
     ("Her zaman klasik Windows menüsü", "old context menu classic menu win11 menu windows 10 menu show more options nanazip eski sağ tık klasik menü"),
     ("Yılbaşı süsleri", "christmas xmas snow dust decorations festive holiday sparkles christmas dock frost yılbaşı kar süs buz"),
     ("DirectLook: Boşlukla önizleme", "space spacebar quick look quicklook preview peek seer boşluk tuşu önizleme"),
+    ("Bildirim alanında DirectLook simgesi", "tray system tray notification area directlook icon hidden icons tepsi bildirim alanı трей значок область уведомлений"),
     ("Ayarları dışa aktar", "export import backup back up sync settings new pc laptop transfer settings settings.toml copy my setup yedekle dışa aktar içe aktar"),
     ("Ayarları içe aktar", "import backup restore new pc laptop transfer settings settings.toml copy my setup yedekle içe aktar"),
     ("Tüm ayarları varsayılanlara döndür", "reset factory defaults start over restore sıfırla"),
