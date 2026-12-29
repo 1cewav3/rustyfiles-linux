@@ -456,6 +456,12 @@ impl Actions for GpuiActions<'_> {
         } else {
             crate::dock::toggle_start(self.cx)
         };
+        // Windows' own Start is asked for then (see `handle`): without this line the log showed only the warning below, which blamed
+        // the mask key for a Start that may have been asked for (issue 7541).
+        if !done {
+            log::warn!("start: our panel could not be opened (full-screen program: {})", rf_win::dock::fullscreen::foreground_is_fullscreen());
+            return false;
+        }
         // Whether the mask key kept Windows' own Start shut cannot be seen from the hook: only from what is in front a moment later
         // (`rf_win::winkey::mask`: "whether that holds on this Windows build is the first thing the live test looks at"). One line
         // for each tap that was taken; another window's title is written only when it is Windows' Start.

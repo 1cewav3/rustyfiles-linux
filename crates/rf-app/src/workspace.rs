@@ -1029,8 +1029,8 @@ pub struct Workspace {
     preview_narrow_float: bool,
     /// Space: big preview of the focused item over the file list.
     quick_look: Option<Entity<Preview>>,
-    /// Panes sent Home because their drive was to be removed: letter, pane, folder and when (issue 5738).
-    moved_off: Vec<(char, WeakEntity<FolderView>, Location, std::time::Instant)>,
+    /// Panes whose watchers stopped because their drive was asked for: letter, pane and folder (issue 5738).
+    held_off: Vec<(char, WeakEntity<FolderView>, Location)>,
     shelf: Entity<crate::shelf_view::ShelfView>,
     shelf_open: bool,
     address: Entity<InputState>,
@@ -1558,8 +1558,9 @@ pub fn on_drive(path: &std::path::Path, letter: char) -> bool {
 }
 
 /// Windows asks to eject `letter` ("Safely remove", eject from our sidebar or Explorer): every
-/// window lets go of it — panes on that drive go Home (their folder watchers, size walks and
-/// listings stop), its previews close, queued thumbnails are dropped.
+/// window lets go of it — panes on that drive stop their folder watchers, size walks and
+/// listings, its previews close, queued thumbnails are dropped. The panes stay where they are
+/// until the drive is really gone ([`drive_gone`], issue 5738).
 pub fn release_drive(letter: char, cx: &mut App) {
     // the name index too: a drive with no change journal (exFAT) is followed with a watcher on its root, which held it (issue 622)
     rf_win::indexer::release_drive(letter);
@@ -1570,8 +1571,18 @@ pub fn release_drive(letter: char, cx: &mut App) {
     }
 }
 
-/// Drive `letter` was let go of and is still there (a removal that was only asked about, or failed): the panes that went Home
-/// for it return to their folders (issue 5738).
+/// Drive `letter` left the system: it is let go of, and the panes on it go Home.
+pub fn drive_gone(letter: char, cx: &mut App) {
+    release_drive(letter, cx);
+    let list = cx.try_global::<OpenWorkspaces>().map(|g| g.0.clone()).unwrap_or_default();
+    for (handle, ws) in list {
+        let Some(ws) = ws.upgrade() else { continue };
+        let _ = handle.update(cx, |_, _, cx| ws.update(cx, |w, cx| w.drive_gone(letter, cx)));
+    }
+}
+
+/// Drive `letter` was let go of and is still there (a removal that was only asked about, or failed): the panes on it watch
+/// their folders again (issue 5738).
 pub fn restore_drive(letter: char, cx: &mut App) {
     let list = cx.try_global::<OpenWorkspaces>().map(|g| g.0.clone()).unwrap_or_default();
     for (handle, ws) in list {
@@ -3782,7 +3793,7 @@ impl Workspace {
             #[cfg(windows)]
             device_preview: None,
             quick_look: None,
-            moved_off: Vec::new(),
+            held_off: Vec::new(),
             preview_open: prefs.preview_open,
             preview_no_room: false,
             preview_narrow_float: false,
@@ -6157,28 +6168,13 @@ impl Workspace {
     fn release_drive(&mut self, letter: char, cx: &mut Context<Self>) {
         let views: Vec<Entity<FolderView>> =
             self.tabs.iter().flat_map(|t| std::iter::once(t.left.clone()).chain(t.right.clone())).collect();
-        let now = std::time::Instant::now();
-        // Refresh the timestamp of panes still sitting on Home from an earlier release of this drive,
-        // and drop entries whose pane moved elsewhere so repeated locks do not expire them (issue 5738).
-        self.moved_off.retain_mut(|(l, weak, _, at)| {
-            if *l != letter {
-                return true;
-            }
-            let Some(v) = weak.upgrade() else { return false };
-            if *v.read(cx).location() == Location::Home {
-                *at = now;
-                true
-            } else {
-                false
-            }
-        });
-        let mut moved = false;
         for v in views {
-            let here = v.read(cx).location().path().is_some_and(|p| on_drive(p, letter));
-            if here {
-                self.moved_off.push((letter, v.downgrade(), v.read(cx).location().clone(), now));
-                v.update(cx, |v, cx| v.navigate(Location::Home, cx));
-                moved = true;
+            let at = v.read(cx).location().clone();
+            if at.path().is_some_and(|p| on_drive(p, letter)) {
+                let weak = v.downgrade();
+                self.held_off.retain(|(l, w, _)| *l != letter || *w != weak);
+                self.held_off.push((letter, weak, at));
+                v.update(cx, |v, _| v.let_go_of_drive());
             }
         }
         self.close_quick_look(cx);
@@ -6188,17 +6184,29 @@ impl Workspace {
         }
         self.preview.update(cx, |pv, cx| pv.release_drive(letter, cx));
         self.images.update(cx, |c, _| c.cancel_pending());
-        if moved {
-            log::info!("{letter}: is being removed; its panes went Home");
-        }
         cx.notify();
     }
 
+    /// The drive is no longer there: the panes on it go Home.
+    fn drive_gone(&mut self, letter: char, cx: &mut Context<Self>) {
+        self.held_off.retain(|(l, ..)| *l != letter);
+        let views: Vec<Entity<FolderView>> =
+            self.tabs.iter().flat_map(|t| std::iter::once(t.left.clone()).chain(t.right.clone())).collect();
+        let mut moved = false;
+        for v in views {
+            if v.read(cx).location().path().is_some_and(|p| on_drive(p, letter)) {
+                v.update(cx, |v, cx| v.navigate(Location::Home, cx));
+                moved = true;
+            }
+        }
+        if moved {
+            log::info!("{letter}: was removed; its panes went Home");
+        }
+    }
+
     fn restore_drive(&mut self, letter: char, cx: &mut Context<Self>) {
-        let (mine, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut self.moved_off).into_iter().partition(|m| m.0 == letter);
-        self.moved_off = rest;
-        // (an old entry belongs to a removal that did happen: a drive that comes later under the letter is another one)
-        let mine: Vec<_> = mine.into_iter().filter(|m| m.3.elapsed() < std::time::Duration::from_secs(60)).collect();
+        let (mine, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut self.held_off).into_iter().partition(|m| m.0 == letter);
+        self.held_off = rest;
         if mine.is_empty() {
             return;
         }
@@ -6207,12 +6215,12 @@ impl Workspace {
                 .background_executor()
                 .spawn(async move { mine.into_iter().filter(|m| m.2.path().is_some_and(Path::is_dir)).collect::<Vec<_>>() })
                 .await;
-            for (letter, view, to, _) in there {
+            for (letter, view, at) in there {
                 let _ = view.update(cx, |v, cx| {
-                    // (a pane the user has moved on since stays where it is)
-                    if *v.location() == Location::Home {
-                        log::info!("{letter}: stayed; a pane returns to it");
-                        v.replace_location(to, cx);
+                    // (a pane the user has moved on since watches its new folder already)
+                    if *v.location() == at {
+                        log::info!("{letter}: stayed; a pane watches its folder again");
+                        v.resume_on_drive(cx);
                     }
                 });
             }
@@ -11139,7 +11147,7 @@ impl Workspace {
     pub(crate) fn eject_drive(&mut self, letter: char, window: &mut Window, cx: &mut Context<Self>) {
         let places = self.places.clone();
         cx.spawn_in(window, async move |_, cx| {
-            // every window lets go of the drive first (panes on it go Home, their watchers stop), as when Windows asks: the shell's
+            // every window lets go of the drive first (the watchers of its panes stop), as when Windows asks: the shell's
             // own question to us comes back from the eject's thread, and a drive that had just opened in a tab was still held
             // (issue 622: "Rusty Files reports that the drive is in use", while Explorer's eject worked)
             let _ = cx.update(|_, cx| release_drive(letter, cx));
@@ -11202,6 +11210,9 @@ impl Workspace {
             });
             let Ok(Some((rx, label))) = asked else { return };
             if rx.await.unwrap_or(1) != 0 {
+                // the drive stays: its panes are watched again (issue 5738)
+                // (deferred: this window is the one being updated here, and it could not be reached from inside)
+                let _ = cx.update(|_, cx| cx.defer(move |cx| restore_drive(letter, cx)));
                 return;
             }
             let done = cx.background_executor().spawn(async move { crate::admin_helper::usb_stop(letter) }).await;
@@ -11215,6 +11226,7 @@ impl Workspace {
                     places.update(cx, |pl, cx| pl.refresh(cx));
                 }
                 Err(e) => {
+                    cx.defer(move |cx| restore_drive(letter, cx));
                     log::warn!("sidebar: {letter}: force stop failed: {e}");
                     if !e.is_empty() {
                         crate::prompt::notice(crate::i18n::t("Güvenle çıkar"), e, window, cx);
