@@ -14,6 +14,7 @@
 
 mod colour;
 
+use std::os::windows::io::AsRawHandle;
 use std::path::Path;
 
 use windows::Win32::Graphics::Imaging::{
@@ -24,13 +25,11 @@ use windows::Win32::Graphics::Imaging::{
     WICBitmapTransformRotate90, WICDecodeMetadataCacheOnDemand,
 };
 use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
-use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, STGM_READ, STGM_SHARE_DENY_NONE};
-use windows::Win32::UI::Shell::SHCreateStreamOnFileEx;
-use windows::core::{Interface, PCWSTR, w};
+use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
+use windows::core::{Interface, w};
 
 use crate::shell::ensure_com;
 use crate::thumbs::Bgra;
-use crate::wide::wide;
 
 /// Extensions of the files WIC reads with the codecs every Windows has (WebP's is an optional package: when it is
 /// missing the decode fails and the shell is asked instead).
@@ -175,12 +174,11 @@ pub fn source_colour(path: &Path) -> Option<String> {
         return None;
     }
     ensure_com();
-    let name = wide(path);
     unsafe {
         let factory: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER).ok()?;
         // (the same shared read as `decode`: reading the colour metadata must not forbid a write either)
-        let stream = SHCreateStreamOnFileEx(PCWSTR(name.as_ptr()), (STGM_READ | STGM_SHARE_DENY_NONE).0, 0, false, None).ok()?;
-        let decoder = factory.CreateDecoderFromStream(&stream, std::ptr::null(), WICDecodeMetadataCacheOnDemand).ok()?;
+        let file = shared_read(path).ok()?;
+        let decoder = factory.CreateDecoderFromFileHandle(file.as_raw_handle() as usize, std::ptr::null(), WICDecodeMetadataCacheOnDemand).ok()?;
         let frame = decoder.GetFrame(0).ok()?;
         let profile = document_profile(&factory, &frame, path)?;
         if profile.GetType().ok()? == windows::Win32::Graphics::Imaging::WICColorContextExifColorSpace {
@@ -369,6 +367,12 @@ fn copy_bgra(src: &IWICBitmapSource, width: u32, height: u32) -> Option<Bgra> {
     }
 }
 
+/// Opens a picture for reading and forbids nobody anything. `CreateDecoderFromFilename` forbids writes: while the pane was decoding a
+/// picture nothing could turn it, and a second turn was refused with "being used by another process" until the pane had finished.
+fn shared_read(path: &Path) -> std::io::Result<std::fs::File> {
+    std::fs::File::open(crate::wide::exact(path))
+}
+
 /// The picture at `size` pixels on its long side (turned upright by its EXIF orientation), straight-alpha BGRA.
 /// Blocking, COM: for a worker thread, never the UI thread.
 pub fn decode(path: &Path, size: u32) -> anyhow::Result<Bgra> {
@@ -382,15 +386,11 @@ pub(crate) fn decode_sized(path: &Path, size: u32) -> anyhow::Result<(Bgra, (u32
 
 pub(crate) fn decode_in(path: &Path, size: u32, bounds: Option<(u32, u32)>) -> anyhow::Result<(Bgra, (u32, u32))> {
     ensure_com();
-    let name = wide(path);
     unsafe {
         let factory: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
-        // The picture is opened through a stream of our own, with every kind of sharing allowed, and not through
-        // `CreateDecoderFromFilename`: that one opens the file forbidding writes, so while the pane was decoding a picture nothing could
-        // turn it — a second turn was refused with "being used by another process" until the pane had finished. A read that forbids
-        // nothing costs nothing.
-        let stream = SHCreateStreamOnFileEx(PCWSTR(name.as_ptr()), (STGM_READ | STGM_SHARE_DENY_NONE).0, 0, false, None)?;
-        let decoder = factory.CreateDecoderFromStream(&stream, std::ptr::null(), WICDecodeMetadataCacheOnDemand)?;
+        // (the decoder reads from this handle and does not own it: it is declared first, and so closed last)
+        let file = shared_read(path)?;
+        let decoder = factory.CreateDecoderFromFileHandle(file.as_raw_handle() as usize, std::ptr::null(), WICDecodeMetadataCacheOnDemand)?;
         let frame = decoder.GetFrame(0)?;
         let (mut fw, mut fh) = (0u32, 0u32);
         frame.GetSize(&mut fw, &mut fh)?;
@@ -480,6 +480,8 @@ pub(crate) fn decode_in(path: &Path, size: u32, bounds: Option<(u32, u32)>) -> a
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::wide::wide;
+    use windows::core::PCWSTR;
 
     /// The pane reads a picture without forbidding others to write it, and a path longer than 260 characters opens as before.
     #[test]
@@ -495,7 +497,7 @@ mod tests {
         assert!(answer.is_ok(), "{:?}", answer.err());
     }
 
-    /// Times the shared stream against Windows' own opening of the same picture (it forbids writing). Run by hand, in release.
+    /// Times the shared read against Windows' own opening of the same picture (it forbids writing). Run by hand, in release.
     #[test]
     #[ignore]
     fn time_the_shared_read() {
@@ -515,10 +517,10 @@ mod tests {
                 d.GetFrame(0).unwrap().CopyPixels(std::ptr::null(), 6000 * 3, &mut all).unwrap();
                 let by_name = t.elapsed();
                 let t = std::time::Instant::now();
-                let s = SHCreateStreamOnFileEx(PCWSTR(name.as_ptr()), (STGM_READ | STGM_SHARE_DENY_NONE).0, 0, false, None).unwrap();
-                let d = f.CreateDecoderFromStream(&s, std::ptr::null(), WICDecodeMetadataCacheOnDemand).unwrap();
+                let file = shared_read(&p).unwrap();
+                let d = f.CreateDecoderFromFileHandle(file.as_raw_handle() as usize, std::ptr::null(), WICDecodeMetadataCacheOnDemand).unwrap();
                 d.GetFrame(0).unwrap().CopyPixels(std::ptr::null(), 6000 * 3, &mut all).unwrap();
-                println!("pane {shared:?}, full size by name {by_name:?}, full size by stream {:?}", t.elapsed());
+                println!("pane {shared:?}, full size by name {by_name:?}, full size by handle {:?}", t.elapsed());
             }
         }
         let _ = std::fs::remove_file(&p);
