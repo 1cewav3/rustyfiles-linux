@@ -1607,6 +1607,18 @@ pub(crate) fn start_mark(step: &str) {
     }
 }
 
+fn configure_text_encoding() {
+    // chardetng expects a country-code TLD. Use the same regional ANSI code
+    // page as the sidebar preview to select a hint for legacy Chinese text.
+    let hint: Option<&'static [u8]> = match rf_win::encoding::legacy_ansi_codepage() {
+        936 => Some(b"cn"),
+        950 => Some(b"tw"),
+        _ if rf_win::encoding::user_locale_is_turkish() => Some(b"tr"),
+        _ => None,
+    };
+    rf_core::textload::set_locale_hint(hint);
+}
+
 fn run_ui(interface: rf_ui::Interface, launch: impl FnOnce(&mut App) + 'static) {
     // (before the first swap chain of the process, or it does nothing: issue 6053)
     #[cfg(windows)]
@@ -2319,10 +2331,7 @@ pub fn main() {
         // (names the way Explorer orders them: pinyin on a Chinese Windows, accents beside their
         // base letter, issue 1071)
         rf_core::sort::set_char_collator(rf_win::collate::compare_chars);
-        // eski kod sayfalı metinlerin tahmini: Türkçe olmayan sistemde Türkçe ipucu verilmez
-        if !rf_win::encoding::user_locale_is_turkish() {
-            rf_core::textload::set_locale_hint(None);
-        }
+        configure_text_encoding();
         settings::apply_window_theme(cx);
         settings::prewarm_icon_pack(cx);
         cx.set_global(tags::load());
