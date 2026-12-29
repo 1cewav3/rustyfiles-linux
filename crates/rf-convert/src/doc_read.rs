@@ -689,23 +689,9 @@ fn parse_html(html: &str) -> Vec<Node> {
             rest = &rest[1..];
             continue;
         }
-        // the end of the tag, outside quotes
-        let bytes = rest.as_bytes();
-        let (mut i, mut quote) = (1, 0u8);
-        while i < bytes.len() {
-            let b = bytes[i];
-            if quote != 0 {
-                if b == quote {
-                    quote = 0;
-                }
-            } else if b == b'"' || b == b'\'' {
-                quote = b;
-            } else if b == b'>' {
-                break;
-            }
-            i += 1;
-        }
-        let tag = &rest[1..i.min(rest.len())];
+        // the end of the tag, outside quotes, found as for plain text: a stray quote (`href=page.html">`) opens no value
+        let i = crate::text::tag_end(rest).unwrap_or(rest.len());
+        let tag = &rest[1..i];
         rest = rest.get(i + 1..).unwrap_or("");
         let closing = tag.starts_with('/');
         // (`<a href=http://a.com/>`: the slash is the end of a value without quotes, not of the element)
@@ -2115,6 +2101,13 @@ mod tests {
     fn a_short_quote_of_a_web_page_has_its_marks() {
         let d = html("<p>He said <q>come <b>in</b></q>.", None);
         assert!(matches!(&d.blocks[..], [Block::Para(s)] if spans_text(s) == "He said \u{201c}come in\u{201d}."), "{:?}", d.blocks);
+    }
+
+    #[test]
+    fn a_stray_quote_in_a_tag_does_not_swallow_the_rest_of_the_page() {
+        let d = html("<p><a href=page.html\">Home</a></p><p>second</p><p>third</p>", None);
+        let text: Vec<String> = d.blocks.iter().map(|b| match b { Block::Para(s) => spans_text(s), other => format!("{other:?}") }).collect();
+        assert_eq!(text, ["Home", "second", "third"]);
     }
 
     #[test]
