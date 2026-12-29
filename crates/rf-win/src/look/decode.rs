@@ -90,9 +90,9 @@ fn shrink_raw_preview(img: RgbaImage, max_side: u32) -> RgbaImage {
     shrink_fast(img, max_side, false, fast_image_resize::FilterType::Bilinear)
 }
 
-fn exif_fields(raw: &[u8], default_orientation: u8) -> (u8, Vec<(String, String)>) {
+fn exif_fields(raw: &[u8], default_orientation: u8) -> (u8, Vec<(String, String)>, bool) {
     let Ok(ex) = exif::Reader::new().read_raw(raw.to_vec()) else {
-        return (default_orientation, Vec::new());
+        return (default_orientation, Vec::new(), false);
     };
     let orientation =
         ex.get_field(exif::Tag::Orientation, exif::In::PRIMARY).and_then(|f| f.value.get_uint(0)).map_or(default_orientation, |v| v.clamp(1, 8) as u8);
@@ -102,7 +102,22 @@ fn exif_fields(raw: &[u8], default_orientation: u8) -> (u8, Vec<(String, String)
         .map(|f| (f.tag.to_string(), f.display_value().with_unit(&ex).to_string().trim_matches('"').to_string()))
         .filter(|(_, v)| !v.is_empty() && v.len() < 200)
         .collect();
-    (orientation, fields)
+    let adobe = ex.get_field(exif::Tag::ColorSpace, exif::In::PRIMARY).and_then(|f| f.value.get_uint(0)) == Some(65535)
+        && ex.get_field(exif::Tag::InteroperabilityIndex, exif::In::PRIMARY)
+            .is_some_and(|f| matches!(&f.value, exif::Value::Ascii(values) if values.len() == 1 && values[0] == b"R03"));
+    (orientation, fields, adobe)
+}
+
+// DCF R03 identifies Adobe RGB even if the camera wrote no APP2 ICC profile.
+// The two spaces share D65. Convert in linear light and leave alpha untouched.
+fn adobe_to_srgb(image: &mut RgbaImage) {
+    let linear: [f32; 256] = std::array::from_fn(|i| (i as f32 / 255.).powf(563. / 256.));
+    for p in image.pixels_mut() {
+        let [r, g, b] = [p[0], p[1], p[2]].map(|v| linear[v as usize]);
+        p[0] = srgb_byte(r + 0.39835575 * (r - g));
+        p[1] = srgb_byte(g);
+        p[2] = srgb_byte(b + 0.04292899 * (b - g));
+    }
 }
 
 /// Whether the bytes are a Targa picture. The format has no signature, so the reader above never knew one and a `.tga` file could not be
@@ -317,13 +332,10 @@ fn with_image_crate_frames(
         super::exr_strips::check(bytes)?;
     }
     let mut dec = reader.into_decoder()?;
-    let (orientation, exif) = dec.exif_metadata().ok().flatten().map(|r| exif_fields(&r, default_orientation)).unwrap_or((default_orientation, Vec::new()));
+    let (orientation, exif, adobe) = dec.exif_metadata().ok().flatten().map(|r| exif_fields(&r, default_orientation)).unwrap_or((default_orientation, Vec::new(), false));
     // DirectLook decodes JPEGs here, bypassing the pane's colour transform (#2171).
-    let profile = if manage_jpeg && format == image::ImageFormat::Jpeg && dec.color_type() == image::ColorType::Rgb8 {
-        dec.icc_profile().ok().flatten().filter(|p| p.get(16..20) == Some(b"RGB "))
-    } else {
-        None
-    };
+    let managed = manage_jpeg && format == image::ImageFormat::Jpeg && dec.color_type() == image::ColorType::Rgb8;
+    let profile = if managed { dec.icc_profile().ok().flatten() } else { None };
     // (`from_decoder` sets the whole picture's memory aside from the header's numbers and asks no limit, which only
     // `ImageReader::decode` does: a 54-byte BMP could ask for terabytes, and the program ended; reported privately)
     decode_limits().reserve(dec.total_bytes())?;
@@ -336,7 +348,9 @@ fn with_image_crate_frames(
         whole.pixels_mut().for_each(|p| p[3] = 255);
     }
     let mut fitted = resize(whole, max_side);
-    if let Some(profile) = profile {
+    if managed && adobe && profile.is_none() {
+        adobe_to_srgb(&mut fitted);
+    } else if let Some(profile) = profile.filter(|p| p.get(16..20) == Some(b"RGB ")) {
         // Only transform the fitted pixels. A broken profile still leaves a usable picture.
         let (w, h) = fitted.dimensions();
         let rgb = DynamicImage::ImageRgba8(fitted).into_rgb8();
@@ -1471,6 +1485,41 @@ mod tests {
             assert!(picture.is_err());
             assert!(detail.is_err());
         }
+    }
+
+    #[test]
+    fn directlook_uses_dcf_r03_only_for_uncalibrated_jpegs_without_icc() {
+        use image::ImageEncoder;
+        let jpeg = |space: u16, index: &[u8; 4], icc: bool| {
+            // Little-endian TIFF with Exif and Interoperability IFDs at offsets 26 and 56.
+            let mut exif = b"II*\0\x08\0\0\0\x01\0\x69\x87\x04\0\x01\0\0\0\x1a\0\0\0\0\0\0\0".to_vec();
+            exif.extend([2, 0, 1, 160, 3, 0, 1, 0, 0, 0]);
+            exif.extend(space.to_le_bytes());
+            exif.extend([0, 0, 5, 160, 4, 0, 1, 0, 0, 0, 56, 0, 0, 0, 0, 0, 0, 0]);
+            exif.extend([1, 0, 1, 0, 2, 0, 4, 0, 0, 0]);
+            exif.extend_from_slice(index);
+            exif.extend([0; 4]);
+            let mut bytes = Vec::new();
+            let mut encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut bytes, 100);
+            encoder.set_exif_metadata(exif).unwrap();
+            if icc {
+                let png = png::Decoder::new(Cursor::new(include_bytes!("../../tests/data/linear16.png"))).read_info().unwrap();
+                encoder.set_icc_profile(png.info().icc_profile.as_ref().unwrap().to_vec()).unwrap();
+            }
+            encoder.write_image(&[128, 80, 154].repeat(64), 8, 8, image::ExtendedColorType::Rgb8).unwrap();
+            bytes
+        };
+        let r03 = jpeg(65535, b"R03\0", false);
+        let original = with_image_crate_oriented(&r03, 8, 1, shrink).unwrap();
+        let original = &original.frames[0].0.data;
+        for bytes in [jpeg(1, b"R03\0", false), jpeg(65535, b"R98\0", false)] {
+            assert_eq!(&with_image_crate(&bytes, 8).unwrap().frames[0].0.data, original);
+        }
+        let preview = with_image_crate(&r03, 8).unwrap();
+        let p = &preview.frames[0].0.data;
+        assert!(p[2].abs_diff(143) <= 3 && p[1].abs_diff(79) <= 2 && p[0].abs_diff(158) <= 3 && p[3] == 255);
+        let tagged = with_image_crate(&jpeg(65535, b"R03\0", true), 8).unwrap();
+        assert!(tagged.frames[0].0.data[2].abs_diff(188) <= 3);
     }
 
     #[test]
