@@ -1892,6 +1892,8 @@ pub const PROPERTIES_PREFIX: &str = "\u{1}properties:";
 /// A second launch on a shell folder (a phone, Network…) reaches the running window as this
 /// prefix plus the folder's parsing name (and, in a saved session, a tab and its name).
 pub const SHELL_PREFIX: &str = "rustyfiles-shell:";
+/// HyperSearch hands its words over: a tab that searches every drive for them.
+pub const SEARCH_PREFIX: &str = "\u{1}search:";
 
 /// How a tab is kept in the saved session: a folder's path, a search's folder, the Recycle Bin,
 /// Downloads, Settings and shell folders (a phone…) by name; other places come back as Home ("").
@@ -2162,6 +2164,10 @@ pub fn parse_launch(msg: &str) -> (Location, Option<String>) {
     }
     if let Some(loc) = Location::from_shell_name(m) {
         return (loc, None);
+    }
+    if let Some(query) = m.strip_prefix(SEARCH_PREFIX) {
+        // (an empty root: every indexed drive)
+        return (Location::Search { root: PathBuf::new(), query: query.to_string() }, None);
     }
     // a shell folder named by its parsing name (a phone's folder, as the Status Center's "Open destination" hands it): not a path
     if m.starts_with("::") {
@@ -19221,5 +19227,15 @@ mod dialog_layer_tests {
             assert!((!lays_a_veil(line) || known_veil) && (!layer || known_layer), "workspace.rs:{}: a dialog belongs in `Workspace::dialogs`: {}",
                 n + 1, line.trim());
         }
+    }
+}
+
+#[cfg(test)]
+mod search_message_tests {
+    #[test]
+    fn hypersearchs_words_open_a_search_of_every_drive() {
+        let (loc, select) = super::parse_launch(&format!("{}annual report", super::SEARCH_PREFIX));
+        assert_eq!(loc, super::Location::Search { root: std::path::PathBuf::new(), query: "annual report".into() });
+        assert_eq!(select, None);
     }
 }
