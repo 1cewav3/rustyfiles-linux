@@ -1313,6 +1313,16 @@ pub fn docx(bytes: &[u8]) -> anyhow::Result<Document> {
                     cx.levels.insert((aid.clone(), ilvl), (fmt, start));
                 }
             }
+            // (a numbering made from a list style holds no levels: they are with the one that says it defines that style)
+            let link = |a: roxmltree::Node<'_, '_>, name: &str| a.children().find(|c| is_el(*c, name)).and_then(|c| attr(c, "val")).map(String::from);
+            let abstracts: Vec<_> = d.descendants().filter(|n| is_el(*n, "abstractNum")).map(|a| (attr(a, "abstractNumId").unwrap_or(""), link(a, "styleLink"), link(a, "numStyleLink"))).collect();
+            for (aid, _, wanted) in abstracts.iter().filter(|(_, _, wanted)| wanted.is_some()) {
+                let Some((from, _, _)) = abstracts.iter().find(|(_, defines, _)| defines == wanted) else { continue };
+                let levels: Vec<_> = cx.levels.iter().filter(|((of, _), _)| of == from).map(|((_, ilvl), level)| (*ilvl, level.clone())).collect();
+                for (ilvl, level) in levels {
+                    cx.levels.insert((aid.to_string(), ilvl), level);
+                }
+            }
             for n in d.descendants().filter(|n| is_el(*n, "num")) {
                 let id = attr(n, "numId").unwrap_or("").to_string();
                 for o in n.children().filter(|c| is_el(*c, "lvlOverride")) {
@@ -2252,6 +2262,22 @@ mod tests {
         assert_eq!(spans_text(p), "one\n\ntwo".replace("\n\n", "\n"));
         let Block::Para(p) = &d.blocks[1] else { panic!() };
         assert_eq!(spans_text(p), "three    4");
+    }
+
+    /// A numbering made from a list style has no levels of its own: it names the style, and the levels are with the one that defines it.
+    #[test]
+    fn a_word_list_made_from_a_list_style_keeps_its_numbers() {
+        use std::io::Write as _;
+        let w = "xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"";
+        let p = |t: &str| format!("<w:p><w:pPr><w:numPr><w:ilvl w:val=\"0\"/><w:numId w:val=\"2\"/></w:numPr></w:pPr><w:r><w:t>{t}</w:t></w:r></w:p>");
+        let mut z = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        let o = zip::write::SimpleFileOptions::default();
+        z.start_file("word/numbering.xml", o).unwrap();
+        write!(z, "<w:numbering {w}><w:abstractNum w:abstractNumId=\"0\"><w:numStyleLink w:val=\"Clauses\"/></w:abstractNum><w:abstractNum w:abstractNumId=\"1\"><w:styleLink w:val=\"Clauses\"/><w:lvl w:ilvl=\"0\"><w:start w:val=\"3\"/><w:numFmt w:val=\"decimal\"/></w:lvl></w:abstractNum><w:num w:numId=\"2\"><w:abstractNumId w:val=\"0\"/></w:num></w:numbering>").unwrap();
+        z.start_file("word/document.xml", o).unwrap();
+        write!(z, "<w:document {w}><w:body>{}{}</w:body></w:document>", p("rent"), p("term")).unwrap();
+        let d = docx(&z.finish().unwrap().into_inner()).unwrap();
+        assert_eq!(crate::doc_write::markdown(&d, &mut Vec::new()), "3. rent\n4. term\n");
     }
 
     #[test]
