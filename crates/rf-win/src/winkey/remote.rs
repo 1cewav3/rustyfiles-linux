@@ -225,9 +225,9 @@ mod tests {
             r"C:\Program Files\Oracle\VirtualBox\VirtualBoxVM.exe",
             r"C:\Windows\System32\vmconnect.exe",
         ] {
-            assert!(is_remote_client(exe, ""), "{exe}");
+            assert!(is_remote_client(exe, "", false), "{exe}");
         }
-        assert!(!is_remote_client(r"C:\Program Files\Oracle\VirtualBox\VirtualBox.exe", ""), "manager UI is not a VM console");
+        assert!(!is_remote_client(r"C:\Program Files\Oracle\VirtualBox\VirtualBox.exe", "", true), "manager UI is not a VM console");
     }
 
     #[test]
