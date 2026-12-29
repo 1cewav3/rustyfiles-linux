@@ -48,7 +48,7 @@ use windows::Win32::Graphics::Dxgi::{
     CreateDXGIFactory1, DXGI_PRESENT, DXGI_SCALING_STRETCH, DXGI_SWAP_CHAIN_DESC1, DXGI_SWAP_CHAIN_FLAG, DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL,
     DXGI_USAGE_RENDER_TARGET_OUTPUT, IDXGIDevice, IDXGIDevice3, IDXGIFactory2, IDXGISwapChain1,
 };
-use windows::Win32::Graphics::Gdi::{ClientToScreen, EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow};
+use windows::Win32::Graphics::Gdi::{ClientToScreen, EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTOPRIMARY, MONITORINFO, MonitorFromPoint, MonitorFromWindow};
 use windows::Win32::System::StationsAndDesktops::{
     CloseDesktop, DESKTOP_CONTROL_FLAGS, DESKTOP_READOBJECTS, GetUserObjectInformationW, OpenInputDesktop, UOI_NAME,
 };
@@ -59,7 +59,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{BOOL, Interface};
 
-use super::capture::{Dirty, MonError, Monitor, Pumped, is_device_lost, locate};
+use super::capture::{Dirty, MonError, Monitor, Pumped, is_device_lost, locate, same_adapter};
 use super::cover;
 use super::crossproc::{self, Foreign};
 use super::geom::Rc;
@@ -103,6 +103,8 @@ const INSTANT_FLUSHES_BEFORE_WAIT: u32 = 3;
 /// How long a monitor's capture session is kept after the last glass that needed it stopped being seen (hidden, minimised, covered):
 /// a window that comes back within this time (an Alt+Tab, a minimise and restore) finds the session as it was.
 const SESSION_GRACE: Duration = Duration::from_secs(5);
+/// How long a device made ahead of a window (`Cmd::Warm`) waits for that window before it is let go.
+const WARM_FOR: Duration = Duration::from_secs(3);
 /// How often the z order is walked to see whether a glass window is covered, while no glass is covered (a window is then only
 /// noticed to go under others: that costs nothing but the work it could have saved) / while some glass is covered (it may come into
 /// view any moment: the window that covered it was closed, minimised or moved, and nothing tells the engine). A change of the
@@ -189,6 +191,11 @@ struct Gfx {
     factory: IDXGIFactory2,
     dcomp: IDCompositionDevice,
     luid: LUID,
+}
+
+/// Whether the monitor hangs on the graphics adapter `luid`. An adapter that cannot be told is taken as another one.
+fn on_adapter_of(hmon: isize, luid: LUID) -> bool {
+    unsafe { locate(hmon) }.ok().and_then(|l| unsafe { l.adapter.GetDesc1() }.ok()).is_some_and(|d| same_adapter(d.AdapterLuid, luid))
 }
 
 impl Gfx {
@@ -1112,6 +1119,10 @@ struct Engine {
     /// Whether the input desktop was the user's ordinary one ("Default") at the last look, and when. Cached: the check opens the
     /// desktop, and the loop may come back every few milliseconds while it waits.
     input_desktop: Option<(Instant, bool)>,
+    /// The device was made ahead of a window that has not come yet, and is let go at this moment.
+    warm_until: Option<Instant>,
+    /// The device was made before the window's monitor was known: whether it is on that monitor's adapter is still to be checked.
+    warm_unchecked: bool,
     /// A wait for the user's desktop has been logged and has not ended yet (the log line is written once per wait, not per turn).
     input_desktop_waiting: bool,
     /// Cross-process snip reveal watcher active only in `CaptureMode::Affinity`.
@@ -1193,6 +1204,8 @@ impl Engine {
             throttle: None,
             session_retry: None,
             input_desktop: None,
+            warm_until: None,
+            warm_unchecked: false,
             input_desktop_waiting: false,
             reveal: None,
             reveal_until: None,
@@ -1207,7 +1220,9 @@ impl Engine {
             self.dwm.remove(hwnd);
         }
         match c {
+            Cmd::Warm => self.warm(),
             Cmd::Attach { hwnd, opts } => {
+                self.warm_until = None;
                 // the foreground window is watched by an event from the first glass on (see `watch.rs`)
                 watch::start();
                 self.cover_due = true;
@@ -1488,6 +1503,20 @@ impl Engine {
         true
     }
 
+    /// Makes the device ahead of a window that is about to open (`super::warm`), on the first screen's adapter: where the window will be
+    /// is not known yet, `sync_monitors` checks it. A failure is not told: the window's own attempt says what is wrong.
+    fn warm(&mut self) {
+        if !self.wins.is_empty() {
+            return;
+        }
+        self.warm_until = Some(Instant::now() + WARM_FOR);
+        if self.gfx.is_none() {
+            let hmon = unsafe { MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY) }.0 as isize;
+            self.gfx = unsafe { Gfx::new(hmon) }.ok();
+            self.warm_unchecked = self.gfx.is_some();
+        }
+    }
+
     /// Waits for a command for at most `t`. False when the channel is closed.
     fn wait_command(&mut self, t: Duration) -> bool {
         match self.rx.recv_timeout(t) {
@@ -1502,11 +1531,19 @@ impl Engine {
     fn step(&mut self) -> bool {
         self.turns.turns += 1;
         if self.wins.is_empty() {
-            // Nothing attached: no device, no capture, and nothing to do until a command arrives.
-            self.release_gfx();
-            match self.rx.recv() {
-                Ok(c) => self.command(c),
-                Err(_) => return false,
+            // Nothing attached: no device, no capture, and nothing to do until a command arrives. (A device made ahead for a window
+            // that is about to open waits for it a few seconds.)
+            if let Some(left) = self.warm_until.map(|t| t.saturating_duration_since(Instant::now())).filter(|t| !t.is_zero()) {
+                if !self.wait_command(left) {
+                    return false;
+                }
+            } else {
+                self.warm_until = None;
+                self.release_gfx();
+                match self.rx.recv() {
+                    Ok(c) => self.command(c),
+                    Err(_) => return false,
+                }
             }
         } else if !self.wins.values().any(|w| w.active()) {
             // Nobody can see any glass. A window that is only covered is looked at often (it may come into view any moment); one that
@@ -1791,6 +1828,9 @@ impl Engine {
         for hmon in want {
             if self.mons.contains_key(&hmon) || !self.reopen.due(hmon, now) {
                 continue;
+            }
+            if std::mem::take(&mut self.warm_unchecked) && self.gfx.as_ref().is_some_and(|g| !on_adapter_of(hmon, g.luid)) {
+                self.gfx = None; // made ahead on the first screen's adapter, and this screen hangs on another one
             }
             if self.gfx.is_none() {
                 match unsafe { Gfx::new(hmon) } {
@@ -2301,6 +2341,7 @@ impl Engine {
 
     /// Lets go of the captures and the device. The next device made chooses the backend anew.
     fn release_gfx(&mut self) {
+        self.warm_unchecked = false;
         self.mons.clear();
         self.parked = Parking::default();
         self.reopen = Reopen::default();
@@ -2725,6 +2766,16 @@ mod tests {
         e.cover_due = false;
         e.apply_cover(&all_covered, Instant::now());
         assert!(e.wins.get(&1).unwrap().covered, "and a glass with an area that is under others is covered, as any");
+    }
+
+    /// With glass on already there is nothing to make ahead: the engine has its device, and it must not be held or let go by a clock.
+    #[test]
+    fn nothing_is_made_ahead_while_a_window_has_glass() {
+        let (_tx, rx) = crossbeam_channel::unbounded();
+        let mut e = Engine::new(rx);
+        e.wins.insert(1, Win::new(1, GlassOptions::window(true)));
+        e.warm();
+        assert!(e.warm_until.is_none() && e.gfx.is_none() && !e.warm_unchecked);
     }
 
     /// A window opening under another one gets its first frame (the app keeps it off the screen until then); once open it is covered.
