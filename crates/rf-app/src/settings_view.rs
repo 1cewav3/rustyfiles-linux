@@ -1193,7 +1193,8 @@ pub(crate) fn switch(id: impl Into<ElementId>, p: &Palette, on: bool, toggle: im
 
 /// Switch bound to a boolean setting.
 pub(crate) fn sw(id: &'static str, p: &Palette, on: bool, set: fn(&mut Settings, bool)) -> AnyElement {
-    switch(id, p, on, move |_, cx| settings::update(cx, |s| set(s, !on)))
+    let drawn = settings::changes();
+    switch(id, p, on, move |_, cx| settings::flip(cx, drawn, on, set))
 }
 
 /// A button showing the current value; clicking opens the choices in our menu.
@@ -1808,11 +1809,12 @@ fn open_once(key: &'static str, cx: &mut App) {
 /// button that turns it on. Turning the switch on opens the card once in a session.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn toggle_expander(key: &'static str, p: &Palette, icon: L, title: &str, desc: Option<&str>, on: bool, set: fn(&mut Settings, bool), children: impl FnOnce() -> Vec<Kid>, cx: &mut App) -> AnyElement {
+    let drawn = settings::changes();
     let control = switch(SharedString::from(format!("exp-sw-{key}")), p, on, move |_, cx| {
         if !on {
             open_once(key, cx);
         }
-        settings::update(cx, |s| set(s, !on));
+        settings::flip(cx, drawn, on, set);
     });
     let line = turn_on_to_use(title);
     need_expander(key, p, icon, title, desc, control, on, line, t!("Şimdi aç"), move |_, cx| settings::update(cx, |s| set(s, true)), children, cx)
@@ -3689,6 +3691,7 @@ fn general(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
                 #[cfg(windows)]
                 (t!("Adobe Bridge'de aç"), m.open_in_bridge, |s, v| s.menu.open_in_bridge = v),
             ];
+            let drawn = settings::changes();
             rows.iter().copied()
                 .enumerate()
                 .map(|(i, (label, on, set))| {
@@ -3696,7 +3699,7 @@ fn general(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
                     // a Discord report took the switch for broken)
                     let hint = (label == t!("Kısayol oluştur")).then(|| t!("Shift+sağ tık ya da Shift+F10 ile gelir, ya da \"Sağ tık menüsünde her zaman tüm komutlar\" açıkken"))
                         .or_else(|| (label == t!("Adı kopyala")).then(|| t!("\"Öğe yolunu kopyala\" kapalıyken bu da görünmez")));
-                    sub(&pp, label, hint, switch(("ctx-sw", i), &pp, on, move |_, cx| settings::update(cx, |s| set(s, !on))))
+                    sub(&pp, label, hint, switch(("ctx-sw", i), &pp, on, move |_, cx| settings::flip(cx, drawn, on, set)))
                 })
                 .collect()
         },
@@ -6783,9 +6786,10 @@ fn layout(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
                 (t!("Commit tarihi"), c.git_date, |s, v| s.columns.git_date = v),
                 (t!("Commit kimliği"), c.git_hash, |s, v| s.columns.git_hash = v),
             ];
+            let drawn = settings::changes();
             rows.into_iter()
                 .enumerate()
-                .map(|(i, (label, on, set))| sub(&pp, label, None, switch(("col-sw", i), &pp, on, move |_, cx| settings::update(cx, |s| set(s, !on)))))
+                .map(|(i, (label, on, set))| sub(&pp, label, None, switch(("col-sw", i), &pp, on, move |_, cx| settings::flip(cx, drawn, on, set))))
                 .collect()
         },
         cx,
