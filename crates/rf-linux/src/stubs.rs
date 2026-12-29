@@ -1359,7 +1359,6 @@ pub mod shortcut {
         pub icon_index: i32,
         pub run_as_admin: bool,
     }
-    pub fn starts_program(_link: &Path, _wait: std::time::Duration) -> bool { false }
     pub fn resolve(path: &Path) -> anyhow::Result<ShortcutInfo> {
         let target = std::fs::read_link(path)?;
         Ok(ShortcutInfo { target, ..Default::default() })

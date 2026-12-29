@@ -912,12 +912,7 @@ impl FolderView {
                         }
                     });
                 }));
-            } else if !in_archive
-                && (rf_win::fileactions::is_runnable(&p)
-                    // a program's shortcut, as in Windows' own menu (issue 7582)
-                    || (p.extension().is_some_and(|e| e.eq_ignore_ascii_case("lnk"))
-                        && rf_win::shortcut::starts_program(&p, std::time::Duration::from_millis(40))))
-            {
+            } else if !in_archive && (rf_win::fileactions::is_runnable(&p) || rf_win::fileactions::is_program_shortcut(&p)) {
                 let run = move |_: &mut Window, _: &mut App| {
                     let p = p.clone();
                     rf_win::sta::run(move |owner| {

@@ -51,20 +51,6 @@ pub fn resolve(path: &Path) -> anyhow::Result<ShortcutInfo> {
     }
 }
 
-/// Whether a shortcut starts a program "Run as administrator" applies to. Asked while the right-click menu is built, on the interface
-/// thread: the file is read on another one and waited for only this long, and one on a network drive is not read at all.
-pub fn starts_program(link: &Path, wait: std::time::Duration) -> bool {
-    if crate::localized::is_network(link) {
-        return false;
-    }
-    let (tx, rx) = std::sync::mpsc::channel();
-    let link = link.to_path_buf();
-    let reader = std::thread::Builder::new().name("shortcut target".into()).spawn(move || {
-        let _ = tx.send(resolve(&link).is_ok_and(|i| crate::fileactions::is_runnable(&i.target)));
-    });
-    reader.is_ok() && rx.recv_timeout(wait).unwrap_or(false)
-}
-
 /// The address a shortcut points at when it is an FTP site (`ftp://host/dir`). Such a shortcut names no path ([`resolve`] gives an
 /// empty target): Windows' "Add a network location" keeps the site only as an item of the shell.
 pub fn ftp_address(path: &Path) -> Option<PathBuf> {
@@ -300,22 +286,6 @@ pub fn is_access_denied(err: &anyhow::Error) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_programs_shortcut_is_told_from_a_documents() {
-        let dir = std::env::temp_dir().join(format!("rf-lnk-program-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let wait = std::time::Duration::from_secs(10);
-        for (name, program) in [("arac.exe", true), ("belge.txt", false)] {
-            let target = dir.join(name);
-            std::fs::write(&target, b"x").unwrap();
-            let lnk = dir.join(format!("{name}.lnk"));
-            create(&lnk, &target).unwrap();
-            assert_eq!(starts_program(&lnk, wait), program, "{name}");
-        }
-        assert!(!starts_program(&dir.join("yok.lnk"), wait));
-        let _ = std::fs::remove_dir_all(&dir);
-    }
 
     #[test]
     fn save_then_details() {
