@@ -3635,7 +3635,7 @@ impl Workspace {
             _ => {}
         }));
         let filter_typed = |slot: usize| move |this: &mut Self, input: &Entity<InputState>, ev: &InputEvent, window: &mut Window, cx: &mut Context<Self>| match ev {
-            InputEvent::Change => {
+            InputEvent::Change | InputEvent::Composing => {
                 this.filter_arrow_used = false;
                 let q = input.read(cx).value().to_string();
                 if let Some(tab) = this.filter_pane(slot, cx) {
@@ -3697,7 +3697,7 @@ impl Workspace {
                 this.run_search(q, window, cx);
                 return;
             }
-            if let InputEvent::Change = ev {
+            if ev.changes_search() {
                 // typing takes the list away, so its highlight goes with it
                 this.search_hist_sel = None;
                 let q = input.read(cx).value().to_string();
