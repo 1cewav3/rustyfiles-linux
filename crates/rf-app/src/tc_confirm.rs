@@ -20,6 +20,12 @@ pub(crate) fn item_names(paths: &[PathBuf]) -> Vec<String> {
     paths.iter().map(|p| rf_core::history::display_name(p)).collect()
 }
 
+/// The names the list shows for a shell folder's items (a phone's): the names the file list shows. Their paths are parsing names
+/// whose last part is a shell id (`{B970C630-0000-0000-0000-000000000000}`), so [`item_names`] would list those.
+pub(crate) fn shell_item_names(items: &[rf_win::shellfolder::ShellChild]) -> Vec<String> {
+    items.iter().map(|c| c.name.clone()).collect()
+}
+
 /// What the target box holds, made into the folder to copy or move into: its edges trimmed and quotes taken off. `None` when it is
 /// empty. Pure.
 pub(crate) fn target_from_text(text: &str) -> Option<PathBuf> {
@@ -115,15 +121,16 @@ fn body(names: Vec<String>, target_text: Option<String>, made: Rc<RefCell<Option
 }
 
 /// F5 / F6: asks where `paths` go (`target` is what the box holds at first, the other pane's folder) and, when OK is pressed, calls
-/// `run` with the folder. A folder of a disk that is not there yet is made first, on a worker.
-pub(crate) fn show_transfer(kind: Transfer, paths: Vec<PathBuf>, target: String, window: &mut Window, cx: &mut App) {
+/// `run` with the folder. A folder of a disk that is not there yet is made first, on a worker. `names`: what the list shows for each
+/// item, the names the file list shows (a phone's items have shell ids for the last part of their paths).
+pub(crate) fn show_transfer(kind: Transfer, paths: Vec<PathBuf>, names: Vec<String>, target: String, window: &mut Window, cx: &mut App) {
     let n = crate::i18n::items(paths.len());
     let (title, message) = match kind {
         Transfer::Copy => (t!("Kopyala"), t!("{items} şuraya kopyalansın:").replace("{items}", &n)),
         Transfer::Move => (t!("Taşıma"), t!("{items} şuraya taşınsın:").replace("{items}", &n)),
     };
     let made: Rc<RefCell<Option<Entity<InputState>>>> = Rc::default();
-    let form = body(item_names(&paths), Some(target), made.clone());
+    let form = body(names, Some(target), made.clone());
     let ok = Button::new(t!("Tamam"), Kind::Primary, move |_, _, cx| {
         let Some(input) = made.borrow().clone() else { return Ok(()) };
         let text = input.read(cx).value().to_string();
@@ -213,5 +220,14 @@ mod tests {
     fn the_list_names_each_item_by_its_last_part() {
         let names = item_names(&[PathBuf::from(r"C:\a\report.txt"), PathBuf::from(r"C:\a\Photos")]);
         assert_eq!(names, vec!["report.txt".to_string(), "Photos".to_string()]);
+    }
+
+    /// A phone's item is listed by the name the file list shows, not by the last part of its parsing name.
+    #[test]
+    fn a_phone_item_is_listed_by_its_shown_name() {
+        let parsing = r"::{20D04FE0-3AEA-1069-A2D8-08002B30309D}\\?\usb#vid_04e8\SID-{10001,,1}\{EF5D3DB3}\{81246A98}\{B970C630-0000-0000-0000-000000000000}";
+        let item = rf_win::shellfolder::ShellChild { name: "20250328_105620.jpg".into(), parsing: parsing.into(), is_folder: false, fs_path: None, size: Some(12345), modified_ms: None, created_ms: None };
+        assert_eq!(super::shell_item_names(std::slice::from_ref(&item)), vec!["20250328_105620.jpg".to_string()]);
+        assert_eq!(item_names(&[PathBuf::from(parsing)]), vec!["{B970C630-0000-0000-0000-000000000000}".to_string()], "what the path alone gives");
     }
 }
