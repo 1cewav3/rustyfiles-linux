@@ -93,6 +93,7 @@ pub(crate) mod popup_win;
 mod recent_apps;
 mod reorder;
 mod right;
+mod row_glide;
 pub mod size_pref;
 pub mod cc_card;
 pub mod menu_card;
