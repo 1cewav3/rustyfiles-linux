@@ -1367,6 +1367,7 @@ pub mod shortcut {
     pub fn save(_path: &Path, _d: &Details) -> anyhow::Result<()> { Ok(()) }
     pub fn hotkey_text(_hotkey: u16) -> String { String::new() }
     pub fn is_access_denied(_err: &anyhow::Error) -> bool { false }
+    pub fn create_asking(_refused: &[(PathBuf, PathBuf)]) -> (Vec<PathBuf>, Option<anyhow::Error>) { (Vec::new(), None) }
 }
 
 pub mod signature {

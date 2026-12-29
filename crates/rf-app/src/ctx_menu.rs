@@ -2633,22 +2633,30 @@ fn create_shortcuts(items: Vec<PathBuf>, cx: &mut App) {
         let end = crate::ops::SHORTCUT_END;
         let mut made = Vec::new();
         let mut failed = None;
+        let mut refused: Vec<(PathBuf, PathBuf)> = Vec::new();
         for target in items {
             let (Some(parent), Some(name)) = (target.parent(), target.file_name()) else { continue };
             let base = crate::ops::short_shortcut_name(&target).unwrap_or_else(|| format!("{} - {}", name.to_string_lossy(), t!("Kısayol")));
             let mut link = parent.join(format!("{base}{end}"));
             let mut n = 2;
-            while link.exists() {
+            while link.exists() || refused.iter().any(|(l, _)| *l == link) {
                 link = parent.join(format!("{base} ({n}){end}"));
                 n += 1;
             }
             match rf_win::shortcut::create(&link, &target) {
                 Ok(()) => made.push(link),
+                Err(e) if rf_win::shortcut::is_access_denied(&e) => refused.push((link, target)),
                 Err(e) => {
                     log::warn!("shortcut {link:?}: {e:#}");
                     failed.get_or_insert(e);
                 }
             }
+        }
+        // (a folder that only an administrator may write in: Windows asks, as for a copy into it, issue 7547)
+        if !refused.is_empty() {
+            let (more, e) = rf_win::shortcut::create_asking(&refused);
+            made.extend(more);
+            failed = failed.or(e);
         }
         // (Ctrl+Z takes them away, and does not undo the operation before them: see `paste_shortcuts`)
         if !made.is_empty() {
