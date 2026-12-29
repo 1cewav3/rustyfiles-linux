@@ -990,6 +990,9 @@ pub struct MenuPrefs {
     /// A right click opens Windows' classic menu (the one Shift+right-click gives) instead of ours: for those who set Windows 11 to
     /// the classic menu everywhere (Discord, 2026-11-29).
     pub always_classic: bool,
+    /// Always use a classic-style menu rendered by rustyfiles itself (quick buttons as text rows, classic shell commands
+    /// inlined without "Show more options"), keeping rustyfiles' own theme, Liquid Glass, and animations.
+    pub classic_style: bool,
     /// Shift+right-click opens Windows' classic menu, as it did until issue 833 (off: rustyfiles' menu with every command, which the
     /// settings and tips had promised).
     pub shift_classic: bool,
@@ -1051,6 +1054,7 @@ impl Default for MenuPrefs {
             program_commands: ProgramCommands::Both,
             hidden_commands: Vec::new(),
             always_classic: false,
+            classic_style: false,
             shift_classic: false,
             home_recent_own_menu: false,
             prepare_on_hover: false,
@@ -1066,6 +1070,24 @@ impl Default for MenuPrefs {
             open_in_bridge: false,
             copy_name: true,
         }
+    }
+}
+
+impl MenuPrefs {
+    pub fn effective_quick_as_rows(&self) -> bool {
+        self.quick_as_rows || self.classic_style
+    }
+
+    pub fn effective_inline_more(&self) -> bool {
+        !self.shell_submenu || self.classic_style
+    }
+
+    pub fn effective_prefer_classic(&self) -> bool {
+        self.prefer_classic_commands || self.classic_style
+    }
+
+    pub fn effective_program_commands(&self) -> ProgramCommands {
+        if self.classic_style { ProgramCommands::Classic } else { self.program_commands }
     }
 }
 
@@ -1424,6 +1446,9 @@ pub struct Settings {
     /// The last searches run with Enter (newest first, ten at most): offered under the empty
     /// search box.
     pub search_history: Vec<String>,
+    /// Searches that opened a local result in Start, separate from the file manager's own history.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub start_search_history: Vec<String>,
     /// The most hits one search returns. Set in settings.toml for folders and shares with more files than the default holds.
     #[serde(default = "default_search_max_results", skip_serializing_if = "is_default_search_max_results")]
     pub search_max_results: usize,
@@ -1680,6 +1705,8 @@ pub struct Settings {
     pub menu_side_buttons: bool,
     /// Every command in the right-click menu without Shift (off: the seldom needed ones come with Shift+right click).
     pub menu_show_all: bool,
+    /// The right-click menu of programs (.exe, .com) has "Open with" only with Shift (off: it has it as every file does; issue 3017).
+    pub menu_programs_no_open_with: bool,
     /// A new tab (Ctrl+T, the + button) puts the keyboard in the address bar, ready for a typed or pasted path (issue 240).
     pub new_tab_address: bool,
     /// Backspace opens the parent folder instead of going back in history (PR 1248). Off.
@@ -1744,6 +1771,9 @@ pub struct Settings {
     pub dual_pane_tab_card: bool,
     /// In dual pane each pane has its folders, files and selection under it, not only the active one's in the status bar. Off.
     pub dual_pane_status: bool,
+    /// A split tab has no shared address bar: over each pane stands the whole address row, with the pane's own buttons, address and
+    /// search. Off.
+    pub dual_pane_own_address: bool,
     /// The share of the tab the first pane takes (the left one, or the upper one when stacked): the divider between the two panes is
     /// dragged (issue 284: "I kept trying to drag the middle divider, but I cannot"). 0.5 is the middle.
     pub dual_pane_split: f32,
@@ -1856,6 +1886,10 @@ pub struct Settings {
     /// The play mark small, in the bottom-left corner of the video's picture instead of large in its middle (off). Discussion 928:
     /// the mark in the middle "obscures a significant portion of the thumbnail".
     pub video_badge_corner: bool,
+    /// The same play mark on a GIF's thumbnail, so that it is told from a still picture. Off by default.
+    pub gif_badge: bool,
+    /// The GIF's mark small, in the bottom-left corner of its picture, as `video_badge_corner`.
+    pub gif_badge_corner: bool,
     /// The icon of the app that opens a file, small in the corner of its thumbnail in the grid (discussion 1282: a PSD's thumbnail
     /// looks like a JPEG's). Off by default.
     pub thumb_app_badge: bool,
@@ -2409,6 +2443,9 @@ pub struct Settings {
     pub quick_search_bookmarks: bool,
     /// Maximum file and folder matches shown in HyperSearch (issue 1847).
     pub quick_search_file_limit: usize,
+    /// HyperSearch fills the rows its matching leaves empty with names that are nearly what was typed: a typo, letters left out
+    /// (`rf_core::loose`, discussions 2974 and 3172). Off by default.
+    pub quick_search_typos: bool,
     /// With nothing typed, HyperSearch lists what was opened lately; off: it shows nothing until something is typed (issue 41:
     /// "Add an option to show/hide recent searches").
     pub quick_search_recent: bool,
@@ -2694,6 +2731,12 @@ pub struct Settings {
     pub dock_lock_icons: bool,
     /// The islands' corner radius in logical px (0 to 32; issue 463). 24 is the dock's own.
     pub dock_corner_radius: u8,
+    /// The corner radius of the panels the dock opens (Start, the control centre, the calendar, the notifications, the hidden tray
+    /// icons), in logical px (0 to 24). 8 is Windows' own, so nothing changes for anybody who does not choose.
+    pub dock_panel_radius: u8,
+    /// The corner radius of the dock's search field, on the island and in Start, in logical px; from half its height on it is fully round.
+    /// 255: it goes with the panels (`dock_panel_radius`), so with their 8 it is fully round, as it always was.
+    pub dock_search_radius: u8,
     /// The distance of the islands from the edge the dock stands at, in logical px (0 to 16; issue 4359). 4 is the dock's own;
     /// 0 stands flush with the screen edge.
     pub dock_edge_gap: u8,
@@ -2722,6 +2765,8 @@ pub struct Settings {
     pub dock_search: DockSearch,
     /// A click on the dock's search field or button opens HyperSearch instead of the Start panel (issue 41). Off by default.
     pub dock_search_hypersearch: bool,
+    /// Remember and show recent local searches in the Dock's Start panel (opt-in).
+    pub dock_search_history: bool,
     /// Win+S and Win+Q open the dock's search (as a click on it) instead of Windows' search, while the Windows key opens our Start.
     /// Off by default: with it off the keys are Windows' own, as they always were.
     pub dock_win_search: bool,
@@ -3116,6 +3161,7 @@ impl Default for Settings {
             recent_hidden: Vec::new(),
             recent_removed: Vec::new(),
             search_history: Vec::new(),
+            start_search_history: Vec::new(),
             search_max_results: DEFAULT_SEARCH_MAX_RESULTS,
             toolbar_hidden: Vec::new(),
             toolbar_order: Vec::new(),
@@ -3213,6 +3259,7 @@ impl Default for Settings {
             tab_wheel_switch: false,
             menu_side_buttons: true,
             menu_show_all: false,
+            menu_programs_no_open_with: false,
             new_tab_address: false,
             backspace_to_parent: false,
             drive_menu_on_path_click: false,
@@ -3236,6 +3283,7 @@ impl Default for Settings {
             dual_pane_tab_titles: false,
             dual_pane_tab_card: false,
             dual_pane_status: false,
+            dual_pane_own_address: false,
             dual_pane_split: 0.5,
             menu: MenuPrefs::default(),
             convert_defaults: Default::default(),
@@ -3276,6 +3324,8 @@ impl Default for Settings {
             grid_center: false,
             video_badge: true,
             video_badge_corner: false,
+            gif_badge: false,
+            gif_badge_corner: false,
             thumb_app_badge: false,
             thumb_sharp_pixels: false,
             thumb_real_size: false,
@@ -3508,6 +3558,7 @@ impl Default for Settings {
             web_search: WebSearch::Google,
             quick_search_bookmarks: true,
             quick_search_file_limit: crate::DEFAULT_FILE_RESULT_LIMIT,
+            quick_search_typos: false,
             quick_search_recent: true,
             quick_search_preview_keys: String::new(),
             quick_search_win_key: false,
@@ -3609,6 +3660,8 @@ impl Default for Settings {
             dock_animation_speed: 100,
             dock_lock_icons: false,
             dock_corner_radius: 24,
+            dock_panel_radius: 8,
+            dock_search_radius: 255,
             dock_edge_gap: 4,
             dock_icon_gap: 10,
             dock_preview_size: 100,
@@ -3620,6 +3673,7 @@ impl Default for Settings {
             dock_fullscreen_ignored_apps: String::new(),
             dock_search: DockSearch::Field,
             dock_search_hypersearch: false,
+            dock_search_history: false,
             dock_win_search: false,
             shell_clip_panel: false,
             clip_keep_pins: false,
@@ -4848,5 +4902,31 @@ mod parse_lenient_nested_tests {
     #[test]
     fn a_toml_syntax_error_is_still_an_error() {
         assert!(Settings::parse_lenient("[columns\nmodified = false\n").is_err());
+    }
+}
+
+#[cfg(test)]
+mod menu_classic_style_tests {
+    use super::{MenuPrefs, ProgramCommands, Settings};
+
+    #[test]
+    fn menu_classic_style_defaults_off_and_overrides_layout_helpers() {
+        let d = MenuPrefs::default();
+        assert!(!d.classic_style);
+        assert!(!d.effective_quick_as_rows());
+        assert!(!d.effective_inline_more());
+        assert!(!d.effective_prefer_classic());
+        assert_eq!(d.effective_program_commands(), ProgramCommands::Both);
+
+        let c = MenuPrefs { classic_style: true, ..Default::default() };
+        assert!(c.effective_quick_as_rows());
+        assert!(c.effective_inline_more());
+        assert!(c.effective_prefer_classic());
+        assert_eq!(c.effective_program_commands(), ProgramCommands::Classic);
+
+        let s = Settings { menu: c, ..Default::default() };
+        let text = toml::to_string_pretty(&s).unwrap();
+        assert!(text.contains("classic_style = true"), "{text}");
+        assert!(Settings::parse_lenient(&text).unwrap().menu.classic_style);
     }
 }

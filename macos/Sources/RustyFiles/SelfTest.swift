@@ -175,6 +175,12 @@ enum SelfTest {
             check(false, "terminal command self-test failed: \(error)")
         }
 
+        let display = ItemDisplay()
+        let unread = FileItem(
+            name: "a.txt", ext: "txt", isDir: false, size: 0, modifiedMs: 0, createdMs: 0, hidden: false, link: false, unread: true)
+        check(display.size(unread).isEmpty && Grouping.title(unread, by: .size, display: display) == String(localized: "Unknown"),
+              "a file whose size is unknown is not shown as an empty one")
+
         let tileItem = TileItem()
         tileItem.tile.hoverPoint = NSPoint(x: 10, y: 10)
         tileItem.tile.hovered = true
@@ -275,6 +281,13 @@ enum SelfTest {
         var crc = CRC32()
         crc.update(Data("123456789".utf8))
         check(crc.value == 0xCBF4_3926, "CRC32 gives the standard check value")
+        check(PropertiesWindow.mode(0, giving: 6, shift: 6, folder: true) == 0o700
+                && PropertiesWindow.mode(0o700, giving: 2, shift: 3, folder: true) == 0o730
+                && PropertiesWindow.mode(0o755, giving: 0, shift: 0, folder: true) == 0o750,
+              "a folder given any access lets the items in it be reached, one given none does not")
+        check(PropertiesWindow.mode(0o644, giving: 6, shift: 3, folder: false) == 0o664
+                && PropertiesWindow.mode(0o755, giving: 4, shift: 6, folder: false) == 0o555,
+              "a file keeps its run bit when its access changes")
         check(PropertiesWindow.normalizedHash(" 0xAB-CD:ef 12 ") == "abcdef12", "a pasted hash is compared without spaces, dashes and 0x")
         let sample = """
             <!DOCTYPE NETSCAPE-Bookmark-file-1>
@@ -736,9 +749,24 @@ enum SelfTest {
                     let plan = Organizer.plan(Organizer.json([rule]), only: nil)
                     check(plan?.steps.count == 2, "organizer plans the two pictures (\(plan?.steps.count ?? -1))")
                     if let plan { Organizer.execute(plan, quiet: true) }
+                    // 9b. what can't go to the Trash is said, and only what went there can be undone
+                    let shut = root.appendingPathComponent("read-only"), loose = root.appendingPathComponent("loose.txt")
+                    let keep = shut.appendingPathComponent("keep.txt")
+                    try? fm.createDirectory(at: shut, withIntermediateDirectories: true)
+                    for u in [keep, loose] { fm.createFile(atPath: u.path, contents: Data("x".utf8)) }
+                    try? fm.setAttributes([.posixPermissions: 0o555], ofItemAtPath: shut.path)
+                    let r = FileOps.trashKeepingNoTrash([loose, keep])
+                    check(r.moved.map(\.to) == [loose], "what went to the Trash before an error can still be undone")
+                    let trashList = FileListController()
+                    var said = ""
+                    trashList.onError = { said = $0 }
+                    trashList.trash([keep])
                     DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
                         check(fm.fileExists(atPath: inbox.appendingPathComponent("Pictures/one.jpg").path), "organizer moved the pictures")
                         check(fm.fileExists(atPath: inbox.appendingPathComponent("note.txt").path), "organizer left the text file")
+                        check(said.contains("keep.txt"), "a file that can't go to the Trash is said (\(said))")
+                        check(um.undoMenuItemTitle.contains(String(localized: "Organize")), "a failed Move to Trash leaves nothing to undo")
+                        try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: shut.path)
                         um.undo()
                         check(fm.fileExists(atPath: inbox.appendingPathComponent("one.jpg").path), "undo puts the pictures back")
                         // 10. a paused copy writes nothing until it is resumed (issue 322)
@@ -777,7 +805,7 @@ enum SelfTest {
                             ArchiveDrag.current = nil
                             DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
                                 check(fm.fileExists(atPath: d.appendingPathComponent("inner/note.txt").path), "a folder dragged out of an archive arrives whole")
-                                unreadable(root) { links(root) { inside(root) { symlinkBadge(root) { dualPaneMove(root) { closedWindowFreed(root) { besideName(root) { replacedPicture(root) { folderAlias(root) { ownFolderIcon(root) { listWheel(root) { hyperSearch(root) { columnsRows(root) { scrollBars(root) { dropOnPicture(root) { dropInGap(root) { showInOpenTab(root) { searchText(root) { foreignDropPromises(root) { tagDots(root) { renameTarget(root) { finish(root) } } } } } } } } } } } } } } } } } } } } }
+                                unreadable(root) { links(root) { inside(root) { symlinkBadge(root) { dualPaneMove(root) { closedWindowFreed(root) { besideName(root) { replacedPicture(root) { folderAlias(root) { ownFolderIcon(root) { listWheel(root) { hyperSearch(root) { columnsRows(root) { scrollBars(root) { dropOnPicture(root) { dropInGap(root) { showInOpenTab(root) { searchText(root) { foreignDropPromises(root) { tagDots(root) { renameTarget(root) { refusedName(root) { reopenedFolder(root) { finish(root) } } } } } } } } } } } } } } } } } } } } } } }
                             }
                         }
                         DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
@@ -1303,6 +1331,9 @@ enum SelfTest {
                       "on exFAT a copy into its own subfolder by a link or other letter case is refused")
                 let vol = try? volume.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey, .volumeAvailableCapacityKey])
                 check(vol.map { HomeView.freeBytes($0) > 0 } ?? false, "an exFAT disk's free space is not 0 (issue 758)")
+                let space = HomeView.spaceText(of: volume)
+                check(!space.isEmpty && space != HomeView.spaceText(of: URL(fileURLWithPath: NSHomeDirectory())),
+                      "the status bar's free space is that of the disk the folder is on (issue 6074)")
                 _ = hdiutil(["detach", volume.path])
                 done()
             }
@@ -1388,6 +1419,34 @@ enum SelfTest {
                             done()
                         }
                     }
+                }
+            }
+        }
+    }
+
+    /// A folder the app had no access to shows its files when the app comes to the front and may
+    /// read it now (the Trash, once Full Disk Access is on), and is left alone while it may not.
+    private static func reopenedFolder(_ root: URL, then done: @escaping () -> Void) {
+        let fm = FileManager.default
+        let dir = root.appendingPathComponent("no-access")
+        try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        fm.createFile(atPath: dir.appendingPathComponent("a.txt").path, contents: Data("a".utf8))
+        try? fm.setAttributes([.posixPermissions: 0o000], ofItemAtPath: dir.path)
+        let wc = BrowserWindowController(url: dir)
+        func after(_ s: TimeInterval, _ next: @escaping @MainActor () -> Void) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + s) { MainActor.assumeIsolated { next() } }
+        }
+        func comeToFront() { NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp) }
+        after(1) {
+            comeToFront()
+            after(1) {
+                check(wc.list.displayedFolder == nil, "a folder without access stays closed when the app comes to the front")
+                try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: dir.path)
+                comeToFront()
+                after(1) {
+                    check(wc.list.displayedFolder?.rowOf(name: "a.txt") != nil, "a folder that got access shows its files when the app comes to the front")
+                    wc.close()
+                    done()
                 }
             }
         }
@@ -2485,6 +2544,37 @@ enum SelfTest {
         }
         grouped()
         done()
+    }
+
+    /// A name that is refused kept showing in the list, as if the item had it.
+    private static func refusedName(_ root: URL, then done: @escaping () -> Void) {
+        let dir = root.appendingPathComponent("refused-name"), fm = FileManager.default, grouped = withoutGroups()
+        try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        for f in ["a.txt", "taken.txt"] { fm.createFile(atPath: dir.appendingPathComponent(f).path, contents: Data("a".utf8)) }
+        @MainActor func next(_ cases: ArraySlice<(ViewMode, String, String)>) {
+            guard let (mode, name, what) = cases.first else { grouped(); return done() }
+            let (list, window) = dropList(dir, mode)
+            var error: String?
+            list.onError = { error = $0 }
+            if let folder = list.folder { list.show(folder, at: dir, selecting: ["a.txt"]) }
+            list.beginRename()
+            let editor = window.firstResponder as? NSTextView
+            editor?.insertText(name, replacementRange: NSRange(location: 0, length: 5))
+            let typed = editor?.string == name
+            list.focus()
+            // (not pumped: the answer comes on the main queue, which this runs on)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                MainActor.assumeIsolated {
+                    let shown = list.folder?.rowOf(name: "a.txt").flatMap { list.nameField(Int($0), make: false)?.stringValue }
+                    check(typed && error != nil && shown == "a.txt",
+                          "\(mode): after \(what) is refused the old name shows again (got \(shown?.prefix(20) ?? "none"), \(error == nil ? "not refused" : "refused"))")
+                    window.orderOut(nil)
+                    next(cases.dropFirst())
+                }
+            }
+        }
+        next([(.details, "a/b.txt", "a name with a slash"), (.columns, String(repeating: "x", count: 300) + ".txt", "a name that is too long"),
+              (.tiles, "taken.txt", "another file's name")])
     }
 
     private static func pump(until ready: () -> Bool, seconds: TimeInterval = 4) {

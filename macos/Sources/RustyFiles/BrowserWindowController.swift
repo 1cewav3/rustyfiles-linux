@@ -12,6 +12,7 @@ final class BrowserTab {
             archive = nil
             error = nil
             performance = ""
+            cachedInfo = nil
         }
     }
 
@@ -109,7 +110,20 @@ final class BrowserTab {
         return (URL(fileURLWithPath: root), q)
     }
 
+    /// The title and icon a folder tab first read for its current url (issue 6104).
+    /// refreshTabs asks every tab on each navigation. Reading volume metadata again
+    /// from a slow network share held up local folders while that tab sat inactive.
+    /// The answer is kept until the tab moves to another url.
+    private var cachedInfo: (url: URL, info: TabInfo)?
+
     var info: TabInfo {
+        if let cachedInfo, cachedInfo.url == url { return cachedInfo.info }
+        let info = makeInfo()
+        if url.isFileURL { cachedInfo = (url, info) }
+        return info
+    }
+
+    private func makeInfo() -> TabInfo {
         if isSettings { return TabInfo(title: String(localized: "Settings"), icon: "settings") }
         if isHome { return TabInfo(title: String(localized: "Home"), icon: "house") }
         if isDownloads { return TabInfo(title: "HyperDownload", icon: "download") }
@@ -294,6 +308,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
         wire()
         NotificationCenter.default.addObserver(self, selector: #selector(settingsChanged(_:)), name: .rfSettingsChanged, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(foldersChanged(_:)), name: .rfFoldersChanged, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(retryFailed), name: NSApplication.didBecomeActiveNotification, object: nil)
 
         tabs = [Self.freshTab(url)]
         tab.selection = name.map { [$0] } ?? []
@@ -534,6 +549,11 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
         sidebar.onOpenInNewTab = { [weak self] url in self?.openTab(url) }
         sidebar.onOpenInNewWindow = { url in AppDelegate.shared.openWindow(at: url) }
         sidebar.onDiskUsage = { [weak self] url in self?.navigate(to: BrowserTab.diskUsageURL(url)) }
+        sidebar.onTrash = { [weak self] urls in
+            self?.list.trash(urls) { moved in
+                FileOps.notifyChanged((urls + moved.map(\.from)).map { $0.deletingLastPathComponent() })
+            }
+        }
         titleBar.strip.menuFor = { [weak self] i in self?.tabMenu(i) }
         titleBar.strip.onMove = { [weak self] from, to in self?.moveTab(from, to) }
         titleBar.strip.onTearOff = { [weak self] i, at in self?.tearOff(i, at: at) }
@@ -1534,6 +1554,24 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
             }
         }
         for u in shown { folderChanged(u) }
+    }
+
+    /// Back from System Settings, say: a folder that could not be opened (the Trash without Full
+    /// Disk Access) is listed as soon as it can be. No watch tells of this: a folder that was
+    /// never listed is not watched. Tried off the main thread first, and one still closed is left
+    /// alone: listing it again would take the cursor out of the address bar.
+    @objc func retryFailed() {
+        for t in tabs.flatMap({ [$0] + ($0.right.map { [$0] } ?? []) }) where t.error != nil && !t.isPage {
+            let (id, url) = (t.loadID, t.url)
+            Task.detached(priority: .userInitiated) {
+                guard let d = opendir(url.path) else { return }
+                closedir(d)
+                await MainActor.run { [weak self] in
+                    guard let self, t.loadID == id, t.error != nil else { return }
+                    self.load(t)
+                }
+            }
+        }
     }
 
     /// A watched folder changed: every pane showing it lists it again in place.

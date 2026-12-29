@@ -530,7 +530,7 @@ fn show_ex(
     let restore = window.focused(cx);
     let main = window.window_handle();
     let menu = quick_with_current_keys(menu, |tip, keys| crate::keymap_editor::current_tip(tip, keys, cx));
-    let menu = if cx.global::<crate::settings::Settings>().menu.quick_as_rows { quick_into_rows(menu) } else { menu };
+    let menu = if cx.global::<crate::settings::Settings>().menu.effective_quick_as_rows() { quick_into_rows(menu) } else { menu };
     let view = cx.new(|cx| MenuView {
         back_on_left: false,
         quick: menu.quick,
