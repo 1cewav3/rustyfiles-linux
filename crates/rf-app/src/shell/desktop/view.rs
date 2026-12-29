@@ -1376,6 +1376,8 @@ impl DesktopView {
             let (id1, id2) = (id.clone(), id.clone());
             el = el
                 .when(nlines > label::NORMAL_LINES, |d| d.block_mouse_except_scroll())
+                // (the hand says that one click opens it, as in the file list: issue 5013)
+                .when(super::input::opens_on_single_click(cx.global::<crate::settings::Settings>().single_click, it.is_dir), |d| d.cursor_pointer())
                 .on_mouse_down(MouseButton::Left, cx.listener(move |this, ev: &MouseDownEvent, window, cx| this.on_tile_down(&id1, ev, window, cx)))
                 .on_mouse_down(MouseButton::Right, cx.listener(move |this, _: &MouseDownEvent, window, cx| this.on_tile_right(&id2, window, cx)));
             // (a folder that would refuse the files is not lit as a target: the drop falls through to the desktop's own decision, which
