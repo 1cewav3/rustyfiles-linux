@@ -124,7 +124,7 @@ final class ThumbnailCache {
 
     /// Up to four direct children, by name, their thumbnails in one square: the listing is
     /// cut short after this many entries so a huge folder cannot stall it (issue 3249).
-    nonisolated static func folderCollage(_ path: String, side: CGFloat, scale: CGFloat) -> CGImage? {
+    nonisolated static func folderCollage(_ path: String, side: CGFloat, scale: CGFloat, onlineOnly: (String) -> Bool = FileListController.isOnlineOnly) -> CGImage? {
         // (scan cap, pictures taken) — bounds the work a folder tile can cause
         let scanCap = 64, take = 4
         guard let children = try? FileManager.default.contentsOfDirectory(atPath: path) else { return nil }
@@ -132,8 +132,13 @@ final class ThumbnailCache {
         for name in children.sorted().prefix(scanCap) {
             guard images.count < take else { break }
             let child = (path as NSString).appendingPathComponent(name)
-            // only plain files: a subfolder (or a package, which is a directory) is not pictured
-            guard (try? FileManager.default.attributesOfItem(atPath: child)[.type] as? FileAttributeType) == .typeRegular else { continue }
+            // only plain files: a subfolder (or a package, which is a directory) is not pictured.
+            // lstat/stat instead of attributesOfItem, which also lists xattrs (issue 7622).
+            var st = stat()
+            guard stat(child, &st) == 0, st.st_mode & S_IFMT == S_IFREG else { continue }
+            // A dataless file is never opened for a collage: ImageIO or a thumbnail decode would
+            // make a provider that materializes on read download the whole file (issue 7622).
+            guard !onlineOnly(child) else { continue }
             guard let type = UTType(filenameExtension: (name as NSString).pathExtension),
                   type.conforms(to: .image) || type.conforms(to: .movie) else { continue }
             if let cg = childThumbnail(child, side: side, scale: scale) { images.append(cg) }
@@ -165,7 +170,8 @@ final class ThumbnailCache {
 
     /// One child's thumbnail: ImageIO for a still picture (no generator startup), Quick Look
     /// for what ImageIO cannot read (a video) — waited for here, on a background thread (issue 3249).
-    nonisolated static func childThumbnail(_ path: String, side: CGFloat, scale: CGFloat) -> CGImage? {
+    nonisolated static func childThumbnail(_ path: String, side: CGFloat, scale: CGFloat, onlineOnly: (String) -> Bool = FileListController.isOnlineOnly) -> CGImage? {
+        guard !onlineOnly(path) else { return nil } // issue 7622: opening a dataless child downloads it
         let maxPx = Int((side * scale).rounded())
         if let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: path) as CFURL, nil) {
             let options = [kCGImageSourceCreateThumbnailFromImageAlways: true,
