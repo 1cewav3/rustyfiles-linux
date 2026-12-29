@@ -825,7 +825,7 @@
     {
       "id": "dockplay",
       "name": "DockPlay",
-      "version": "0.1.1",
+      "version": "0.2.0",
       "license": "MIT",
       "by": "community",
       "author": "maximemchlt",
@@ -833,16 +833,16 @@
       "source": "https://github.com/maximemchlt/dockplay",
       "files": {
         "x64": {
-          "url": "https://github.com/maximemchlt/dockplay/releases/download/v0.1.1/dockplay-0.1.1-x64.zip",
-          "sha256": "d13dda7972fe93d116226e52b4cabf9eaf274964cafc7f37589b68a5d3e0f4df",
-          "size": 429868
+          "url": "https://github.com/maximemchlt/dockplay/releases/download/v0.2.0/dockplay-0.2.0-x64.zip",
+          "sha256": "fb8d8ce3893602ce4085968a7d670f2298820d0aa928722b051217b67340cda5",
+          "size": 557159
         }
       },
       "uninstall": "--uninstall",
-      "icon": "https://github.com/maximemchlt/dockplay/releases/download/v0.1.1/dockplay-256.png",
+      "icon": "https://github.com/maximemchlt/dockplay/releases/download/v0.2.0/dockplay-256.png",
       "summary": "What is playing, in a small capsule beside the Dock's clock",
-      "description": "A capsule between the Dock's icons and its clock with the cover, the title and the artist of what is playing, and previous, play / pause and next. It shows and hides with the Dock, and is there only while a program has a Windows media session (Spotify, a browser, the Media Player). It is drawn with HyperGlass, like the Dock, and follows rustyfiles' theme, accent, font, text size and language (English and French). The main monitor only, with the Dock at the bottom or the top. It sends nothing over the network.",
-      "usage": "Install it, then Open it and play something: the capsule stands beside the Dock's clock. Right click it for Start with Windows (off until you turn it on) and Quit.",
+      "description": "A capsule between the Dock's icons and its clock with the cover, the title and the artist of what is playing, and previous, play / pause and next. Hover over it for a larger cover and a seek bar, or click it to open the player. It shows and hides with the Dock, and is there only while a program has a Windows media session (Spotify, a browser, the Media Player). It is drawn with HyperGlass, like the Dock, and follows the Dock's appearance and rustyfiles' accent, font, text size and language (English and French). The main monitor only, with the Dock at the bottom or the top. It sends nothing over the network.",
+      "usage": "Install it, then Open it and play something: the capsule stands beside the Dock's clock. Right click it to pick the player to follow, untick the sources to leave out (a browser, say), and for Start with Windows (off until you turn it on) and Quit.",
       "screenshots": [
         "https://raw.githubusercontent.com/maximemchlt/dockplay/v0.1.1/assets/screenshot.png"
       ]
