@@ -520,7 +520,8 @@ pub fn rename(
     let prefix = format!("{from}/");
     let mapper = |name: &str| -> Option<String> {
         let n = norm(name);
-        let slash = if name.ends_with('/') { "/" } else { "" };
+        // (a folder's entry may end in the `\` some Windows tools write: without a separator it would be written as a file)
+        let slash = if name.ends_with(['/', '\\']) { "/" } else { "" };
         if n == from {
             Some(format!("{new_from}{slash}"))
         } else {
@@ -1777,6 +1778,34 @@ mod tests {
             assert_eq!(text, data, "{name}");
         }
         drop(za);
+        let _ = fs::remove_dir_all(&out);
+    }
+
+    /// PowerShell 5.1's Compress-Archive and older .NET write `\` in names, an empty folder's `\` at its end.
+    #[test]
+    fn a_renamed_folder_entry_written_with_backslashes_stays_a_folder() {
+        let out = tmp("backslash");
+        let arch = out.join("windows.zip");
+        let mut zw = zip::ZipWriter::new(File::create(&arch).unwrap());
+        for name in ["work\\report.txt", "work\\drafts_"] {
+            zw.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+        }
+        zw.finish().unwrap();
+        // (the writer turns a `\` at the end into a folder of its own, so it is put into the two headers afterwards)
+        let mut bytes = fs::read(&arch).unwrap();
+        let at: Vec<usize> = bytes.windows(12).enumerate().filter(|(_, w)| *w == b"work\\drafts_").map(|(i, _)| i).collect();
+        for i in at {
+            bytes[i + 11] = b'\\';
+        }
+        fs::write(&arch, &bytes).unwrap();
+        let folders = || -> Vec<(String, bool)> {
+            let mut v: Vec<_> = list_with(&arch, &opts(None)).unwrap().into_iter().map(|e| (norm(&e.path), e.is_dir)).collect();
+            v.sort();
+            v
+        };
+        assert_eq!(folders(), [("work/drafts".to_string(), true), ("work/report.txt".to_string(), false)]);
+        run_rename(&arch, "work", "done", &opts(None)).unwrap();
+        assert_eq!(folders(), [("done/drafts".to_string(), true), ("done/report.txt".to_string(), false)]);
         let _ = fs::remove_dir_all(&out);
     }
 
