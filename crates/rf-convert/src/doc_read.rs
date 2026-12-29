@@ -2060,9 +2060,12 @@ fn odt_inline(parent: roxmltree::Node<'_, '_>, style: &Style, spans: &mut Vec<Sp
             "tab" => spans.push(style.span("    ")),
             "line-break" => spans.push(Span::line_break()),
             "note" => cx.lost.footnotes = true,
+            // (a picture's or a shape's own title and description; `text:title`, a field, is words of the page)
+            "desc" | "title" if n.tag_name().namespace().is_some_and(|ns| ns.contains("svg")) => {}
             "image" => {
                 if let Some(href) = attr(n, "href") {
-                    let alt = parent.parent().and_then(|f| f.children().find(|c| is_el(*c, "desc"))).and_then(|d| d.text()).unwrap_or("");
+                    let words = |name: &str| parent.children().find(|c| is_el(*c, name)).and_then(|d| d.text());
+                    let alt = words("desc").or_else(|| words("title")).unwrap_or("");
                     match zip_read(&mut cx.zip, href.trim_start_matches("./")).and_then(|b| image_from_bytes(b, alt)) {
                         Some(img) => images.push(img),
                         None => cx.lost.pictures += 1,
@@ -2139,6 +2142,26 @@ mod tests {
         let text = crate::doc_write::txt(&d, &mut Vec::new());
         assert_eq!(text, "so E=mc² holds\n\nE=mc²\nE=mc²\n\nover\nE=mc²\nunder\n\na\nE=mc²\nb\n\nE=mc²\n");
         assert!(matches!(&d.blocks[0], Block::Para(s) if s[1].text == "2" && s[1].level == Level::Above), "{:?}", d.blocks);
+    }
+
+    /// A picture's title and description describe it: they are not words of the paragraph. A title field is.
+    #[test]
+    fn the_description_of_an_odt_picture_stays_with_the_picture() {
+        use std::io::Write as _;
+        let mut png = Cursor::new(Vec::new());
+        image::RgbaImage::new(3, 2).write_to(&mut png, image::ImageFormat::Png).unwrap();
+        let mut z = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        let o = zip::write::SimpleFileOptions::default();
+        z.start_file("Pictures/a.png", o).unwrap();
+        z.write_all(png.get_ref()).unwrap();
+        z.start_file("content.xml", o).unwrap();
+        let frame = |words: &str| format!("<d:frame><d:image x:href=\"Pictures/a.png\"/>{words}</d:frame>");
+        let both = frame("<s:title>Logo</s:title><s:desc>The logo of the company</s:desc>");
+        let title_only = frame("<s:title>Map</s:title>");
+        write!(z, "<o:c xmlns:o=\"o\" xmlns:t=\"t\" xmlns:d=\"d\" xmlns:x=\"x\" xmlns:s=\"urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0\"><o:text><t:p><t:title>Annual report</t:title>: {both}{title_only}done</t:p></o:text></o:c>").unwrap();
+        let d = odt(&z.finish().unwrap().into_inner()).unwrap();
+        let [Block::Para(s), Block::Image(a), Block::Image(b)] = &d.blocks[..] else { panic!("{:?}", d.blocks) };
+        assert_eq!((spans_text(s).as_str(), a.alt.as_str(), b.alt.as_str()), ("Annual report: done", "The logo of the company", "Map"));
     }
 
     #[test]
