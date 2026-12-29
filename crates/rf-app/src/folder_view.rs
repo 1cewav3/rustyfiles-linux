@@ -3385,15 +3385,6 @@ impl FolderView {
         self.load(cx);
     }
 
-    /// Replaces the current history entry with `to` instead of pushing a new step (used when returning a pane from a
-    /// temporary Home detour after a drive stays, issue 5738).
-    pub fn replace_location(&mut self, to: Location, cx: &mut Context<Self>) {
-        self.remember_scroll();
-        self.history.replace_current(to);
-        self.filter.query.clear();
-        self.load(cx);
-    }
-
     /// Goes to a place chosen outside this list and its columns: in the sidebar, the address bar, the bookmarks or the other pane.
     /// The Columns view can start there (Settings → `column_view_start_at_folder`, issue 5478), while a folder opened in the list
     /// keeps the columns before it.
@@ -4781,6 +4772,37 @@ impl FolderView {
     /// for a place that is never watched, and for a folder that shows an error of its own instead of its items.
     pub(crate) fn not_watched(&self) -> Option<&NotWatched> {
         self.watch_trouble.as_ref().filter(|n| self.error.is_none() && !self.is_search() && self.location().path() == Some(n.folder.as_path()))
+    }
+
+    /// The pane's drive was asked for (an eject, or a lock that may come to nothing): everything here that holds the drive stops
+    /// and the pane stays where it is (issue 5738: it went Home for 20 s for a drive that never left). See [`Self::resume_on_drive`].
+    pub(crate) fn let_go_of_drive(&mut self) {
+        self._watch = None;
+        self._watch_task = None;
+        self.watch_trying = false;
+        // (a later retry of the watcher sees another generation and gives up)
+        self.watch_gen += 1;
+        self.watch_trouble = None;
+        for (b, _) in self.size_batches.drain(..) {
+            b.cancel();
+        }
+        self.size_queue.clear();
+        // (the sizes not finished are measured again when the list asks)
+        self.folder_sizes.retain(|_, s| matches!(s, DirSize::Done(_)));
+        if self.loading {
+            self.cancel.store(true, Ordering::Relaxed);
+            self._load_task = None;
+        }
+    }
+
+    /// The drive stayed: the folder is watched again, and read again for what changed meanwhile.
+    pub(crate) fn resume_on_drive(&mut self, cx: &mut Context<Self>) {
+        if self.loading {
+            self.load(cx);
+        } else {
+            self.watch_schedule = Default::default();
+            self.try_watch(true, cx);
+        }
     }
 
     fn start_watch(&mut self, cx: &mut Context<Self>) {
