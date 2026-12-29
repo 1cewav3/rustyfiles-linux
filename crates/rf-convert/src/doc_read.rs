@@ -1646,7 +1646,7 @@ fn docx_runs(parent: roxmltree::Node<'_, '_>, style: &Style, spans: &mut Vec<Spa
                 docx_runs(n, &s, spans, images, cx);
             }
             // (text moved while changes were tracked stands where it is now, `moveTo`; `moveFrom` is where it was)
-            "ins" | "moveTo" | "smartTag" | "sdt" | "fldSimple" | "customXml" => {
+            "ins" | "moveTo" | "smartTag" | "sdt" | "fldSimple" | "customXml" | "dir" | "bdo" => {
                 let mut target = n;
                 if n.tag_name().name() == "sdt" {
                     if let Some(c) = n.children().find(|c| is_el(*c, "sdtContent")) {
@@ -2261,6 +2261,19 @@ mod tests {
         // what does stand in a head does not end it, and neither does what is inside it
         assert_eq!(words("<head><noscript><p>no</p><p>no</p></noscript><noframes>no</noframes><base href=/><title>T</title></head><h1>Hi</h1><p>there"), all);
         assert_eq!(words("<head>\n<title>T</title>\n<meta name=a>\n</head><b>Hi</b>|there"), all);
+    }
+
+    /// Word wraps runs written in another direction (Arabic or Hebrew, and text pasted with direction marks) in `w:dir` or `w:bdo`.
+    #[test]
+    fn words_of_a_word_file_with_their_own_direction_are_kept() {
+        use std::io::Write as _;
+        let run = |t: &str| format!("<w:r><w:t xml:space=\"preserve\">{t}</w:t></w:r>");
+        let body = format!("<w:p>{}<w:dir w:val=\"rtl\">{}</w:dir><w:bdo w:val=\"ltr\">{}</w:bdo></w:p>", run("one "), run("two "), run("three"));
+        let mut z = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        z.start_file("word/document.xml", zip::write::SimpleFileOptions::default()).unwrap();
+        write!(z, "<w:document xmlns:w=\"w\"><w:body>{body}</w:body></w:document>").unwrap();
+        let d = docx(&z.finish().unwrap().into_inner()).unwrap();
+        assert!(matches!(&d.blocks[..], [Block::Para(s)] if spans_text(s) == "one two three"), "{:?}", d.blocks);
     }
 
     #[test]
