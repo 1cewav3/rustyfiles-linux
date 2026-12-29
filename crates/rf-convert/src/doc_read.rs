@@ -1583,7 +1583,11 @@ fn docx_runs(parent: roxmltree::Node<'_, '_>, style: &Style, spans: &mut Vec<Spa
                 for c in n.children().filter(|c| c.is_element()) {
                     match c.tag_name().name() {
                         // (text the writer hid: Word neither shows nor prints it)
-                        "t" | "tab" | "br" | "cr" | "noBreakHyphen" | "drawing" | "pict" | "object" if hidden => {}
+                        "t" | "tab" | "br" | "cr" | "noBreakHyphen" | "sym" | "drawing" | "pict" | "object" if hidden => {}
+                        "sym" => match attr(c, "char").and_then(|v| u32::from_str_radix(v, 16).ok()).and_then(|code| symbol_char(attr(c, "font").unwrap_or(""), code)) {
+                            Some(sign) => spans.push(s.span(&sign.to_string())),
+                            None => cx.lost.other("some characters of a symbol font are not carried"),
+                        },
                         "t" => {
                             if let Some(t) = c.text() {
                                 spans.push(s.span(t));
@@ -1670,6 +1674,23 @@ fn docx_runs(parent: roxmltree::Node<'_, '_>, style: &Style, spans: &mut Vec<Spa
             }
             _ => {}
         }
+    }
+}
+
+/// The character `w:sym` stands for. A symbol font's numbers are its own (Word writes them from F000 up), so only the signs known
+/// for Symbol and Wingdings are given; another font's number is the character's own.
+fn symbol_char(font: &str, code: u32) -> Option<char> {
+    let byte = if (0xF000..=0xF0FF).contains(&code) { code - 0xF000 } else { code };
+    let pick = |from: &str, to: &str| from.chars().position(|f| u32::from(f) == byte).and_then(|i| to.chars().nth(i));
+    match font {
+        "Symbol" => pick("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz", "ΑΒΧΔΕΦΓΗΙϑΚΛΜΝΟΠΘΡΣΤΥςΩΞΨΖαβχδεφγηιϕκλμνοπθρστυϖωξψζ")
+            .or_else(|| pick("\u{a2}\u{a3}\u{a5}\u{ab}\u{ac}\u{ad}\u{ae}\u{af}\u{b0}\u{b1}\u{b2}\u{b3}\u{b4}\u{b5}\u{b6}\u{b7}\u{b8}\u{b9}\u{ba}\u{bb}", "′≤∞↔←↑→↓°±″≥×∝∂•÷≠≡≈"))
+            .or_else(|| pick("\"$'*-@\u{ce}\u{d1}\u{d5}\u{d6}\u{d7}\u{de}\u{db}\u{e5}\u{f2}", "∀∃∋∗−≅∈∇∏√⋅⇒⇔∑∫"))
+            .or_else(|| char::from_u32(byte).filter(|c| " !#%&()+,./0123456789:;<=>?[]_{|}".contains(*c))),
+        "Wingdings" => pick("JKLlnoqruv\u{a7}\u{a8}\u{d8}\u{df}\u{e0}\u{e1}\u{e2}\u{e7}\u{e8}\u{f3}\u{fb}\u{fc}\u{fd}\u{fe}", "☺😐☹●■□❑❒◆❖▪◻➢←→↑↓⬅➔⇔✗✓☒☑"),
+        "Wingdings 2" | "Wingdings 3" | "Webdings" => None,
+        // (a number in the private area means nothing without its font)
+        _ => char::from_u32(code).filter(|c| !('\u{e000}'..='\u{f8ff}').contains(c)),
     }
 }
 
@@ -2277,6 +2298,22 @@ mod tests {
         let Block::Para(p) = &d.blocks[0] else { panic!("{:?}", d.blocks) };
         assert!(p.iter().any(|s| s.text == "home" && s.link.as_deref() == Some("http://a.com/")), "{p:?}");
         assert_eq!(spans_text(p), "go home now end");
+    }
+
+    /// Insert Symbol, and the arrow Word makes of `-->`, name a font and a number instead of a character.
+    #[test]
+    fn the_symbols_of_a_word_file_are_kept() {
+        use std::io::Write as _;
+        let run = |t: &str| format!("<w:r><w:t xml:space=\"preserve\">{t}</w:t></w:r>");
+        let sym = |font: &str, code: &str| format!("<w:r><w:sym w:font=\"{font}\" w:char=\"{code}\"/></w:r>");
+        let body = [run("5 "), sym("Symbol", "F0B0"), run("C "), sym("Wingdings", "F0E0"), run(" "), sym("Symbol", "F061"), sym("Symbol", "0057"), run(" "), sym("Wingdings", "F0FE"), sym("Wingdings", "F0A8"), run(" "), sym("Segoe UI Symbol", "2713"), sym("Webdings", "F04E")].concat();
+        let hidden = "<w:r><w:rPr><w:vanish/></w:rPr><w:sym w:font=\"Symbol\" w:char=\"F062\"/></w:r>";
+        let mut z = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        z.start_file("word/document.xml", zip::write::SimpleFileOptions::default()).unwrap();
+        write!(z, "<w:document xmlns:w=\"w\"><w:body><w:p>{body}{hidden}</w:p></w:body></w:document>").unwrap();
+        let d = docx(&z.finish().unwrap().into_inner()).unwrap();
+        assert!(matches!(&d.blocks[..], [Block::Para(s)] if spans_text(s) == "5 \u{b0}C \u{2192} \u{3b1}\u{3a9} \u{2611}\u{25fb} \u{2713}"), "{:?}", d.blocks);
+        assert_eq!(d.notes, ["some characters of a symbol font are not carried"]);
     }
 
     #[test]
