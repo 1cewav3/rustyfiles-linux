@@ -256,6 +256,12 @@ fn unit_names(en: bool, iec: bool, own: Option<&Units>) -> [&'static str; 6] {
     if iec { [bytes, "KiB", "MiB", "GiB", "TiB", "PiB"] } else { [bytes, "KB", "MB", "GB", "TB", "PB"] }
 }
 
+/// The interface language's name of one unit for a list of round sizes ("100 MB", "100 Mo" in French): 1 KB, 2 MB, 3 GB. The usual
+/// name also where the IEC ones are chosen, as these lists have always had it. Pure but for the language.
+pub fn unit_name(step: usize) -> &'static str {
+    unit_names(true, false, UNITS.read().ok().and_then(|g| g.clone()).as_ref())[step.min(5)]
+}
+
 fn size_with(bytes: u64, en: bool, decimal: bool, iec: bool) -> String {
     let own = UNITS.read().ok().and_then(|g| g.clone());
     size_in(bytes, en, decimal, iec, own.as_ref())

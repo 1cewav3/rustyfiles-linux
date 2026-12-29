@@ -1864,7 +1864,7 @@ fn addon_row(info: &AddonInfo, p: &Palette, cx: &mut App) -> AnyElement {
     let mut meta = h_flex().gap_x_3().gap_y_1().flex_wrap().items_center().text_xs().text_color(p.text_tertiary);
     meta = meta.child(format!("v{}", info.version)).child(info.license.clone());
     if let Some(f) = info.file().filter(|f| f.size > 0) {
-        meta = meta.child(format!("{:.1} MB", f.size as f64 / 1e6));
+        meta = meta.child(rf_core::format::size(f.size));
     }
     if let Some(s) = stats {
         meta = meta.child(stats_marks(p, s, true));
@@ -1893,7 +1893,7 @@ fn addon_row(info: &AddonInfo, p: &Palette, cx: &mut App) -> AnyElement {
     let footer: AnyElement = match (&busy, &have) {
         (Some((done, total, cancel)), _) => {
             let (done, total, cancel) = (*done, *total, cancel.clone());
-            let text = if total > 0 { format!("{} {}%", t!("İndiriliyor"), (done * 100 / total.max(1)).min(100)) } else { format!("{} {:.1} MB", t!("İndiriliyor"), done as f64 / 1e6) };
+            let text = if total > 0 { format!("{} {}", t!("İndiriliyor"), crate::i18n::pct((done * 100 / total.max(1)).min(100) as f32)) } else { format!("{} {}", t!("İndiriliyor"), rf_core::format::size(done)) };
             let fraction = (total > 0).then(|| done as f32 / total as f32);
             v_flex()
                 .gap_2()
