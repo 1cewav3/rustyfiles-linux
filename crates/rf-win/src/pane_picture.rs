@@ -16,7 +16,6 @@ mod colour;
 
 use std::path::Path;
 
-use windows::Win32::Foundation::GENERIC_READ;
 use windows::Win32::Graphics::Imaging::{
     IWICBitmapFrameDecode, IWICColorContext, WICColorContextProfile,
     CLSID_WICImagingFactory, GUID_WICPixelFormat32bppBGRA, IWICBitmapSource, IWICImagingFactory, WICBitmapCacheOnLoad, WICBitmapDitherTypeNone,
@@ -25,7 +24,8 @@ use windows::Win32::Graphics::Imaging::{
     WICBitmapTransformRotate90, WICDecodeMetadataCacheOnDemand,
 };
 use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
-use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
+use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, STGM_READ, STGM_SHARE_DENY_NONE};
+use windows::Win32::UI::Shell::SHCreateStreamOnFileEx;
 use windows::core::{Interface, PCWSTR, w};
 
 use crate::shell::ensure_com;
@@ -178,7 +178,9 @@ pub fn source_colour(path: &Path) -> Option<String> {
     let name = wide(path);
     unsafe {
         let factory: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER).ok()?;
-        let decoder = factory.CreateDecoderFromFilename(PCWSTR(name.as_ptr()), None, GENERIC_READ, WICDecodeMetadataCacheOnDemand).ok()?;
+        // (the same shared read as `decode`: reading the colour metadata must not forbid a write either)
+        let stream = SHCreateStreamOnFileEx(PCWSTR(name.as_ptr()), (STGM_READ | STGM_SHARE_DENY_NONE).0, 0, false, None).ok()?;
+        let decoder = factory.CreateDecoderFromStream(&stream, std::ptr::null(), WICDecodeMetadataCacheOnDemand).ok()?;
         let frame = decoder.GetFrame(0).ok()?;
         let profile = document_profile(&factory, &frame, path)?;
         if profile.GetType().ok()? == windows::Win32::Graphics::Imaging::WICColorContextExifColorSpace {
@@ -383,7 +385,12 @@ pub(crate) fn decode_in(path: &Path, size: u32, bounds: Option<(u32, u32)>) -> a
     let name = wide(path);
     unsafe {
         let factory: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
-        let decoder = factory.CreateDecoderFromFilename(PCWSTR(name.as_ptr()), None, GENERIC_READ, WICDecodeMetadataCacheOnDemand)?;
+        // The picture is opened through a stream of our own, with every kind of sharing allowed, and not through
+        // `CreateDecoderFromFilename`: that one opens the file forbidding writes, so while the pane was decoding a picture nothing could
+        // turn it — a second turn was refused with "being used by another process" until the pane had finished. A read that forbids
+        // nothing costs nothing.
+        let stream = SHCreateStreamOnFileEx(PCWSTR(name.as_ptr()), (STGM_READ | STGM_SHARE_DENY_NONE).0, 0, false, None)?;
+        let decoder = factory.CreateDecoderFromStream(&stream, std::ptr::null(), WICDecodeMetadataCacheOnDemand)?;
         let frame = decoder.GetFrame(0)?;
         let (mut fw, mut fh) = (0u32, 0u32);
         frame.GetSize(&mut fw, &mut fh)?;
@@ -473,6 +480,49 @@ pub(crate) fn decode_in(path: &Path, size: u32, bounds: Option<(u32, u32)>) -> a
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The pane reads a picture without forbidding others to write it, and a path longer than 260 characters opens as before.
+    #[test]
+    fn a_long_path_opens_through_the_shared_read() {
+        let long = |p: &Path| std::path::PathBuf::from(format!(r"\\?\{}", p.display()));
+        let root = std::env::temp_dir().join(format!("rf-pane-long-{}", std::process::id()));
+        let dir = root.join("a".repeat(120)).join("b".repeat(120));
+        std::fs::create_dir_all(long(&dir)).unwrap();
+        let p = dir.join("c.jpg");
+        corner_jpeg(&long(&p), 640, 480, 6);
+        let answer = decode(&p, 256);
+        let _ = std::fs::remove_dir_all(long(&root));
+        assert!(answer.is_ok(), "{:?}", answer.err());
+    }
+
+    /// Times the shared stream against Windows' own opening of the same picture (it forbids writing). Run by hand, in release.
+    #[test]
+    #[ignore]
+    fn time_the_shared_read() {
+        crate::shell::ensure_com();
+        let p = std::env::temp_dir().join(format!("rf-pane-time-{}.jpg", std::process::id()));
+        corner_jpeg(&p, 6000, 4000, 1);
+        for _ in 0..4 {
+            let t = std::time::Instant::now();
+            decode(&p, 1024).unwrap();
+            let shared = t.elapsed();
+            let t = std::time::Instant::now();
+            unsafe {
+                let name = wide(&p);
+                let f: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER).unwrap();
+                let d = f.CreateDecoderFromFilename(PCWSTR(name.as_ptr()), None, windows::Win32::Foundation::GENERIC_READ, WICDecodeMetadataCacheOnDemand).unwrap();
+                let mut all = vec![0u8; 6000 * 4000 * 3];
+                d.GetFrame(0).unwrap().CopyPixels(std::ptr::null(), 6000 * 3, &mut all).unwrap();
+                let by_name = t.elapsed();
+                let t = std::time::Instant::now();
+                let s = SHCreateStreamOnFileEx(PCWSTR(name.as_ptr()), (STGM_READ | STGM_SHARE_DENY_NONE).0, 0, false, None).unwrap();
+                let d = f.CreateDecoderFromStream(&s, std::ptr::null(), WICDecodeMetadataCacheOnDemand).unwrap();
+                d.GetFrame(0).unwrap().CopyPixels(std::ptr::null(), 6000 * 3, &mut all).unwrap();
+                println!("pane {shared:?}, full size by name {by_name:?}, full size by stream {:?}", t.elapsed());
+            }
+        }
+        let _ = std::fs::remove_file(&p);
+    }
 
     /// A JPEG of `w` x `h` whose four corners are told apart by colour, with the EXIF orientation `o` written in
     /// (no tag at all for 0).
