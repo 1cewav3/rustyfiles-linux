@@ -1249,6 +1249,14 @@ pub fn clean_temp() {
 /// folder alone, whichever running rustyfiles cleans. The age limit does not: a mark left by a crash must not keep it for ever.
 pub(crate) const CUT_WAITS: &str = ".rustyfiles-cut-waits";
 
+/// Whether `sources` are the temp copies of a cut from a server or a phone that waits for its paste.
+///
+/// WHY (found by Leonardottavi, PR 5327): the originals are deleted once a paste has moved these copies away. Undo of that paste would
+/// move the only copy there is back into the temp folder, which is cleaned after two days, so such a paste gets no Undo.
+pub(crate) fn of_a_waiting_cut(sources: &[PathBuf]) -> bool {
+    sources.iter().filter_map(|p| p.parent()).any(|dir| dir.join(CUT_WAITS).exists())
+}
+
 /// A file beside the temp copies that were put on the clipboard, holding the clipboard's sequence number at that moment. While the
 /// number is still the same they can be pasted, and the size limit leaves them alone, whichever running rustyfiles cleans.
 ///
@@ -2461,6 +2469,9 @@ mod tests {
         }
         std::fs::write(base.join("cut").join(CUT_WAITS), b"").unwrap();
         clean_temp_in(&base, 40);
+        // (its paste gets no Undo, which would move the only copy back in here)
+        assert!(of_a_waiting_cut(&[base.join("cut").join("copy.bin")]));
+        assert!(!of_a_waiting_cut(&[base.join("newest").join("copy.bin")]));
         assert!(base.join("cut").join("copy.bin").exists());
         assert!(!base.join("middle").exists());
         assert!(base.join("newest").join("copy.bin").exists());
