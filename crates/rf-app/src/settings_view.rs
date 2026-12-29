@@ -18,7 +18,10 @@ use gpui_platform_windows::hybrid;
 #[cfg(target_os = "linux")]
 use crate::gpui_platform_windows::hybrid;
 
+#[cfg(not(target_os = "linux"))]
 use crate::fluent_menu::{self, Item, Menu, MenuIcon};
+#[cfg(target_os = "linux")]
+use crate::fluent_menu::{self, Menu};
 use crate::select_box::{Choice, select_box};
 use crate::i18n::Lang;
 use crate::settings::{
@@ -8579,6 +8582,7 @@ fn docx_template_card(p: &Palette, s: &Settings) -> AnyElement {
 /// "Open in Terminal" starts this program (issue 224): the usual ones as buttons, any other one through "Browse". Windows Terminal's
 /// button opens a menu of its profiles, each with its own picture as Windows Terminal's new-tab menu shows it, "Default profile", and
 /// "Custom…" for arguments written by hand.
+#[cfg(not(target_os = "linux"))]
 fn terminal_card(p: &Palette, s: &Settings, cx: &mut App) -> AnyElement {
     const KNOWN: &[(&str, &str)] = &[("pwsh.exe", "PowerShell 7"), ("powershell.exe", "Windows PowerShell"), ("cmd.exe", "cmd")];
     let wt = rf_win::shell::is_windows_terminal(&s.terminal_path);
@@ -8636,17 +8640,21 @@ fn terminal_card(p: &Palette, s: &Settings, cx: &mut App) -> AnyElement {
 
 /// Windows Terminal's profiles as last read ([`rf_win::wt_profiles`]), and when. They are read on another thread when the page is
 /// drawn, and again when it is drawn a minute later (a profile added in Windows Terminal meanwhile).
+#[cfg(not(target_os = "linux"))]
 #[derive(Default)]
 struct WtProfiles {
     list: std::rc::Rc<Vec<rf_win::wt_profiles::Profile>>,
     read: Option<std::time::Instant>,
     reading: bool,
 }
+#[cfg(not(target_os = "linux"))]
 impl Global for WtProfiles {}
 
 /// The side of a profile's picture: the menu draws it at 16 px, so 32 is sharp up to 200 % scaling.
+#[cfg(not(target_os = "linux"))]
 const WT_ICON_PX: u32 = 32;
 
+#[cfg(not(target_os = "linux"))]
 fn wt_profiles(cx: &mut App) -> std::rc::Rc<Vec<rf_win::wt_profiles::Profile>> {
     let state = cx.default_global::<WtProfiles>();
     let stale = state.read.is_none_or(|t| t.elapsed() > std::time::Duration::from_secs(60));
@@ -8669,12 +8677,14 @@ fn wt_profiles(cx: &mut App) -> std::rc::Rc<Vec<rf_win::wt_profiles::Profile>> {
 }
 
 /// What Windows Terminal is started with: a profile (empty for the default one), or arguments written by hand.
+#[cfg(not(target_os = "linux"))]
 #[derive(Debug, PartialEq)]
 enum WtChoice {
     Profile(String),
     Custom(String),
 }
 
+#[cfg(not(target_os = "linux"))]
 impl WtChoice {
     fn of(s: &Settings) -> Self {
         if s.terminal_arguments.is_empty() { Self::Profile(s.terminal_profile.clone()) } else { Self::Custom(s.terminal_arguments.clone()) }
@@ -8694,9 +8704,11 @@ impl WtChoice {
 }
 
 /// The grey example in the empty box of "Custom…" (a profile that needs nothing installed).
+#[cfg(not(target_os = "linux"))]
 const WT_ARGUMENTS_EXAMPLE: &str = r#"-d {folder} ; split-pane -p "Command Prompt" -d {folder}"#;
 
 /// What "Custom…" saves for the text typed; empty is the default profile.
+#[cfg(not(target_os = "linux"))]
 fn wt_arguments_answer(text: &str) -> Result<String, String> {
     let text = text.trim();
     if rf_win::shell::wt_folder_misplaced(&settings::argument_list(text)) {
@@ -8705,6 +8717,7 @@ fn wt_arguments_answer(text: &str) -> Result<String, String> {
     Ok(text.to_string())
 }
 
+#[cfg(not(target_os = "linux"))]
 fn wt_arguments_dialog(initial: String, window: &mut Window, cx: &mut App) {
     crate::prompt::show(
         t!("Windows Terminal bağımsız değişkenleri"),
@@ -8729,6 +8742,7 @@ fn wt_arguments_dialog(initial: String, window: &mut Window, cx: &mut App) {
 /// The menu of Windows Terminal's button: its default profile, then every profile with its picture, then "Custom…". `chosen`: what is
 /// chosen now, when Windows Terminal is the terminal; it is checked as menus check their chosen row (the tick in the picture's place,
 /// or before it in the liquid look).
+#[cfg(not(target_os = "linux"))]
 fn wt_profile_menu(chosen: Option<&WtChoice>, cx: &mut App) -> Vec<Item> {
     let pick = |id: String| {
         move |_: &mut Window, cx: &mut App| {
@@ -8765,6 +8779,7 @@ fn wt_profile_menu(chosen: Option<&WtChoice>, cx: &mut App) -> Vec<Item> {
 }
 
 /// A button with a chevron that opens a menu right under it (the menu's items are made when it is clicked).
+#[cfg(not(target_os = "linux"))]
 fn menu_button(id: &'static str, p: &Palette, label: impl Into<SharedString>, items: impl Fn(&mut App) -> Vec<Item> + 'static) -> AnyElement {
     let bounds = std::rc::Rc::new(std::cell::Cell::new(Bounds::<Pixels>::default()));
     let seen = bounds.clone();
@@ -8800,6 +8815,206 @@ fn menu_button(id: &'static str, p: &Palette, label: impl Into<SharedString>, it
             fluent_menu::show_wide(Menu { quick: Vec::new(), items }, point(b.left(), b.bottom() + px(4.)), width, window, cx);
         })
         .into_any_element()
+}
+
+/// Whether `program` is a Windows-only terminal preset carried over from a Windows settings file.
+#[cfg(target_os = "linux")]
+fn is_windows_terminal_preset(program: &str) -> bool {
+    let trimmed = program.trim().trim_matches('"');
+    if trimmed.is_empty() || std::path::Path::new(trimmed).is_file() {
+        return false;
+    }
+    let name = std::path::Path::new(trimmed).file_name().map(|n| n.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+    matches!(
+        name.as_str(),
+        "wt" | "wt.exe" | "windowsterminal" | "windowsterminal.exe" | "cmd" | "cmd.exe" | "powershell" | "powershell.exe" | "pwsh.exe"
+    )
+}
+
+/// Formats a Linux terminal program and its optional argument string as a single editable command line.
+#[cfg(target_os = "linux")]
+fn format_linux_terminal_command(program: &str, arguments: &str) -> String {
+    let program = program.trim();
+    let arguments = arguments.trim();
+    if program.is_empty() {
+        return String::new();
+    }
+    let quoted_program = if program.chars().any(|c| c.is_whitespace()) {
+        if program.contains('"') { format!("'{program}'") } else { format!("\"{program}\"") }
+    } else {
+        program.to_string()
+    };
+    if arguments.is_empty() { quoted_program } else { format!("{quoted_program} {arguments}") }
+}
+
+/// Parses a Linux terminal command line into `(program, arguments)`. Empty returns empty strings (automatic selection).
+#[cfg(target_os = "linux")]
+fn parse_linux_terminal_command(text: &str) -> Result<(String, String), String> {
+    let text = text.trim();
+    if text.is_empty() {
+        return Ok((String::new(), String::new()));
+    }
+    if text.contains('\0') {
+        return Err(t!("Tırnak işareti kapatılmamış.").to_string());
+    }
+    let mut program = String::new();
+    let mut quote: Option<char> = None;
+    let mut rest_start = text.len();
+    for (idx, ch) in text.char_indices() {
+        match quote {
+            Some(q) if ch == q => quote = None,
+            Some(_) => program.push(ch),
+            None if ch == '"' || ch == '\'' => quote = Some(ch),
+            None if ch.is_whitespace() => {
+                rest_start = idx;
+                break;
+            }
+            None => program.push(ch),
+        }
+    }
+    if quote.is_some() {
+        return Err(t!("Tırnak işareti kapatılmamış.").to_string());
+    }
+    let rest = text[rest_start..].trim();
+    let mut arg_quote: Option<char> = None;
+    for ch in rest.chars() {
+        match arg_quote {
+            Some(q) if ch == q => arg_quote = None,
+            Some(_) => {}
+            None if ch == '"' || ch == '\'' => arg_quote = Some(ch),
+            None => {}
+        }
+    }
+    if arg_quote.is_some() {
+        return Err(t!("Tırnak işareti kapatılmamış.").to_string());
+    }
+    Ok((program, rest.to_string()))
+}
+
+#[cfg(target_os = "linux")]
+fn linux_terminal_command_dialog(initial: String, window: &mut Window, cx: &mut App) {
+    crate::prompt::show(
+        t!("Terminal komutu"),
+        Some(t!("{folder}, açılacak klasördür. Boş bırakırsanız otomatik seçim kullanılır.").to_string()),
+        Some((initial, "kitty --directory {folder}".to_string())),
+        vec![
+            crate::prompt::Button::new(t!("Kaydet"), crate::prompt::Kind::Primary, |text, _, cx| {
+                let (program, args) = parse_linux_terminal_command(&text.unwrap_or_default())?;
+                settings::update(cx, move |s| {
+                    s.choose_terminal(program);
+                    s.terminal_arguments = args;
+                });
+                Ok(())
+            }),
+            crate::prompt::Button::cancel(),
+        ],
+        window,
+        cx,
+    );
+}
+
+/// "Open in Terminal" on Linux: discovered installed terminals as buttons, a custom command dialog supporting `{folder}`, "Browse"
+/// for any executable, and "Automatic".
+#[cfg(target_os = "linux")]
+fn terminal_card(p: &Palette, s: &Settings, cx: &mut App) -> AnyElement {
+    static LOOKING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    let (terminals, auto_name, fresh) = rf_win::terminals::peek();
+    if !fresh && !LOOKING.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        cx.spawn(async move |cx| {
+            let changed = cx.background_executor().spawn(async { rf_win::terminals::refresh() }).await;
+            LOOKING.store(false, std::sync::atomic::Ordering::Relaxed);
+            if changed {
+                let _ = cx.update(|cx| cx.refresh_windows());
+            }
+        })
+        .detach();
+    }
+    let auto = s.terminal_path.is_empty() || is_windows_terminal_preset(&s.terminal_path);
+    let label = if auto {
+        match auto_name {
+            Some(Some(name)) => format!("{}: {name}", t!("Otomatik")),
+            Some(None) => format!("{}: {}", t!("Otomatik"), t!("Terminal bulunamadı")),
+            None => t!("Otomatik").to_string(),
+        }
+    } else if !s.terminal_arguments.is_empty() {
+        format_linux_terminal_command(&s.terminal_path, &s.terminal_arguments)
+    } else {
+        rf_win::terminals::name_of(&terminals, &s.terminal_path).map_or_else(|| s.terminal_path.clone(), str::to_string)
+    };
+    let initial = if auto { String::new() } else { format_linux_terminal_command(&s.terminal_path, &s.terminal_arguments) };
+    let choices = terminals.iter().enumerate().map(|(i, terminal)| {
+        let exe = terminal.exe.display().to_string();
+        button(("terminal-pick", i), p, terminal.name, move |_, cx| {
+            let exe = exe.clone();
+            settings::update(cx, move |s| s.choose_terminal(exe))
+        })
+    });
+    card(
+        p,
+        L::SquareTerminal,
+        t!("Terminal"),
+        Some(&label),
+        h_flex()
+            .gap_2()
+            .flex_wrap()
+            .justify_end()
+            .children(choices)
+            .child(button("terminal-command", p, t!("Komut…"), move |window, cx| {
+                linux_terminal_command_dialog(initial.clone(), window, cx)
+            }))
+            .child(button("terminal-browse", p, t!("Gözat"), |window, cx| pick_into(window, cx, t!("Terminal seç"), PickTarget::Terminal)))
+            .child(button("terminal-reset", p, t!("Otomatik"), |_, cx| {
+                settings::update(cx, |s| s.choose_terminal(String::new()))
+            }))
+            .into_any_element(),
+    )
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod linux_terminal_tests {
+    use super::{format_linux_terminal_command, is_windows_terminal_preset, parse_linux_terminal_command};
+
+    #[test]
+    fn parses_linux_terminal_commands() {
+        assert_eq!(parse_linux_terminal_command("   "), Ok((String::new(), String::new())));
+        assert_eq!(parse_linux_terminal_command("kitty"), Ok(("kitty".into(), String::new())));
+        assert_eq!(
+            parse_linux_terminal_command("kitty --directory {folder}"),
+            Ok(("kitty".into(), "--directory {folder}".into()))
+        );
+        assert_eq!(
+            parse_linux_terminal_command(r#""/opt/my term/bin" --cwd "{folder}""#),
+            Ok(("/opt/my term/bin".into(), r#"--cwd "{folder}""#.into()))
+        );
+        assert_eq!(
+            parse_linux_terminal_command("flatpak run org.example.Terminal --workdir={folder}"),
+            Ok(("flatpak".into(), "run org.example.Terminal --workdir={folder}".into()))
+        );
+        assert!(parse_linux_terminal_command(r#""/opt/my term"#).is_err());
+        assert!(parse_linux_terminal_command(r#"kitty --title "unclosed"#).is_err());
+    }
+
+    #[test]
+    fn formats_linux_terminal_commands_for_roundtrip() {
+        assert_eq!(format_linux_terminal_command("", ""), "");
+        assert_eq!(format_linux_terminal_command("kitty", ""), "kitty");
+        let formatted = format_linux_terminal_command("/opt/my term/bin", "--cwd={folder}");
+        assert_eq!(formatted, r#""/opt/my term/bin" --cwd={folder}"#);
+        assert_eq!(parse_linux_terminal_command(&formatted), Ok(("/opt/my term/bin".into(), "--cwd={folder}".into())));
+        let with_double_quote = format_linux_terminal_command(r#"/opt/a"b/term"#, "--hold");
+        assert_eq!(with_double_quote, r#"'/opt/a"b/term' --hold"#);
+        assert_eq!(parse_linux_terminal_command(&with_double_quote), Ok((r#"/opt/a"b/term"#.into(), "--hold".into())));
+    }
+
+    #[test]
+    fn detects_windows_terminal_presets() {
+        for preset in ["wt.exe", "WT.EXE", "wt", "cmd.exe", "powershell.exe", "pwsh.exe", "WindowsTerminal.exe"] {
+            assert!(is_windows_terminal_preset(preset), "{preset}");
+        }
+        assert!(!is_windows_terminal_preset("kitty"));
+        assert!(!is_windows_terminal_preset("pwsh"));
+        assert!(!is_windows_terminal_preset("/usr/bin/ghostty"));
+    }
 }
 
 /// DirectLook ayarı anahtarı (ayrı dosya `directlook.toml`; değişince DirectLook'a haber verilir).
@@ -9246,7 +9461,7 @@ fn normalize_exts(text: &str) -> String {
     out.join(";")
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(target_os = "linux")))]
 mod wt_choice_tests {
     use super::{Settings, WT_ARGUMENTS_EXAMPLE, WtChoice, wt_arguments_answer};
     use rf_win::wt_profiles::Profile;
@@ -10578,7 +10793,10 @@ fn pick_into(window: &mut Window, cx: &mut App, title: &str, target: PickTarget)
     let title = title.to_string();
     let (tx, rx) = futures::channel::oneshot::channel::<Option<std::path::PathBuf>>();
     let images = [(t!("Resimler"), crate::background_picture::FILTER)];
+    #[cfg(not(target_os = "linux"))]
     let exe = [(t!("Programlar"), "*.exe;*.cmd;*.bat")];
+    #[cfg(target_os = "linux")]
+    let exe = [(t!("Tüm dosyalar"), "*")];
     let toml = [(t!("Ayar dosyası"), "*.toml")];
     // (an import takes both kinds; an export offers the one with the themes when there are themes: issue 4434)
     let import = [(t!("Ayar dosyası"), "*.toml;*.zip")];
@@ -10818,7 +11036,7 @@ fn program_key_name(key: &str) -> &'static str {
         "git_path" => t!("Git programı"),
         "ide_path" => t!("Kod düzenleyici"),
         "terminal_path" | "terminal_profile" => t!("Terminal"),
-        "terminal_arguments" => t!("Windows Terminal bağımsız değişkenleri"),
+        "terminal_arguments" => if cfg!(target_os = "linux") { t!("Terminal komutu") } else { t!("Windows Terminal bağımsız değişkenleri") },
         "quicklook_path" => t!("QuickLook program yolu"),
         "text_editor_path" => t!("Metin düzenleyici"),
         "docx_template" => t!("DOCX şablonu"),
