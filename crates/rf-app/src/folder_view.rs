@@ -1546,6 +1546,24 @@ fn is_previews_key(key: &str, keys: &[String], typing: bool) -> bool {
     !typing && keys.iter().any(|k| k == key)
 }
 
+/// A pane's own filter strip is there when it was opened, and as long as something of it still filters the pane: files would be missing
+/// with nothing to say why (a pane that was filtered before it had a strip of its own).
+fn filter_row_shown(opened: bool, has_text: bool, has_choices: bool) -> bool {
+    opened || has_text || has_choices
+}
+
+#[cfg(test)]
+mod filter_row_tests {
+    use super::filter_row_shown;
+
+    #[test]
+    fn a_filtered_pane_always_shows_its_strip() {
+        assert!(!filter_row_shown(false, false, false));
+        assert!(filter_row_shown(true, false, false), "opened, with nothing typed yet");
+        assert!(filter_row_shown(false, true, false) && filter_row_shown(false, false, true));
+    }
+}
+
 #[cfg(test)]
 mod preview_key_tests {
     #[test]
@@ -2455,6 +2473,9 @@ pub struct FolderView {
     /// `filter.query` was typed into the filter strip, not the search box: the two share it, and a tab brought back to the front
     /// gives it back to the one that wrote it (it went to the search box, whose closing then emptied the filter).
     pub(crate) query_by_filter: bool,
+    /// The filter strip over this pane was opened (Settings → `dual_pane_own_toolbar`: each pane of a split tab has its own; the one
+    /// shared strip is the window's). See [`Self::filter_row_shown`].
+    pub(crate) filter_row: bool,
     /// The search box's text as it was typed (`filter.query` has "kind:video" as the list of that kind's extensions).
     typed_query: String,
     /// What the filter strip is set to for this tab (`filter.picks` is what the list makes of it).
@@ -3074,6 +3095,7 @@ impl FolderView {
             pending_rename: false,
             picking: false,
             query_by_filter: false,
+            filter_row: false,
             typed_query: String::new(),
             choices: Default::default(),
             picks_made_for: None,
@@ -7090,6 +7112,33 @@ impl FolderView {
     pub(crate) fn set_filter_query(&mut self, q: String, cx: &mut Context<Self>) {
         self.set_query(q, cx);
         self.query_by_filter = true;
+    }
+
+    /// Whether something is chosen in the filter strip beside its name box.
+    pub(crate) fn has_choices(&self) -> bool {
+        self.choices != Default::default()
+    }
+
+    /// Takes back what was chosen in the filter strip.
+    pub(crate) fn clear_choices(&mut self, cx: &mut Context<Self>) {
+        self.choices = Default::default();
+        self.picks_made_for = None;
+        self.set_picks(Default::default(), cx);
+    }
+
+    /// Whether this pane's own filter strip is there: opened, or the pane is still filtered by it.
+    pub(crate) fn filter_row_shown(&self) -> bool {
+        filter_row_shown(self.filter_row, self.query_by_filter && !self.filter.query.is_empty(), self.has_choices())
+    }
+
+    /// Closes this pane's own filter strip: the pane shows all its files again (the search box's text is not the strip's to clear).
+    pub(crate) fn close_filter_row(&mut self, cx: &mut Context<Self>) {
+        self.filter_row = false;
+        if self.query_by_filter {
+            self.set_query(String::new(), cx);
+        }
+        self.clear_choices(cx);
+        cx.notify();
     }
 
     pub(crate) fn set_picks(&mut self, picks: rf_core::entry::Picks, cx: &mut Context<Self>) {

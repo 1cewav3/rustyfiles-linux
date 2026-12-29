@@ -3660,6 +3660,19 @@ fn general(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
             |s, v| s.dual_pane_own_address = v,
         ),
     ));
+    v.push(card(
+        p,
+        L::Columns2,
+        t!("Çift bölmede araç çubuğu"),
+        Some(t!("Yeni, Kes, Kopyala, Yapıştır ve öbür düğmeler: iki bölme için tek bir ortak çubuk ya da her bölmenin üstünde yalnızca o bölmede çalışan kendi çubuğu.")),
+        dropdown(
+            "dual-toolbar",
+            p,
+            s.dual_pane_own_toolbar,
+            vec![(false, t!("İki bölme için ortak").into()), (true, t!("Her bölmenin kendi çubuğu").into())],
+            |s, v| s.dual_pane_own_toolbar = v,
+        ),
+    ));
     // The own address bar of each pane stands where these two draw their line: with it on they do nothing, and say so.
     let own_bar = |row: AnyElement| {
         if s.dual_pane_own_address {
