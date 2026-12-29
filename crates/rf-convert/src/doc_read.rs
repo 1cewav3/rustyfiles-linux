@@ -1175,7 +1175,20 @@ fn html_table(table: &El, style: &Style, cx: &mut HtmlCx) -> Option<Block> {
                         rows_of(c, out, in_head, head_rows);
                         *head_rows += out.len() - before;
                     }
-                    "tbody" | "tfoot" => rows_of(c, out, in_head, head_rows),
+                    // (and what a page wraps around rows: a `<form>`, a `<div>`; a browser shows the rows all the same)
+                    name if name != "table" && !SKIP.contains(&name) => rows_of(c, out, in_head, head_rows),
+                    _ => {}
+                }
+            }
+        }
+    }
+    // the cells of a row, those inside such a wrapper too
+    fn cells_of<'a>(el: &'a El, out: &mut Vec<&'a El>) {
+        for k in &el.kids {
+            if let Node::El(c) = k {
+                match c.name.as_str() {
+                    "td" | "th" => out.push(c),
+                    name if name != "table" && !SKIP.contains(&name) => cells_of(c, out),
                     _ => {}
                 }
             }
@@ -1191,27 +1204,25 @@ fn html_table(table: &El, style: &Style, cx: &mut HtmlCx) -> Option<Block> {
     for (i, tr) in rows_el.iter().enumerate() {
         let mut cells = Vec::new();
         let mut all_th = true;
-        for k in &tr.kids {
-            if let Node::El(c) = k {
-                if c.name == "td" || c.name == "th" {
-                    all_th &= c.name == "th";
-                    if c.attr("colspan").is_some_and(|v| v.trim() != "1") || c.attr("rowspan").is_some_and(|v| v.trim() != "1") {
-                        cx.lost.other("merged table cells are shown as single cells");
-                    }
-                    let mut inner = Vec::new();
-                    html_blocks(&c.kids, &mut inner, style, false, cx);
-                    // (the cells after a merged one stay in their column, in its row and in those it reaches down into)
-                    skip_covered(&mut covered, &mut cells, &mut room);
-                    let span = |name: &str| c.attr(name).and_then(|v| v.trim().parse::<usize>().ok()).unwrap_or(1).clamp(1, 1000);
-                    let (wide, down) = (span("colspan").min(room + 1), span("rowspan"));
-                    room -= wide - 1;
-                    let col = cells.len();
-                    cells.push(tidy_spans(flatten(inner)));
-                    cells.resize(col + wide, Vec::new());
-                    covered.resize(covered.len().max(col + wide), 0);
-                    covered[col..col + wide].fill(down - 1);
-                }
+        let mut cells_el = Vec::new();
+        cells_of(tr, &mut cells_el);
+        for c in cells_el {
+            all_th &= c.name == "th";
+            if c.attr("colspan").is_some_and(|v| v.trim() != "1") || c.attr("rowspan").is_some_and(|v| v.trim() != "1") {
+                cx.lost.other("merged table cells are shown as single cells");
             }
+            let mut inner = Vec::new();
+            html_blocks(&c.kids, &mut inner, style, false, cx);
+            // (the cells after a merged one stay in their column, in its row and in those it reaches down into)
+            skip_covered(&mut covered, &mut cells, &mut room);
+            let span = |name: &str| c.attr(name).and_then(|v| v.trim().parse::<usize>().ok()).unwrap_or(1).clamp(1, 1000);
+            let (wide, down) = (span("colspan").min(room + 1), span("rowspan"));
+            room -= wide - 1;
+            let col = cells.len();
+            cells.push(tidy_spans(flatten(inner)));
+            cells.resize(col + wide, Vec::new());
+            covered.resize(covered.len().max(col + wide), 0);
+            covered[col..col + wide].fill(down - 1);
         }
         if i == 0 {
             first_all_th = all_th && !cells.is_empty();
@@ -2278,6 +2289,15 @@ mod tests {
         assert!(matches!(&d.blocks[4], Block::Code(c) if c == "x  y\n z"));
         assert!(matches!(&d.blocks[5], Block::Table { rows, header: true } if rows.len() == 2));
         assert_eq!(d.blocks.len(), 6, "no script text");
+    }
+
+    /// Old pages put a form around a table's rows or a row's cells: a browser shows them all the same.
+    #[test]
+    fn table_rows_and_cells_inside_a_form_or_a_div_are_kept() {
+        let d = html("<table><thead><tr><th>Item<th>Price</tr></thead><form action=x><tr><td>Milk<td>2</tr></form><tbody><div class=row><tr><td>Bread<td>3</tr></div></tbody><tr><form><td>Eggs</td><td>4</td></form></tr><template><tr><td>model<td>0</tr></template></table>", None);
+        let [Block::Table { rows, header: true }] = &d.blocks[..] else { panic!("{:?}", d.blocks) };
+        let text: Vec<Vec<String>> = rows.iter().map(|r| r.iter().map(|c| spans_text(c)).collect()).collect();
+        assert_eq!(text, [["Item", "Price"], ["Milk", "2"], ["Bread", "3"], ["Eggs", "4"]]);
     }
 
     #[test]
