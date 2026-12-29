@@ -2538,15 +2538,26 @@ fn look_pair(selection: &[(PathBuf, bool)], inside_archive: impl Fn(&Path) -> bo
     }
 }
 
-/// Two files selected in one pane, for the preview pane to offer their diff (issue 1915): the pair Space gives DirectLook
-/// (`look_pair`), the upper one first. A selection of more or fewer, a folder, or an item inside an archive gives none.
-fn two_selected_files(tab: &FolderView) -> Option<(PathBuf, PathBuf)> {
-    let mut sel = tab.selected.iter().copied();
+/// Two visible files selected in display order (the upper one first), for DirectLook compare and the preview pane.
+pub(crate) fn two_selected_files_in(
+    visible: &[u32],
+    selected: &std::collections::HashSet<u32>,
+    entries: &[rf_core::Entry],
+    path_of: impl Fn(u32) -> Option<PathBuf>,
+    inside_archive: impl Fn(&Path) -> bool,
+) -> Option<(PathBuf, PathBuf)> {
+    let mut sel = selected.iter().copied();
     let (Some(a), Some(b), None) = (sel.next(), sel.next(), sel.next()) else { return None };
     // (the pane asks at every frame: the list is walked with plain compares and left at the second one)
     let shown: Vec<(PathBuf, bool)> =
-        tab.visible.iter().copied().filter(|&ei| ei == a || ei == b).take(2).filter_map(|ei| Some((tab.path_of(ei)?, tab.entries.get(ei as usize)?.is_dir()))).collect();
-    look_pair(&shown, |p| crate::archive_view::split_inside(p).is_some())
+        visible.iter().copied().filter(|&ei| ei == a || ei == b).take(2).filter_map(|ei| Some((path_of(ei)?, entries.get(ei as usize)?.is_dir()))).collect();
+    look_pair(&shown, inside_archive)
+}
+
+/// Two files selected in one pane, for the preview pane to offer their diff (issue 1915): the pair Space gives DirectLook
+/// (`look_pair`), the upper one first. A selection of more or fewer, a folder, or an item inside an archive gives none.
+fn two_selected_files(tab: &FolderView) -> Option<(PathBuf, PathBuf)> {
+    two_selected_files_in(&tab.visible, &tab.selected, &tab.entries, |ei| tab.path_of(ei), |p| crate::archive_view::split_inside(p).is_some())
 }
 
 /// The one file selected in a pane (folders and other selections give none).
@@ -6130,29 +6141,31 @@ impl Workspace {
             return;
         }
         let open = crate::folder_view::QUICK_LOOK_OPEN.load(Ordering::Relaxed);
-        // two files selected: DirectLook shows them side by side
-        if !open {
-            let tab = self.active_tab().read(cx);
-            // (the upper one on the left; a selection of thousands is not walked for this)
-            let two = if tab.selected.len() == 2 { tab.selection_shown_with_kind() } else { Vec::new() };
-            if let Some((left, right)) = look_pair(&two, |p| crate::archive_view::split_inside(p).is_some()) {
-                // the item under the cursor is one of the two: moving off it shows that next item alone, as before
-                *LOOK_FOLLOWED.lock().unwrap() = tab.preview_target().map(|(p, _)| p);
-                crate::look::ipc::send(crate::look::ipc::Msg::Compare(left, right), true);
+        // two files selected: DirectLook shows them side by side (or closes/raises an open preview, issue 4764)
+        let tab = self.active_tab().read(cx);
+        // (the upper one on the left; a selection of thousands is not walked for this)
+        let two = if tab.selected.len() == 2 { tab.selection_shown_with_kind() } else { Vec::new() };
+        if let Some((left, right)) = look_pair(&two, |p| crate::archive_view::split_inside(p).is_some()) {
+            // the item under the cursor is one of the two: moving off it shows that next item alone, as before
+            *LOOK_FOLLOWED.lock().unwrap() = tab.preview_target().map(|(p, _)| p);
+            crate::look::ipc::send(crate::look::ipc::Msg::Compare(left, right), true);
+            if !open {
                 crate::folder_view::QUICK_LOOK_OPEN.store(true, Ordering::Relaxed);
-                cx.notify();
-                return;
             }
-            // panes compared (Shift+F2) and the item under the cursor marked as not the same: it is shown beside the other pane's
-            // file of the same name (issue 1912). Only when nothing else is selected: a selection of the user's own goes first.
-            let alone = tab.selected.len() <= 1 && tab.selected.iter().all(|ei| tab.cursor_entry() == Some(*ei));
-            if let Some((left, right)) = alone.then(|| tab.compare_pair_at_cursor(cx)).flatten() {
-                *LOOK_FOLLOWED.lock().unwrap() = tab.preview_target().map(|(p, _)| p);
-                crate::look::ipc::send(crate::look::ipc::Msg::Compare(left, right), true);
+            cx.notify();
+            return;
+        }
+        // panes compared (Shift+F2) and the item under the cursor marked as not the same: it is shown beside the other pane's
+        // file of the same name (issue 1912). Only when nothing else is selected: a selection of the user's own goes first.
+        let alone = tab.selected.len() <= 1 && tab.selected.iter().all(|ei| tab.cursor_entry() == Some(*ei));
+        if let Some((left, right)) = alone.then(|| tab.compare_pair_at_cursor(cx)).flatten() {
+            *LOOK_FOLLOWED.lock().unwrap() = tab.preview_target().map(|(p, _)| p);
+            crate::look::ipc::send(crate::look::ipc::Msg::Compare(left, right), true);
+            if !open {
                 crate::folder_view::QUICK_LOOK_OPEN.store(true, Ordering::Relaxed);
-                cx.notify();
-                return;
             }
+            cx.notify();
+            return;
         }
         let target = self.active_tab().read(cx).preview_target().map(|(p, e)| (p, e.size));
         match (open, target) {
