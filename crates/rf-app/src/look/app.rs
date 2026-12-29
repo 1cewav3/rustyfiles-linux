@@ -186,8 +186,7 @@ fn handle(msg: Msg, cx: &mut App) {
         }
         Msg::Compare(a, b) => {
             // (the type filter is not asked: two files were chosen to be compared, whatever they are)
-            super::system::app_source(cx);
-            LookManager::compare(a, b, cx);
+            LookManager::toggle_compare(a, b, cx);
         }
         Msg::Close => LookManager::close(cx),
         Msg::AfterDelete(Some(p)) if super::system::allowed(&p, cx) => LookManager::show_after_delete(p, cx),
