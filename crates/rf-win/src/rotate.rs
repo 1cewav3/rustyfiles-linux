@@ -32,7 +32,7 @@ use windows::Win32::UI::Shell::PropertiesSystem::{GPS_READWRITE, IPropertyStore,
 use windows::core::{Interface, PCWSTR, PWSTR};
 
 use crate::shell::ensure_com;
-use crate::wide::wide;
+use crate::wide::{long_path, wide};
 
 /// Formats we can rotate. Windows reads WebP and icons but has no encoder for either, so a turned one could not be written back.
 pub fn can_rotate(p: &Path) -> bool {
@@ -372,7 +372,7 @@ fn png_with_parts(old: &[u8], new: &[u8]) -> anyhow::Result<Vec<u8>> {
 
 /// Width and height of the picture at `path`, as Windows reads it.
 fn size_on_disk(path: &Path) -> anyhow::Result<(u32, u32)> {
-    let name = wide(path);
+    let name = long_path(path);
     let (mut w, mut h) = (0, 0);
     unsafe {
         let f: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
@@ -393,7 +393,8 @@ fn rotate_pixels(path: &Path, clockwise: bool) -> anyhow::Result<()> {
     let res = (|| -> anyhow::Result<(Vec<u8>, Option<u16>, (u32, u32))> {
         unsafe {
             let f: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
-            let src = wide(path);
+            // (the `\\?\` form here and below: past 260 characters a plain path is not found, and the temporary name is longer still)
+            let src = long_path(path);
             let dec = f.CreateDecoderFromFilename(PCWSTR(src.as_ptr()), None, GENERIC_READ, WICDecodeMetadataCacheOnLoad)?;
             anyhow::ensure!(dec.GetFrameCount()? == 1, several_pictures());
             let container = dec.GetContainerFormat()?;
@@ -422,7 +423,7 @@ fn rotate_pixels(path: &Path, clockwise: bool) -> anyhow::Result<()> {
             let _ = frame.GetResolution(&mut dx, &mut dy);
 
             let stream = f.CreateStream()?;
-            let tw = wide(&tmp);
+            let tw = long_path(&tmp);
             stream.InitializeFromFilename(PCWSTR(tw.as_ptr()), GENERIC_WRITE.0)?;
             let enc = f.CreateEncoder(&container, std::ptr::null())?;
             enc.Initialize(&stream, WICBitmapEncoderNoCache)?;
@@ -498,7 +499,7 @@ fn rotate_pixels(path: &Path, clockwise: bool) -> anyhow::Result<()> {
         return Err(e);
     }
     // everything was released above: swap the finished file in (keeps attributes / ACLs)
-    let (pw, tw) = (wide(path), wide(&tmp));
+    let (pw, tw) = (long_path(path), long_path(&tmp));
     let r = unsafe { ReplaceFileW(PCWSTR(pw.as_ptr()), PCWSTR(tw.as_ptr()), PCWSTR::null(), REPLACEFILE_IGNORE_MERGE_ERRORS, None, None) };
     if let Err(e) = r {
         let _ = std::fs::remove_file(&tmp);
@@ -926,5 +927,24 @@ mod tests {
         assert_eq!((ow, oh), (2, 3));
         assert!(!dir.join("t.bmp.rf-rotate.tmp").exists());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The picture's own path past 260 characters, and one short of it whose temporary file is past it.
+    #[test]
+    fn pictures_past_260_characters_are_turned() {
+        let base = std::env::temp_dir().join(format!("rf-rotate-long-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let folder = base.join("a".repeat(120));
+        let deep = folder.join("b".repeat(120));
+        std::fs::create_dir_all(&deep).unwrap();
+        let short_of_it = folder.join(format!("{}.png", "c".repeat(250 - folder.as_os_str().len())));
+        let mut turned = Vec::new();
+        for p in [deep.join("t.png"), deep.join("t.tif"), short_of_it] {
+            image::RgbImage::new(3, 2).save(&p).unwrap();
+            let done = rotate(&p, true).map_err(|e| format!("{e:#}"));
+            turned.push((done, image::image_dimensions(&p).ok()));
+        }
+        let _ = std::fs::remove_dir_all(&base);
+        assert_eq!(turned, [(Ok(()), Some((2, 3))), (Ok(()), Some((2, 3))), (Ok(()), Some((2, 3)))]);
     }
 }
