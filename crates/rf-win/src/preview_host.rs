@@ -1248,6 +1248,42 @@ unsafe fn create_handler(clsid: &GUID) -> Option<IPreviewHandler> {
 }
 
 fn load(hwnd: HWND, path: &Path, rect: RECT, colors: &Colors) -> Option<IPreviewHandler> {
+    // (a handler that does not show the copy gets the file itself, as every other kind does)
+    if let Some(copy) = pdf_in_memory(path)
+        && let Some(ph) = load_from(hwnd, path, Some(&copy), rect, colors)
+    {
+        return Some(ph);
+    }
+    load_from(hwnd, path, None, rect, colors)
+}
+
+/// The largest PDF that is shown from a copy in memory.
+const PDF_COPY_MAX: u64 = 64 << 20;
+
+/// A PDF's bytes as a stream of their own, so that the file is not open while it is shown. `None` for other kinds, larger files and
+/// files that cannot be read.
+///
+/// WHY (issue 2631): the handler keeps its stream for as long as the preview stands. The stream on the file lets other programs read
+/// and write it, but not remove or replace it (`SHCreateStreamOnFileEx` has no way to share that), and that is how Illustrator saves
+/// and Nextcloud brings a new version: both were refused while the file was only selected.
+fn pdf_in_memory(path: &Path) -> Option<windows::Win32::System::Com::IStream> {
+    use std::io::Read;
+    use std::os::windows::fs::OpenOptionsExt;
+    if !path.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf")) {
+        return None;
+    }
+    // 7: shared for reading, writing and removing, for the moment it is read
+    let file = std::fs::OpenOptions::new().read(true).share_mode(7).open(path).ok()?;
+    let size = file.metadata().ok()?.len();
+    if size == 0 || size > PDF_COPY_MAX {
+        return None;
+    }
+    let mut bytes = Vec::with_capacity(size as usize);
+    file.take(PDF_COPY_MAX).read_to_end(&mut bytes).ok()?;
+    unsafe { windows::Win32::UI::Shell::SHCreateMemStream(Some(&bytes)) }
+}
+
+fn load_from(hwnd: HWND, path: &Path, copy: Option<&windows::Win32::System::Com::IStream>, rect: RECT, colors: &Colors) -> Option<IPreviewHandler> {
     let clsid = handler_for(path)?;
     unsafe {
         let ph = create_handler(&clsid)?;
@@ -1258,7 +1294,10 @@ fn load(hwnd: HWND, path: &Path, rect: RECT, colors: &Colors) -> Option<IPreview
         // itself and can hold it against writes. The stream here is opened sharing read and
         // write. Another program can still save over the file while the preview shows it. A
         // handler with no stream route or one that refuses the stream keeps the path routes.
-        if let Ok(init) = ph.cast::<IInitializeWithStream>() {
+        if let Some(copy) = copy {
+            ph.cast::<IInitializeWithStream>().ok()?.Initialize(copy, STGM_READ.0).ok()?;
+            ok = true;
+        } else if let Ok(init) = ph.cast::<IInitializeWithStream>() {
             if let Ok(stream) = SHCreateStreamOnFileEx(PCWSTR(wpath.as_ptr()), (STGM_READ | STGM_SHARE_DENY_NONE).0, 0, false, None) {
                 ok = init.Initialize(&stream, STGM_READ.0).is_ok();
             }
@@ -1576,6 +1615,7 @@ mod mf_tests {
 
     #[test]
     fn pdf_preview_isolates_out_of_process_and_detaches_cleanly_across_threads() {
+        use std::os::windows::fs::OpenOptionsExt;
         use std::time::Duration;
         use windows::Win32::UI::WindowsAndMessaging::{
             CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetWindow, GetWindowThreadProcessId,
@@ -1647,6 +1687,11 @@ mod mf_tests {
             assert_ne!(host, 0);
             let actual_owner = unsafe { GetWindow(HWND(host as *mut _), GW_OWNER).map(|h| h.0 as isize).unwrap_or(0) };
             assert_eq!(actual_owner, owner, "host attaches to owner once loaded");
+            // Issue 2631: while the PDF is shown another program can write it anew and can put another file in its place.
+            let newer = pdf_path.with_extension("new");
+            std::fs::write(&newer, tiny_pdf).unwrap();
+            std::fs::rename(&newer, &pdf_path).expect("the shown PDF can be replaced");
+            std::fs::OpenOptions::new().write(true).truncate(true).share_mode(0).open(&pdf_path).expect("nothing holds the shown PDF");
             // Edge's surrogated PDF handler must run its child HWND out-of-process in prevhost.exe
             if clsid == edge_pdf_clsid
                 && let Some(pid) = child_pid
