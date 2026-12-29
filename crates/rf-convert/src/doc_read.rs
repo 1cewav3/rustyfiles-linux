@@ -1284,6 +1284,8 @@ pub fn docx(bytes: &[u8]) -> anyhow::Result<Document> {
         if let Ok(d) = xml(&s) {
             // style id → (the style it is based on, its own outline level: 9 is body text)
             let mut bases: HashMap<String, (String, Option<u8>)> = HashMap::new();
+            // style id → the list and the level its own paragraph properties name
+            let mut own_nums: HashMap<String, (Option<String>, Option<u32>)> = HashMap::new();
             for st in d.descendants().filter(|n| is_el(*n, "style")) {
                 let id = attr(st, "styleId").unwrap_or("");
                 let name = st.children().find(|c| is_el(*c, "name")).and_then(|c| attr(c, "val")).unwrap_or("");
@@ -1292,10 +1294,25 @@ pub fn docx(bytes: &[u8]) -> anyhow::Result<Document> {
                 let level = st.children().find(|c| is_el(*c, "pPr")).and_then(|p| p.children().find(|c| is_el(*c, "outlineLvl"))).and_then(|c| attr(c, "val")).and_then(|v| v.parse().ok());
                 bases.insert(id.to_string(), (base.to_string(), level));
                 if let Some(np) = st.children().find(|c| is_el(*c, "pPr")).and_then(|p| p.children().find(|c| is_el(*c, "numPr"))) {
-                    if let Some(num) = np.children().find(|c| is_el(*c, "numId")).and_then(|c| attr(c, "val")) {
-                        let lvl = np.children().find(|c| is_el(*c, "ilvl")).and_then(|c| attr(c, "val")).and_then(|v| v.parse().ok()).unwrap_or(0);
-                        cx.style_nums.insert(id.to_string(), (num.to_string(), lvl));
+                    let num = np.children().find(|c| is_el(*c, "numId")).and_then(|c| attr(c, "val"));
+                    let lvl = np.children().find(|c| is_el(*c, "ilvl")).and_then(|c| attr(c, "val")).and_then(|v| v.parse().ok());
+                    own_nums.insert(id.to_string(), (num.map(String::from), lvl));
+                }
+            }
+            // (a style based on a list style is a list too, unless it names another numbering or 0)
+            for start in bases.keys() {
+                let (mut at, mut num, mut lvl) = (start, None, None);
+                // (a file may base two styles on each other)
+                for _ in 0..16 {
+                    if let Some((n, l)) = own_nums.get(at) {
+                        num = num.or(n.as_ref());
+                        lvl = lvl.or(*l);
                     }
+                    let Some((base, _)) = bases.get(at) else { break };
+                    at = base;
+                }
+                if let Some(num) = num {
+                    cx.style_nums.insert(start.clone(), (num.clone(), lvl.unwrap_or(0)));
                 }
             }
             // (a style of the user's own that is a heading through its base or its outline level is read under a heading's name)
@@ -2162,6 +2179,34 @@ mod tests {
         let d = docx(&z.finish().unwrap().into_inner()).unwrap();
         let text: Vec<String> = d.blocks.iter().map(|b| if let Block::Para(s) = b { spans_text(s) } else { panic!("{b:?}") }).collect();
         assert_eq!(text, ["first", "moved"]);
+    }
+
+    #[test]
+    fn a_word_style_based_on_a_list_style_is_a_list() {
+        use std::io::Write as _;
+        let w = "xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"";
+        let style = |id: &str, on: &str, num: &str| format!("<w:style w:styleId=\"{id}\"><w:name w:val=\"{id}\"/><w:basedOn w:val=\"{on}\"/><w:pPr>{num}</w:pPr></w:style>");
+        let styles = [
+            style("Step", "Normal", "<w:numPr><w:numId w:val=\"1\"/></w:numPr>"),
+            style("MyStep", "Step", ""),
+            style("SubStep", "MyStep", "<w:numPr><w:ilvl w:val=\"1\"/></w:numPr>"),
+            // (a numbering of 0 takes the list away again)
+            style("Note", "Step", "<w:numPr><w:numId w:val=\"0\"/></w:numPr>"),
+            style("A", "B", ""),
+            style("B", "A", ""),
+        ];
+        let p = |s: &str| format!("<w:p><w:pPr><w:pStyle w:val=\"{s}\"/></w:pPr><w:r><w:t>{s}</w:t></w:r></w:p>");
+        let level = |n: u32| format!("<w:lvl w:ilvl=\"{n}\"><w:numFmt w:val=\"decimal\"/></w:lvl>");
+        let mut z = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        let o = zip::write::SimpleFileOptions::default();
+        z.start_file("word/styles.xml", o).unwrap();
+        write!(z, "<w:styles {w}>{}</w:styles>", styles.concat()).unwrap();
+        z.start_file("word/numbering.xml", o).unwrap();
+        write!(z, "<w:numbering {w}><w:abstractNum w:abstractNumId=\"0\">{}{}</w:abstractNum><w:num w:numId=\"1\"><w:abstractNumId w:val=\"0\"/></w:num></w:numbering>", level(0), level(1)).unwrap();
+        z.start_file("word/document.xml", o).unwrap();
+        write!(z, "<w:document {w}><w:body>{}</w:body></w:document>", ["MyStep", "SubStep", "Note", "A"].map(p).concat()).unwrap();
+        let d = docx(&z.finish().unwrap().into_inner()).unwrap();
+        assert_eq!(crate::doc_write::markdown(&d, &mut Vec::new()), "1. MyStep\n   1. SubStep\n\nNote\n\nA\n");
     }
 
     #[test]
