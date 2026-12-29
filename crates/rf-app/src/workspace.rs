@@ -2603,9 +2603,11 @@ pub(crate) fn can_restore_win_e_session(prefs: &crate::settings::Settings) -> bo
 /// Whether a window may write the saved session (issue 7521). A window that restored the saved tabs owns them and
 /// keeps them current. A window opened at one asked place (the Recycle Bin from the desktop) never restored them,
 /// so its own tabs must not replace the saved ones: they come back on the next plain start instead. When nothing
-/// was saved there is nothing to lose, and the first window may start the session.
-fn may_save_session(restored_saved: bool, had_saved: bool) -> bool {
-    restored_saved || !had_saved
+/// was saved there is nothing to lose, and the first window may start the session. And when rustyfiles does not start with the saved
+/// tabs (`continues` is false) no window restores them, so every window keeps them current, as before: "Use the tabs open now" in
+/// Settings reads them.
+fn may_save_session(restored_saved: bool, had_saved: bool, continues: bool) -> bool {
+    restored_saved || !had_saved || !continues
 }
 
 /// Bounded cache of verified configured startup/new-tab folder paths so Win+E, startup, and
@@ -3931,7 +3933,7 @@ impl Workspace {
                 && saved.is_none()
                 && prefs.startup == crate::settings::StartupPref::Continue
                 && !prefs.session_tabs.is_empty());
-        this.may_save_session = may_save_session(restored_saved, !prefs.session_tabs.is_empty());
+        this.may_save_session = may_save_session(restored_saved, !prefs.session_tabs.is_empty(), prefs.startup == crate::settings::StartupPref::Continue);
         match (start, saved) {
             (Some(loc), _) => {
                 let select = START_SELECT.lock().unwrap().take();
@@ -17202,17 +17204,19 @@ mod launch_tests {
         // issue 7521, first case: the Recycle Bin window shows only the Recycle Bin and leaves the saved tabs
         // alone, so the next plain start, which restores them, brings the old tabs back
         let mut saved = vec![r"C:\Saved".to_string()];
-        assert!(!may_save_session(false, !saved.is_empty()));
+        assert!(!may_save_session(false, !saved.is_empty(), true));
         // (the Recycle Bin window closes without saving: `saved` is untouched)
-        assert!(may_save_session(true, !saved.is_empty()));
+        assert!(may_save_session(true, !saved.is_empty(), true));
         assert_eq!(saved, vec![r"C:\Saved".to_string()]);
         // second case: that normal start opens and closes tabs, and saves the session as before
         saved = vec![r"C:\Docs".to_string(), r"C:\Pictures".to_string()];
-        assert!(may_save_session(true, !saved.is_empty()));
+        assert!(may_save_session(true, !saved.is_empty(), true));
         assert_eq!(saved.len(), 2);
         // nothing saved yet: the first window may start the session instead of never saving at all
-        assert!(may_save_session(false, false));
-        assert!(may_save_session(true, false));
+        assert!(may_save_session(false, false, true));
+        assert!(may_save_session(true, false, true));
+        // rustyfiles starts with Home or chosen pages: nothing restores the saved tabs, and any window keeps them current
+        assert!(may_save_session(false, true, false));
     }
 
     #[test]
