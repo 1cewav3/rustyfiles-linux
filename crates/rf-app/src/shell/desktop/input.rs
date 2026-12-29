@@ -347,7 +347,7 @@ impl DesktopView {
         }
         self.band_fade = None;
         let pt = self.map.to_canvas(f32::from(ev.position.x), f32::from(ev.position.y));
-        let can_toggle_desktop = !dismissed_ui && !cleared_selection && !additive;
+        let can_toggle_desktop = !dismissed_ui && !cleared_selection && !additive && ev.click_count == 1;
         self.band = Some(Band { start: pt, cur: pt, base: self.sel.selected.clone(), additive, can_toggle_desktop, moved: false });
         cx.notify();
     }
