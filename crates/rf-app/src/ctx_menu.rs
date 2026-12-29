@@ -911,7 +911,7 @@ impl FolderView {
                         }
                     });
                 }));
-            } else if rf_win::fileactions::is_runnable(&p) && !in_archive {
+            } else if !in_archive && (rf_win::fileactions::is_runnable(&p) || rf_win::fileactions::is_program_shortcut(&p)) {
                 let run = move |_: &mut Window, _: &mut App| {
                     let p = p.clone();
                     rf_win::sta::run(move |owner| {
