@@ -2762,20 +2762,18 @@ enum SelfTest {
         }
     }
 
-    private static func renameCaret(_ root: URL) {
+    private static func renameCaret(_ root: URL, then finish: @escaping () -> Void) {
         let defaults = UserDefaults.standard
         let previous = defaults.object(forKey: "renameKeepCaret")
-        defer { defaults.set(previous, forKey: "renameKeepCaret") }
         defaults.set(false, forKey: "renameKeepCaret")
         let restore = withoutGroups()
-        defer { restore() }
         let fm = FileManager.default
         try? fm.createDirectory(at: root, withIntermediateDirectories: true)
         let original = "01_Report.csv", next = "02_QA.csv"
         for file in [original, next] { fm.createFile(atPath: root.appendingPathComponent(file).path, contents: Data(file.utf8)) }
         let (list, window) = dropList(root, .details)
-        defer { window.orderOut(nil) }
-        guard let folder = list.folder else { check(false, "test folder"); return }
+        func end() { window.orderOut(nil); restore(); defaults.set(previous, forKey: "renameKeepCaret"); finish() }
+        guard let folder = list.folder else { check(false, "test folder"); return end() }
         list.sortKey = .name
         list.ascending = true
         list.show(folder, at: root, selecting: [original])
@@ -2817,14 +2815,23 @@ enum SelfTest {
         (window.firstResponder as? NSTextView)?.insertText("99", replacementRange: NSRange(location: NSNotFound, length: 0))
         check(caret(2), "caret after typing")
         arrow(true)
-        pump(until: { list.isRenaming && list.selectedNames == [next] }, seconds: 3)
-        check(caret(2) && list.selectedNames == [next] && fm.fileExists(atPath: root.appendingPathComponent("99_Report.csv").path),
-              "renaming and re-sorting keeps the intended next file")
+        // (not `pump`: the rename's end comes over the main queue, which does not run again inside the block this test runs in)
+        func wait(_ tries: Int) {
+            if (list.isRenaming && list.selectedNames == [next]) || tries == 0 {
+                check(caret(2) && list.selectedNames == [next] && fm.fileExists(atPath: root.appendingPathComponent("99_Report.csv").path),
+                      "renaming and re-sorting keeps the intended next file")
+                return end()
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { MainActor.assumeIsolated { wait(tries - 1) } }
+        }
+        wait(60)
     }
 
     /// The rows change while a name is being edited: the file now in that row got the name.
     private static func renameTarget(_ root: URL, then done: @escaping () -> Void) {
-        renameCaret(root.appendingPathComponent("rename-caret"))
+        renameCaret(root.appendingPathComponent("rename-caret")) { renameTargetRest(root, then: done) }
+    }
+    private static func renameTargetRest(_ root: URL, then done: @escaping () -> Void) {
         let dir = root.appendingPathComponent("rename-target"), fm = FileManager.default, grouped = withoutGroups()
         func names() -> [String] { ((try? fm.contentsOfDirectory(atPath: dir.path)) ?? []).sorted() }
         /// `files`, with "mine.md" typed as the new name of `file` and not yet confirmed.
