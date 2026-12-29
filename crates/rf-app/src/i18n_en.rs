@@ -4710,6 +4710,10 @@ pub const EN: &[(&str, &str)] = &[
     ("Kapalıyken pencerede yalnızca başladığı sekme olur.", "When off, the window has only the tab it starts in."),
     ("Aç / Kaydet penceresi açık rustyfiles klasöründe başlasın", "Start Open / Save dialogs in the active rustyfiles folder"),
     ("Açıkken pencere, son etkin rustyfiles sekmesinin klasöründe açılır; program için sabitlenmiş bir klasör varsa o öne geçer. Kaydet pencerelerindeki dosya adı korunur.", "When on, dialogs open in the last active rustyfiles tab's folder unless a folder is pinned for the app. Pre-filled file names in Save dialogs are preserved."),
+    // The interface's icon set
+    ("Arayüz simgeleri", "Interface icons"),
+    ("Düğmelerde, menülerde ve ayarlarda kullanılan çizimler. Dosya ve klasör simgeleri değişmez.", "The drawings used in buttons, menus and Settings. File and folder icons stay as they are."),
+    ("Lucide (varsayılan)", "Lucide (default)"),
     // The steps under the switch for Windows' own Open / Save windows, shown when asked for
     ("rustyfiles'ta, ihtiyacınız olan klasörü açın.", "Open the folder you need in rustyfiles."),
     ("Başka bir programda, örneğin Not Defteri'nde, Dosya › Aç ya da Farklı kaydet'i seçin.", "In another program, for example Notepad, choose File › Open or Save as."),
