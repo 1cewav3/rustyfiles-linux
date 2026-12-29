@@ -2312,7 +2312,7 @@ fn render_extra_sized(
     match x {
         Extra::Archive(list, total) | Extra::Folder(list, total) => {
             let title = if matches!(x, Extra::Folder(..)) { t!("Klasör içeriği") } else { t!("Arşiv içeriği") };
-            // (only a folder's list is the file list's own folder: an archive's items have no row there to select)
+            // (an archive's items are not files on the disk: only a folder's rows open)
             let following = matches!(x, Extra::Folder(..));
             let rows = list.iter().enumerate().map(|(i, (name, dir, size))| {
                 let folder = folder.clone();

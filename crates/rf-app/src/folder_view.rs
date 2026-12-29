@@ -11582,6 +11582,14 @@ impl FolderView {
             self.navigate(Location::Path(path), cx);
             return;
         }
+        // (an Open/Save window hands files to its program and starts none: its list goes to the file's folder, with the file selected)
+        if self.picking {
+            if let (Some(dir), Some(name)) = (path.parent(), path.file_name()) {
+                self.set_reselect(name.to_string_lossy().into_owned());
+                self.navigate(Location::Path(dir.to_path_buf()), cx);
+            }
+            return;
+        }
         let me = cx.entity().downgrade();
         open_file_or_link(path, cx, move |loc, cx| {
             let _ = me.update(cx, |v, cx| v.navigate(loc, cx));
