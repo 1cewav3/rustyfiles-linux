@@ -394,13 +394,18 @@ pub fn set_english(on: bool) {
 #[uniffi::export]
 pub fn set_format_words(language: String, now: String, minute: String, hour: String, day: String) {
     use rf_core::format::Relative;
-    static WORDS: std::sync::OnceLock<[String; 4]> = std::sync::OnceLock::new();
-    if WORDS.set([now, minute, hour, day]).is_err() {
+    static WORDS: std::sync::OnceLock<([String; 4], String)> = std::sync::OnceLock::new();
+    if WORDS.set(([now, minute, hour, day], language.clone())).is_err() {
         return;
     }
-    // (one template for each unit is all the app hands over, so the number changes nothing here)
-    rf_core::format::set_relative_words(|kind, _n| {
-        let w = WORDS.get().expect("set above");
+    // (one template for each unit is all the app hands over: "1 day ago" comes from rf-core, as on Windows)
+    rf_core::format::set_relative_words(|kind, n| {
+        let (w, language) = WORDS.get().expect("set above");
+        if kind == Relative::Day
+            && let Some(words) = rf_core::format::few_days_ago(language, n)
+        {
+            return words;
+        }
         match kind {
             Relative::Now => &w[0],
             Relative::Minute => &w[1],
