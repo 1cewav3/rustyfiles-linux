@@ -1701,7 +1701,7 @@ impl Engine {
         let Some(hmon) = self.wins.values().filter(|w| w.active()).find_map(|w| w.geo.map(|g| g.hmon)) else { return };
         let power = self.power;
         let tried = match wgc::access() {
-            Access::Allowed => self.gfx.as_ref().map(|gfx| unsafe { Monitor::open_session(&gfx.r.g, hmon, power) }),
+            Access::Allowed => self.gfx.as_ref().map(|gfx| unsafe { Monitor::open_session(&gfx.r.g, hmon, power, &self.excl) }),
             other => Some(Err(other.why_not().unwrap_or("not allowed").to_string())),
         };
         match tried {
@@ -1820,7 +1820,7 @@ impl Engine {
         let access = wgc::access();
         // a system that says no is a decision, a session that fails with the permission there is a failure that may pass
         let failure = matches!(access, Access::Allowed);
-        match wgc::pick_backend(access, || unsafe { Monitor::open_session(&gfx.r.g, hmon, power) }) {
+        match wgc::pick_backend(access, || unsafe { Monitor::open_session(&gfx.r.g, hmon, power, &self.excl) }) {
             Ok(m) => {
                 self.mons.insert(hmon, m);
                 self.session_worked = true;
@@ -1937,7 +1937,7 @@ impl Engine {
     fn open_monitor(&mut self, hmon: isize) {
         if self.mode == CaptureMode::Session {
             let power = self.power;
-            let opened = self.gfx.as_ref().map(|gfx| unsafe { Monitor::open_session(&gfx.r.g, hmon, power) });
+            let opened = self.gfx.as_ref().map(|gfx| unsafe { Monitor::open_session(&gfx.r.g, hmon, power, &self.excl) });
             match opened {
                 Some(Ok(m)) => {
                     self.mons.insert(hmon, m);
