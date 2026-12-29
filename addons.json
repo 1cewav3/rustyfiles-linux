@@ -1036,6 +1036,36 @@
         "https://raw.githubusercontent.com/leonsivanaDev/kinoplay/v0.1.1/docs/screenshots/home.png",
         "https://raw.githubusercontent.com/leonsivanaDev/kinoplay/v0.1.1/docs/screenshots/miniplayer.png"
       ]
+    },
+    {
+      "id": "perchwalls",
+      "name": "PerchWalls",
+      "version": "0.1.0",
+      "license": "MIT",
+      "by": "community",
+      "author": "lenase0077",
+      "experimental": true,
+      "source": "https://github.com/lenase0077/perchwalls",
+      "icon": "https://raw.githubusercontent.com/lenase0077/perchwalls/v0.1.0/assets/icon-256.png",
+      "files": {
+        "x64": {
+          "url": "https://github.com/lenase0077/perchwalls/releases/download/v0.1.0/perchwalls-0.1.0-x64.zip",
+          "sha256": "7ede67f75399323209447608d45540020d28d286da8bb91e7756c4556ad5d30d",
+          "size": 386937
+        },
+        "arm64": {
+          "url": "https://github.com/lenase0077/perchwalls/releases/download/v0.1.0/perchwalls-0.1.0-arm64.zip",
+          "sha256": "d3f5fcfc09b0403d381dddae6fc062cb30bbc902ef4ccd97c688fc4db39694c7",
+          "size": 372595
+        }
+      },
+      "uninstall": "--uninstall",
+      "summary": "Daily wallpaper picker with 9 sections, one-click backup and automatic accent colors (adapted from PixelPerch)",
+      "description": "PerchWalls brings PixelPerch's Wallpapers module (MIT, by Rover1218) to rustyfiles as a lightweight native add-on (~0.8 MB). Browse 9 daily-rotating sections (Calm, Anime, Ghibli, Nature, Space, City, Minimal, Today, Photos), crop images automatically to your largest monitor, keep a backup of your original wallpaper (\"Your wallpaper\") for one-click restore, and optionally turn on Daily auto-change. Follows rustyfiles' look.json (theme, colors, accent, font, text size, language: English and Spanish) and uses rf-glass for HyperGlass with automatic Mica/Acrylic/Solid fallback. Network requests only go to bing.com, wallhaven.cc (SFW only), and picsum.photos when browsing or refreshing.",
+      "usage": "Install it, then click Open. Pick a section, click any wallpaper to apply it, click \"Your wallpaper\" to restore your original one, or toggle Daily on the active section. Press F5 or R to refresh and Esc to close. Settings and cache are stored in %APPDATA%\\PerchWalls; no Run keys or shell hooks are registered, and --uninstall exits cleanly.",
+      "screenshots": [
+        "https://raw.githubusercontent.com/lenase0077/perchwalls/v0.1.0/assets/screenshot.png"
+      ]
     }
   ]
 }
