@@ -1969,8 +1969,8 @@ fn odt_blocks(parent: roxmltree::Node<'_, '_>, out: &mut Vec<Block>, list_style:
             "table" => {
                 let mut rows = Vec::new();
                 for tr in n.descendants().filter(|c| is_el(*c, "table-row")) {
-                    // (rows of a table inside a cell are read with that cell, not twice)
-                    if tr.ancestors().filter(|a| is_el(*a, "table")).count() > 1 {
+                    // (rows of a table inside a cell are read with that cell, not twice: a row belongs to its nearest table)
+                    if tr.ancestors().find(|a| is_el(*a, "table")) != Some(n) {
                         continue;
                     }
                     let mut cells = Vec::new();
@@ -2109,6 +2109,24 @@ mod tests {
         let Block::Table { rows, .. } = &d.blocks[0] else { panic!("{:?}", d.blocks) };
         let text: Vec<Vec<String>> = rows.iter().map(|r| r.iter().map(|c| spans_text(c)).collect()).collect();
         assert_eq!(text, [["Name", "Ada"], ["City", "Rome"]]);
+    }
+
+    #[test]
+    fn a_table_inside_a_cell_of_an_odt_table_keeps_its_words() {
+        use std::io::Write as _;
+        let mut z = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        z.start_file("content.xml", zip::write::SimpleFileOptions::default()).unwrap();
+        let cell = |x: &str| format!("<table:table-cell>{x}</table:table-cell>");
+        let table = |cells: String| format!("<table:table><table:table-row>{cells}</table:table-row></table:table>");
+        let inner = table(cell("<text:p>Monday</text:p>") + &cell("<text:p>nine to five</text:p>"));
+        let outer = table(cell("<text:p>Hours</text:p>") + &cell(&inner));
+        let ns = "urn:oasis:names:tc:opendocument:xmlns";
+        write!(z, "<office:document-content xmlns:office=\"{ns}:office:1.0\" xmlns:table=\"{ns}:table:1.0\" xmlns:text=\"{ns}:text:1.0\"><office:body><office:text>{outer}</office:text></office:body></office:document-content>").unwrap();
+        let d = odt(&z.finish().unwrap().into_inner()).unwrap();
+        let Block::Table { rows, .. } = &d.blocks[0] else { panic!("{:?}", d.blocks) };
+        assert_eq!(rows.len(), 1, "the inner table's rows are not rows of the outer one");
+        let inside = spans_text(&rows[0][1]);
+        assert!(inside.contains("Monday") && inside.contains("nine to five"), "the inner table reads {inside:?}");
     }
 
     #[test]
