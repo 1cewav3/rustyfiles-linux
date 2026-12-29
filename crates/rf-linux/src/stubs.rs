@@ -378,6 +378,7 @@ pub mod default_fm {
     pub fn forwarded_recently(_arg: &str) -> bool { false }
     pub fn note_forward(_arg: &str) {}
     pub fn other_folder_handler(_classes: &str) -> Option<OtherHandler> { None }
+    pub fn other_copy(_exe: &str, _classes: &str) -> Option<OtherHandler> { None }
     pub fn take_over_folders(exe: &str, classes: &str) -> anyhow::Result<()> { enable(exe, classes) }
     pub fn is_shell_place(_arg: &str) -> bool { false }
     pub fn open_place_in_explorer(_arg: &str) -> bool { false }
