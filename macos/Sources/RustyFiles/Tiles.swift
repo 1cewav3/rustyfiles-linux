@@ -453,7 +453,8 @@ final class TileCollectionView: NSCollectionView, NSServicesMenuRequestor {
         list?.cancelSpringLoad()
     }
     override func draggingEnded(_ sender: NSDraggingInfo) {
-        super.draggingEnded(sender)
+        // (seen on macOS 27; where NSCollectionView does not have it, calling it would end the app)
+        if NSCollectionView.instancesRespond(to: #selector(NSDraggingDestination.draggingEnded(_:))) { super.draggingEnded(sender) }
         list?.cancelSpringLoad()
     }
 
