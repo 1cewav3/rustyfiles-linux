@@ -1052,7 +1052,7 @@ fn battery_button(cx: &App, pal: Palette, k: f32) -> gpui::AnyElement {
         .child(Icon::new(icon).size(px(14. * k)).text_color(color));
     if let Some(p) = snap.percent {
         b = b.child(
-            div().text_size(px(9. * k)).line_height(px(10. * k)).font_weight(gpui::FontWeight::SEMIBOLD).text_color(color).child(SharedString::from(format!("{p}%"))),
+            div().text_size(px(9. * k)).line_height(px(10. * k)).font_weight(gpui::FontWeight::SEMIBOLD).text_color(color).child(SharedString::from(crate::i18n::pct(f32::from(p)))),
         );
     }
     b.into_any_element()

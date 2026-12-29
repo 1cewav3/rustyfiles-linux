@@ -1666,7 +1666,7 @@ pub(crate) fn opacity_slider(p: &Palette, s: &Settings, cx: &mut App) -> AnyElem
         .gap_3()
         .items_center()
         .child(slider)
-        .child(div().w(px(44.)).flex_shrink_0().text_right().text_sm().text_color(p.text_secondary).child(format!("{val}%")))
+        .child(div().w(px(44.)).flex_shrink_0().text_right().text_sm().text_color(p.text_secondary).child(crate::i18n::pct(f32::from(val))))
         .child(button("dock-opacity-reset", p, t!("Sıfırla"), |_, cx| {
             if cx.global::<Settings>().dock_opacity.is_some() {
                 settings::update(cx, |s| s.dock_opacity = None);
@@ -1955,8 +1955,8 @@ fn value_words(e: &Entry, s: &Settings) -> Option<String> {
     }
     match e.control {
         Control::Switch(get, _) => Some(if get(s) { t!("Açık") } else { t!("Kapalı") }.to_string()),
-        Control::Size(get, _) => Some(get(s).percent_text(crate::i18n::is_tr())),
-        Control::Opacity(get, _) => Some(format!("{}%", displayed_opacity_of(s, get(s)))),
+        Control::Size(get, _) => Some(get(s).percent_text()),
+        Control::Opacity(get, _) => Some(crate::i18n::pct(f32::from(displayed_opacity_of(s, get(s))))),
         Control::Magnify(get, _) => label_of(magnify_choices(), get(s)),
         Control::MaximizedBackdrop(get, _) => label_of(maximized_backdrop_choices(), get(s)),
         Control::Pick(get, _, choices) => label_of(choices(), get(s)),
@@ -2578,8 +2578,8 @@ fn inert_control(p: &Palette, s: &Settings, e: &Entry) -> AnyElement {
     let label = |text: String| inert_value(p, text);
     match e.control {
         Control::Switch(get, _) => inert_switch(e.id, p, get(s)),
-        Control::Size(get, _) => label(get(s).percent_text(crate::i18n::is_tr())),
-        Control::Opacity(get, _) => label(format!("{}%", displayed_opacity_of(s, get(s)))),
+        Control::Size(get, _) => label(get(s).percent_text()),
+        Control::Opacity(get, _) => label(crate::i18n::pct(f32::from(displayed_opacity_of(s, get(s))))),
         Control::Magnify(get, _) => label(magnify_choices().into_iter().find(|(v, _)| *v == get(s)).map(|(_, l)| l).unwrap_or_default()),
         Control::MaximizedBackdrop(get, _) => label(maximized_backdrop_choices().into_iter().find(|(v, _)| *v == get(s)).map(|(_, l)| l).unwrap_or_default()),
         Control::Pick(get, _, choices) => label(choices().into_iter().find(|(v, _)| *v == get(s)).map(|(_, l)| l).unwrap_or_else(|| get(s).to_string())),
