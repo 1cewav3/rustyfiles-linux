@@ -612,10 +612,11 @@ mod tests {
         let root = format!(r"Software\rustyfiles-test-copy-{}\Classes", std::process::id());
         let (old, me) = (r"C:\old\rustyfiles.exe", r"C:\new\rustyfiles.exe");
         assert_eq!(other_copy(me, &root), None, "nothing there");
-        let theirs = r#""E:\apps\fpilot\FPilot.exe" "%1""#;
+        // (a program that is on the disk, and not this test's own exe: see the tests above)
+        let theirs = format!(r#""{}\System32\cmd.exe" "%1""#, std::env::var("WINDIR").unwrap());
         let base = CURRENT_USER.create(&root).unwrap();
         for class in ["Directory", "Drive"] {
-            base.create(format!(r"{class}\shell\open\command")).unwrap().set_string("", theirs).unwrap();
+            base.create(format!(r"{class}\shell\open\command")).unwrap().set_string("", &theirs).unwrap();
         }
         assert_eq!(other_copy(me, &root), None, "another program is not a copy of ours");
         enable(old, &root).unwrap();
@@ -626,7 +627,7 @@ mod tests {
         assert_eq!(other_copy(me, &root), None);
         disable(&root).unwrap();
         for class in ["Directory", "Drive"] {
-            assert_eq!(verb_command(&root, &format!(r"{class}\shell\open")).as_deref(), Some(theirs));
+            assert_eq!(verb_command(&root, &format!(r"{class}\shell\open")).as_deref(), Some(theirs.as_str()));
         }
         let _ = CURRENT_USER.remove_tree(root.trim_end_matches(r"\Classes"));
     }
