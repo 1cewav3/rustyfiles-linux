@@ -3104,6 +3104,8 @@ pub const EN: &[(&str, &str)] = &[
     ("{program} klasörleri açan program olarak kayıtlı: Windows klasörleri onunla açar, rustyfiles'ın varsayılan dosya yöneticisi ayarı geçerli olmaz.", "{program} is registered as the program that opens folders: Windows opens them with it, and rustyfiles' default file manager setting has no effect."),
     ("Bu program artık bulunamıyor, bu yüzden klasörler açılmıyor olabilir (\"Uygulama bulunamadı\").", "That program can't be found anymore, so folders may not open at all (\"Application not found\")."),
     ("Yine de rustyfiles kullansın", "Use rustyfiles anyway"),
+    ("Klasörleri rustyfiles'ın başka bir kopyası açıyor", "Another copy of rustyfiles opens folders"),
+    ("Bu kopyayı kullan", "Use this copy"),
     ("Etiketi kaldır", "Remove tag"),
     ("Tüm etiketleri kaldır", "Remove all tags"),
     ("Tüm dosyalardan kaldır", "Remove from all files"),
