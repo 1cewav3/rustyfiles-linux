@@ -1116,11 +1116,6 @@ pub fn encoders_cached() -> rf_convert::Encoders {
     rf_convert::Encoders::default()
 }
 
-/// For the app's tests and probes: the options a plain click uses.
-pub fn default_options() -> VideoOptions {
-    VideoOptions::default()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
