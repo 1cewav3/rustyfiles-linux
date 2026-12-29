@@ -1856,6 +1856,10 @@ pub struct Settings {
     /// The play mark small, in the bottom-left corner of the video's picture instead of large in its middle (off). Discussion 928:
     /// the mark in the middle "obscures a significant portion of the thumbnail".
     pub video_badge_corner: bool,
+    /// The same play mark on a GIF's thumbnail, so that it is told from a still picture. Off by default.
+    pub gif_badge: bool,
+    /// The GIF's mark small, in the bottom-left corner of its picture, as `video_badge_corner`.
+    pub gif_badge_corner: bool,
     /// The icon of the app that opens a file, small in the corner of its thumbnail in the grid (discussion 1282: a PSD's thumbnail
     /// looks like a JPEG's). Off by default.
     pub thumb_app_badge: bool,
@@ -3276,6 +3280,8 @@ impl Default for Settings {
             grid_center: false,
             video_badge: true,
             video_badge_corner: false,
+            gif_badge: false,
+            gif_badge_corner: false,
             thumb_app_badge: false,
             thumb_sharp_pixels: false,
             thumb_real_size: false,
