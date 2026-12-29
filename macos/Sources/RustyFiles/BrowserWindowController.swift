@@ -405,6 +405,13 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
 
     func windowDidBecomeKey(_ notification: Notification) { list.updateCommands() }
 
+    /// The tab strip stands in the title bar area, which AppKit takes away with the toolbar in
+    /// full screen: the tabs vanished there and only the list was left (issue 6394). The menu bar
+    /// still comes and goes with the pointer, but the toolbar area stays, so the tabs stay with it.
+    func window(_ window: NSWindow, willUseFullScreenPresentationOptions proposedOptions: NSApplication.PresentationOptions) -> NSApplication.PresentationOptions {
+        proposedOptions.subtracting(.autoHideToolbar)
+    }
+
     /// Edit › Undo and Redo, ⌘Z and ⇧⌘Z, work on file operations (text being edited keeps its own).
     func windowWillReturnUndoManager(_ window: NSWindow) -> UndoManager? { FileUndo.shared.manager }
 
