@@ -1236,7 +1236,7 @@ fn tar_copy<W: Write>(
         let to = if t.is_hard_link() { e.link_name_bytes().map(|to| to.into_owned()) } else { None };
         let of = to.as_ref().and_then(|to| contents.get(&tar_key(to)).cloned());
         // (what the list does not show was not asked about: an added item takes the place of the entry of its name)
-        let listed = t.is_file() || t.is_dir() || t.is_contiguous() || t.is_gnu_sparse() || t.is_symlink();
+        let listed = t.is_file() || t.is_dir() || t.is_contiguous() || t.is_gnu_sparse() || t.is_symlink() || t.is_hard_link();
         let gone = removed(&name);
         if !record && (gone || !listed && added.contains(norm(&name).as_str())) {
             n_removed += gone as u64;
@@ -2307,12 +2307,16 @@ mod tests {
         fs::write(&new, "new").unwrap();
         add_with(&arch, &[new], "", &opts(None), &|_| crate::Taken::Replace, &mut |_| {}, &|| false).unwrap();
         assert_eq!(tar_members(&arch), ["y.txt=old", "x.txt=new"]);
-        // the list does not show the other names: a file added under one takes its place
+        // the new file takes the other name
         let arch = tar_with("a.tar", &["x=old", "y>x", "z>y"]);
         let new = arch.with_file_name("y");
         fs::write(&new, "new").unwrap();
-        add(&arch, &[new], "", &opts(None), &mut |_| {}, &|| false).unwrap();
+        add_with(&arch, &[new.clone()], "", &opts(None), &|_| crate::Taken::Replace, &mut |_| {}, &|| false).unwrap();
         assert_eq!(tar_members(&arch), ["x=old", "z>x", "y=new"]);
+        // both stay when nobody is asked, as beside any file of the list
+        let arch = tar_with("a.tar", &["x=old", "y>x"]);
+        add(&arch, &[new], "", &opts(None), &mut |_| {}, &|| false).unwrap();
+        assert_eq!(tar_members(&arch), ["x=old", "y>x", "y (2)=new"]);
     }
 
     /// However the target is written, and what was broken before is left as it was.
