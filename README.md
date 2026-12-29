@@ -20,7 +20,8 @@
   <a href="docs/readme/README.uk.md">Українська</a> ·
   <a href="docs/readme/README.id.md">Bahasa Indonesia</a> ·
   <a href="docs/readme/README.vi.md">Tiếng Việt</a> ·
-  <a href="docs/readme/README.nl.md">Nederlands</a>
+  <a href="docs/readme/README.nl.md">Nederlands</a> ·
+  <a href="docs/readme/README.uz.md">Oʻzbekcha</a>
 </p>
 
 <img alt="rustyfiles: a file manager for Windows and macOS that never freezes. Written in Rust. Drawn as a rustyfiles window on a folder of 100,000 files, opened in 105 ms" src="docs/readme/cover.png" width="100%">
