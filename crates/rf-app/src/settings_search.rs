@@ -1199,6 +1199,7 @@ mod tests {
         ("Klasörler, Win+E ve Dosya Gezgini rustyfiles'ta açılsın", Sub::WindowsExplorer),
         ("Windows kabuğu olarak rustyfiles (deneysel)", Sub::WindowsExplorer),
         ("Düzenini değiştirdiğiniz klasörler kendi düzenini korur", Sub::FilesLayout),
+        ("Bildirim alanında DirectLook simgesi", Sub::LookWindow),
     ];
 
     /// The source of the pages that draw the rows of [`DRAWN_WITH_CX`].
