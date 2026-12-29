@@ -204,7 +204,7 @@ pub fn add_with(
 ) -> Result<EditStats> {
     ensure_editable(archive)?;
     let _editing = Editing::wait(archive, cancelled)?;
-    add_waited(archive, sources, inner_dir, opts, taken_as, progress, cancelled)
+    add_waited(archive, sources, None, inner_dir, opts, taken_as, progress, cancelled)
 }
 
 /// A file in an archive, as a copy of it was taken out: its place, and what tells this version of it from another.
@@ -278,18 +278,21 @@ pub fn put_back(
     if member_among(&super::list_with(archive, opts)?, &was.path).as_ref() != Some(&*was) {
         return Err(MemberChanged.into());
     }
-    let dir = was.path.rsplit_once('/').map_or("", |(dir, _)| dir).to_string();
-    let stats = add_waited(archive, &[copy.to_path_buf()], &dir, opts, &|_| crate::Taken::Replace, progress, cancelled)?;
+    // (by the member's own name: the copy of one Windows cannot name has another)
+    let (dir, name) = was.path.rsplit_once('/').unwrap_or(("", &was.path));
+    let stats = add_waited(archive, &[copy.to_path_buf()], Some(name), dir, opts, &|_| crate::Taken::Replace, progress, cancelled)?;
     if let Some(now) = super::list_with(archive, opts).ok().and_then(|entries| member_among(&entries, &was.path)) {
         *was = now;
     }
     Ok(stats)
 }
 
-/// [`add_with`], with the archive already waited for.
+/// [`add_with`], with the archive already waited for. `name`: what a single file among `sources` is called in the archive.
+#[allow(clippy::too_many_arguments)]
 fn add_waited(
     archive: &Path,
     sources: &[PathBuf],
+    name: Option<&str>,
     inner_dir: &str,
     opts: &Options,
     taken_as: &dyn Fn(&str) -> crate::Taken,
@@ -305,6 +308,9 @@ fn add_waited(
     }
     let part = crate::part_path(archive);
     let mut items = collect(sources, &[archive.to_path_buf(), part])?;
+    if let (Some(name), [it]) = (name, &mut items[..]) {
+        it.name = name.to_string();
+    }
 
     let targets = add_targets(archive, &inner, opts)?;
     let mut taken: HashSet<String> = targets.folded.keys().cloned().collect();
@@ -1507,6 +1513,40 @@ mod tests {
         assert!(member_among(&[], "note.txt").is_none());
         let _ = fs::remove_dir_all(&out);
         let _ = fs::remove_dir_all(&out2);
+    }
+
+    /// The copy of `app 10:30.log` is `app 10_30.log` on Windows: a save of it takes the member's place and leaves its name.
+    #[test]
+    fn a_copy_with_another_name_goes_back_under_the_members_name() {
+        let out = tmp("renamed-copy");
+        let copy = out.join("app 10_30.log");
+        let listed = ["logs/app 10:30.log", "logs/b.txt"];
+        let zip = out.join("logs.zip");
+        let mut w = zip::ZipWriter::new(File::create(&zip).unwrap());
+        for name in listed {
+            w.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+            w.write_all(b"one").unwrap();
+        }
+        w.finish().unwrap();
+        let tar = out.join("logs.tar.gz");
+        let mut tb = tar::Builder::new(flate2::write::GzEncoder::new(File::create(&tar).unwrap(), flate2::Compression::new(6)));
+        for name in listed {
+            let mut h = tar::Header::new_gnu();
+            h.set_size(3);
+            h.set_mode(0o644);
+            tb.append_data(&mut h, name, &b"one"[..]).unwrap();
+        }
+        tb.into_inner().unwrap().finish().unwrap();
+        for arch in [zip, tar] {
+            let was = std::sync::Mutex::new(member(&arch, listed[0], &opts(None)).unwrap().expect("one file is there"));
+            for text in ["first save", "the second one"] {
+                fs::write(&copy, text).unwrap();
+                put_back(&arch, &copy, &was, &opts(None), &mut |_| {}, &|| false).unwrap();
+                assert_eq!(names(&arch, &opts(None)), listed, "{}", arch.display());
+                assert_eq!(member(&arch, listed[0], &opts(None)).unwrap().unwrap().size(), text.len() as u64);
+            }
+        }
+        let _ = fs::remove_dir_all(&out);
     }
 
     /// `work.zip.part` beside `work.zip` is somebody's (a browser names an unfinished download so): an edit that works and one that
