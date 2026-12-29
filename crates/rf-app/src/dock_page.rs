@@ -3072,6 +3072,25 @@ mod tests {
         }
     }
 
+    // A missing key leaves a changed control waiting for the Dock's five-second file check.
+    #[cfg(windows)]
+    #[test]
+    fn every_dock_control_can_wake_the_running_dock() {
+        use crate::dock::control::{Keys, needs_reload};
+        let mut base = Settings { dock_enabled: true, dock_apps_left: true, font: Some("Example".into()), ..Default::default() };
+        base.set_dock_backdrop_always(true);
+        let keys = Keys::of(&base);
+        let mut missed = Vec::new();
+        for e in entries() {
+            let mut s = base.clone();
+            change_once(&e, &mut s);
+            if !needs_reload(&mut Some(keys.clone()), Keys::of(&s)) {
+                missed.push(e.field);
+            }
+        }
+        assert!(missed.is_empty(), "controls that did not request a reload: {missed:?}");
+    }
+
     /// Every control written once, and the JSON of the settings before and after: exactly the entry's own field may differ. This ties
     /// a dropdown's or the city's closure to its entry, which the switches' test above cannot.
     #[test]
