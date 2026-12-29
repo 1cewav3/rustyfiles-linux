@@ -3677,6 +3677,8 @@ pub const EN: &[(&str, &str)] = &[
     ("Çift bölmede her bölmenin durum bilgisi", "Each pane's status in dual pane"),
     ("Her bölmenin altında kendi klasör ve dosya sayısı ile seçimi yazar; durum çubuğu yalnızca etkin bölmeninkini göstermez", "Each pane has its number of folders and files and its selection under it, instead of only the active pane's in the status bar"),
     ("Çift bölmede adres çubuğu", "Address bar in dual pane"),
+    ("Çift bölmede araç çubuğu", "Toolbar in dual pane"),
+    ("Yeni, Kes, Kopyala, Yapıştır ve öbür düğmeler: iki bölme için tek bir ortak çubuk ya da her bölmenin üstünde yalnızca o bölmede çalışan kendi çubuğu.", "New, Cut, Copy, Paste and the other buttons: one bar shared by the two panes, or one over each pane that works on that pane only."),
     ("İki bölme için ortak", "One for both panes"),
     ("Her bölmenin kendi çubuğu", "One on each pane"),
     ("Her bölmenin kendi adres çubuğu varken kullanılmaz.", "Not used while each pane has its own address bar."),
