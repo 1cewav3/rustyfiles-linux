@@ -375,6 +375,10 @@ pub fn decode(path: &Path, size: u32) -> anyhow::Result<Bgra> {
 
 /// [`decode`], and the whole picture's own size as it is shown.
 pub(crate) fn decode_sized(path: &Path, size: u32) -> anyhow::Result<(Bgra, (u32, u32))> {
+    decode_in(path, size, None)
+}
+
+pub(crate) fn decode_in(path: &Path, size: u32, bounds: Option<(u32, u32)>) -> anyhow::Result<(Bgra, (u32, u32))> {
     ensure_com();
     let name = wide(path);
     unsafe {
@@ -397,7 +401,12 @@ pub(crate) fn decode_sized(path: &Path, size: u32) -> anyhow::Result<(Bgra, (u32
             .unwrap_or(1);
         // fit the picture as it is shown (a turned one swaps its sides), then scale the stored one to match
         let (dw, dh) = if orientation >= 5 { (fh, fw) } else { (fw, fh) };
-        let (sw, sh) = fitted(dw, dh, size);
+        let (sw, sh) = if let Some((bw, bh)) = bounds {
+            let scale = (bw as f64 / dw as f64).min(bh as f64 / dh as f64).min(size as f64 / dw.max(dh) as f64).min(1.);
+            (((dw as f64 * scale).round() as u32).max(1), ((dh as f64 * scale).round() as u32).max(1))
+        } else {
+            fitted(dw, dh, size)
+        };
         let (tw, th) = if orientation >= 5 { (sh, sw) } else { (sw, sh) };
         let mut src: IWICBitmapSource = frame.cast()?;
         let mut profile = document_profile(&factory, &frame, path);
@@ -597,6 +606,25 @@ mod tests {
         corner_jpeg(&small, 64, 48, 0);
         let s = decode(&small, 384).unwrap();
         assert_eq!((s.width, s.height), (64, 48));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn png_previews_fit_both_sides_without_enlarging() {
+        let dir = std::env::temp_dir().join(format!("rf-pane-png-box-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("photo.png");
+        image::RgbImage::new(600, 400).save(&p).unwrap();
+        for (size, bounds, expected) in [
+            (640, (480, 522), (480, 320)),
+            (640, (480, 240), (360, 240)),
+            (640, (900, 900), (600, 400)),
+            (300, (900, 900), (300, 200)),
+        ] {
+            let (b, original) = super::decode_in(&p, size, Some(bounds)).unwrap();
+            assert_eq!(original, (600, 400));
+            assert_eq!((b.width, b.height), expected);
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 
