@@ -39,6 +39,8 @@ mod device_preview;
 mod address_cmd;
 #[cfg(target_os = "linux")]
 pub(crate) use address_cmd::network_trouble;
+#[cfg(target_os = "linux")]
+pub(crate) use address_cmd::OpenConnected;
 // folders of network shares pinned by their address (issue 6358)
 #[path = "network_pin.rs"]
 pub(crate) mod network_pin;
@@ -4622,8 +4624,8 @@ impl Workspace {
             #[cfg(target_os = "linux")]
             FolderEvent::ConnectNetwork(uri, open) => {
                 // (GVfs signs in to each share anew: the password its server accepted is tried before asking for one again)
-                let password = emitter.read(cx).share_password(uri);
-                this.connect_network_place(uri.clone(), password, open.map(|open| (emitter.downgrade(), open)), window, cx)
+                let login = emitter.read(cx).share_password(uri).map(|password| (String::new(), password));
+                this.connect_network_place(uri.clone(), login, open.map(|open| (emitter.downgrade(), open)), window, cx)
             }
             FolderEvent::ToOtherPane(kind, paths) => {
                 if let Some(other) = this.other_pane(emitter) {
