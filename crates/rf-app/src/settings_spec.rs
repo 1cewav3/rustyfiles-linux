@@ -765,6 +765,7 @@ pub(crate) const PLACEMENT: &[Place] = {
     p("quick_search_win_key", Some(HyperSearch), Child),
     p("quick_search_keys", Some(HyperSearch), Top),
     p("quick_search_file_limit", Some(HyperSearch), Top),
+    p("quick_search_typos", Some(HyperSearch), Top),
     p("web_search", Some(HyperSearch), Top),
     p("quick_search_bookmarks", Some(HyperSearch), Top),
     p("quick_search_recent", Some(HyperSearch), Top),
@@ -1686,6 +1687,7 @@ pub(crate) const LABELS: &[(&str, &str, Shown)] = &[
     ("dock_status_order", "Ağ, ses, pil ve dil simgeleri", Shown::Name),
     ("dock_status_hidden", "Ağ, ses, pil ve dil simgeleri", Shown::Name),
     ("dock_cc_hidden", "Denetim merkezinde gösterilenler", Shown::Name),
+    ("quick_search_typos", "Yanlış ya da eksik yazılan adları da bul", Shown::Switch),
 ];
 
 /// The most lines the page reset's dialog names; the rest are counted.

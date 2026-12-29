@@ -2443,6 +2443,9 @@ pub struct Settings {
     pub quick_search_bookmarks: bool,
     /// Maximum file and folder matches shown in HyperSearch (issue 1847).
     pub quick_search_file_limit: usize,
+    /// HyperSearch fills the rows its matching leaves empty with names that are nearly what was typed: a typo, letters left out
+    /// (`rf_core::loose`, discussions 2974 and 3172). Off by default.
+    pub quick_search_typos: bool,
     /// With nothing typed, HyperSearch lists what was opened lately; off: it shows nothing until something is typed (issue 41:
     /// "Add an option to show/hide recent searches").
     pub quick_search_recent: bool,
@@ -3555,6 +3558,7 @@ impl Default for Settings {
             web_search: WebSearch::Google,
             quick_search_bookmarks: true,
             quick_search_file_limit: crate::DEFAULT_FILE_RESULT_LIMIT,
+            quick_search_typos: false,
             quick_search_recent: true,
             quick_search_preview_keys: String::new(),
             quick_search_win_key: false,
