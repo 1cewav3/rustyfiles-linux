@@ -2339,6 +2339,8 @@ pub struct Settings {
     pub sidebar_tree: bool,
     /// The tree opens the branch to the open folder, marks it and scrolls it into view after every navigation.
     pub sidebar_tree_follow: bool,
+    /// Following a pinned folder reveals it under Folders instead of selecting the shortcut (issue 7670).
+    pub sidebar_tree_follow_pins: bool,
     /// The pinned folders always show, without their heading, and each has an arrow that opens its subfolders in place. Off by default.
     pub sidebar_pins_tree: bool,
     /// Text typed into the address field that names no place that exists is tried as a program (`cmd`, `wt`, `"C:\Tools\x.exe" /s`) and
@@ -3535,6 +3537,7 @@ impl Default for Settings {
             sidebar_network_drives_apart: false,
             sidebar_tree: false,
             sidebar_tree_follow: true,
+            sidebar_tree_follow_pins: false,
             sidebar_pins_tree: false,
             address_commands: true,
             address_real_names: false,
@@ -4773,6 +4776,16 @@ mod layout_direction_tests {
         assert!(!LayoutDirection::Ltr.is_rtl(Lang::System));
         assert!(LayoutDirection::Rtl.is_rtl(Lang::System));
     }
+}
+
+#[cfg(test)]
+#[test]
+fn following_pinned_folders_is_opt_in() {
+    let mut s = Settings::parse_lenient("sidebar_tree = true\nsidebar_tree_follow = true").unwrap();
+    assert!(!s.sidebar_tree_follow_pins);
+    s.sidebar_tree_follow_pins = true;
+    let saved = toml::to_string_pretty(&s).unwrap();
+    assert!(Settings::parse_lenient(&saved).unwrap().sidebar_tree_follow_pins);
 }
 
 #[cfg(test)]
