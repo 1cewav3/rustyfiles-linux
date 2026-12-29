@@ -805,7 +805,7 @@ enum SelfTest {
                             ArchiveDrag.current = nil
                             DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
                                 check(fm.fileExists(atPath: d.appendingPathComponent("inner/note.txt").path), "a folder dragged out of an archive arrives whole")
-                                unreadable(root) { links(root) { inside(root) { symlinkBadge(root) { dualPaneMove(root) { closedWindowFreed(root) { besideName(root) { replacedPicture(root) { folderAlias(root) { ownFolderIcon(root) { listWheel(root) { hyperSearch(root) { columnsRows(root) { scrollBars(root) { dropOnPicture(root) { dropInGap(root) { showInOpenTab(root) { searchText(root) { foreignDropPromises(root) { tagDots(root) { renameTarget(root) { refusedName(root) { finish(root) } } } } } } } } } } } } } } } } } } } } } }
+                                unreadable(root) { links(root) { inside(root) { symlinkBadge(root) { dualPaneMove(root) { closedWindowFreed(root) { besideName(root) { replacedPicture(root) { folderAlias(root) { ownFolderIcon(root) { listWheel(root) { hyperSearch(root) { columnsRows(root) { scrollBars(root) { dropOnPicture(root) { dropInGap(root) { showInOpenTab(root) { searchText(root) { foreignDropPromises(root) { tagDots(root) { renameTarget(root) { refusedName(root) { reopenedFolder(root) { finish(root) } } } } } } } } } } } } } } } } } } } } } } }
                             }
                         }
                         DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
@@ -1419,6 +1419,34 @@ enum SelfTest {
                             done()
                         }
                     }
+                }
+            }
+        }
+    }
+
+    /// A folder the app had no access to shows its files when the app comes to the front and may
+    /// read it now (the Trash, once Full Disk Access is on), and is left alone while it may not.
+    private static func reopenedFolder(_ root: URL, then done: @escaping () -> Void) {
+        let fm = FileManager.default
+        let dir = root.appendingPathComponent("no-access")
+        try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        fm.createFile(atPath: dir.appendingPathComponent("a.txt").path, contents: Data("a".utf8))
+        try? fm.setAttributes([.posixPermissions: 0o000], ofItemAtPath: dir.path)
+        let wc = BrowserWindowController(url: dir)
+        func after(_ s: TimeInterval, _ next: @escaping @MainActor () -> Void) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + s) { MainActor.assumeIsolated { next() } }
+        }
+        func comeToFront() { NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp) }
+        after(1) {
+            comeToFront()
+            after(1) {
+                check(wc.list.displayedFolder == nil, "a folder without access stays closed when the app comes to the front")
+                try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: dir.path)
+                comeToFront()
+                after(1) {
+                    check(wc.list.displayedFolder?.rowOf(name: "a.txt") != nil, "a folder that got access shows its files when the app comes to the front")
+                    wc.close()
+                    done()
                 }
             }
         }

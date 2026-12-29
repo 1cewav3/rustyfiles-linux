@@ -308,6 +308,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
         wire()
         NotificationCenter.default.addObserver(self, selector: #selector(settingsChanged(_:)), name: .rfSettingsChanged, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(foldersChanged(_:)), name: .rfFoldersChanged, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(retryFailed), name: NSApplication.didBecomeActiveNotification, object: nil)
 
         tabs = [Self.freshTab(url)]
         tab.selection = name.map { [$0] } ?? []
@@ -1553,6 +1554,24 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
             }
         }
         for u in shown { folderChanged(u) }
+    }
+
+    /// Back from System Settings, say: a folder that could not be opened (the Trash without Full
+    /// Disk Access) is listed as soon as it can be. No watch tells of this: a folder that was
+    /// never listed is not watched. Tried off the main thread first, and one still closed is left
+    /// alone: listing it again would take the cursor out of the address bar.
+    @objc func retryFailed() {
+        for t in tabs.flatMap({ [$0] + ($0.right.map { [$0] } ?? []) }) where t.error != nil && !t.isPage {
+            let (id, url) = (t.loadID, t.url)
+            Task.detached(priority: .userInitiated) {
+                guard let d = opendir(url.path) else { return }
+                closedir(d)
+                await MainActor.run { [weak self] in
+                    guard let self, t.loadID == id, t.error != nil else { return }
+                    self.load(t)
+                }
+            }
+        }
     }
 
     /// A watched folder changed: every pane showing it lists it again in place.
