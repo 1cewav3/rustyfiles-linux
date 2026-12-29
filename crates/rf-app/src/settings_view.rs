@@ -2736,6 +2736,7 @@ fn quick_search_cards(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement
     let keys_desc = match crate::quick_search::problem() {
         Some(rf_win::hotkey::HotkeyError::Taken) if s.quick_search => t!("Bu kısayolu başka bir uygulama kullanıyor (ChatGPT, Gemini, PowerToys…): başka bir kısayol seçin"),
         Some(rf_win::hotkey::HotkeyError::Invalid) if s.quick_search => t!("Bu kısayol kullanılamıyor: Ctrl, Alt, Shift ya da Win ile bir tuş seçin"),
+        _ if cfg!(windows) => t!("Değiştirmek için tıklayıp yeni tuşlara basın; art arda iki kez Ctrl de olur"),
         _ => t!("Değiştirmek için tıklayıp yeni tuşlara basın"),
     };
     let warn = s.quick_search && crate::quick_search::problem().is_some();

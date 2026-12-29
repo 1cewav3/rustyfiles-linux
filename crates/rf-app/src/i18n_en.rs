@@ -1381,6 +1381,7 @@ pub const EN: &[(&str, &str)] = &[
     ("Bu kısayolu başka bir uygulama kullanıyor (ChatGPT, Gemini, PowerToys…): başka bir kısayol seçin", "Another app uses this shortcut (ChatGPT, Gemini, PowerToys…): choose another one"),
     ("Bu kısayol kullanılamıyor: Ctrl, Alt, Shift ya da Win ile bir tuş seçin", "This shortcut can't be used: choose a key with Ctrl, Alt, Shift or Win"),
     ("Değiştirmek için tıklayıp yeni tuşlara basın", "Click and press the new keys to change it"),
+    ("Değiştirmek için tıklayıp yeni tuşlara basın; art arda iki kez Ctrl de olur", "Click and press the new keys to change it; Ctrl pressed twice works too"),
     ("Hızlı arama", "Quick search"),
     ("Her yerden uygulamalar, dosyalar, klasörler, yer imleri ve web.", "Apps, files, folders, bookmarks and the web from anywhere."),
     ("Her yerden uygulamalar, dosyalar, klasörler, yer imleri ve web. Pencere kapalıyken “Pencere kapatılınca arka planda çalışmaya devam et” gerekir.", "Apps, files, folders, bookmarks and the web from anywhere. With the window closed it needs “Keep running in the background when the window is closed”."),
