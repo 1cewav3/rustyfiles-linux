@@ -1908,6 +1908,8 @@ pub fn odt(bytes: &[u8]) -> anyhow::Result<Document> {
 fn odt_blocks(parent: roxmltree::Node<'_, '_>, out: &mut Vec<Block>, list_style: Option<&str>, cx: &mut OdtCx) {
     for n in parent.children().filter(|n| n.is_element()) {
         match n.tag_name().name() {
+            // (an index keeps its entries in an `index-body`, and its heading there in an `index-title`)
+            "index-title" | "alphabetical-index" | "bibliography" | "illustration-index" | "table-index" | "object-index" | "user-index" => odt_blocks(n, out, list_style, cx),
             "h" => {
                 let level = attr(n, "outline-level").and_then(|v| v.parse::<u8>().ok()).unwrap_or(1).clamp(1, 6);
                 let mut spans = Vec::new();
@@ -2061,6 +2063,20 @@ fn odt_inline(parent: roxmltree::Node<'_, '_>, style: &Style, spans: &mut Vec<Sp
 mod tests {
     use super::*;
     use crate::doc::spans_text;
+
+    #[test]
+    fn the_indexes_of_an_odt_file_and_their_titles_are_kept() {
+        use std::io::Write as _;
+        let kinds = ["table-of-content", "alphabetical-index", "bibliography", "illustration-index", "table-index", "object-index", "user-index"];
+        // (the source holds the templates an index is built from: not text of the page)
+        let index = |k: &str| format!("<t:{k}><t:{k}-source><t:index-title-template>template</t:index-title-template></t:{k}-source><t:index-body><t:index-title><t:p>{k}</t:p></t:index-title><t:p>entry of {k}</t:p></t:index-body></t:{k}>");
+        let mut z = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        z.start_file("content.xml", zip::write::SimpleFileOptions::default()).unwrap();
+        write!(z, "<o:c xmlns:o=\"o\" xmlns:t=\"t\"><o:text>{}</o:text></o:c>", kinds.map(index).concat()).unwrap();
+        let d = odt(&z.finish().unwrap().into_inner()).unwrap();
+        let text: Vec<String> = d.blocks.iter().map(|b| if let Block::Para(s) = b { spans_text(s) } else { panic!("{b:?}") }).collect();
+        assert_eq!(text, kinds.map(|k| [k.to_string(), format!("entry of {k}")]).concat());
+    }
 
     #[test]
     fn hidden_text_of_a_word_file_stays_hidden() {
