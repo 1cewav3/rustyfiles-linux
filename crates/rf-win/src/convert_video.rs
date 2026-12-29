@@ -381,6 +381,21 @@ impl Reshape {
     }
 }
 
+/// Says in `picture` how many bytes it holds, when the decoder did not. Windows' AV1 decoder fills its buffers and leaves their length
+/// at 0, and the encoders refuse such a picture with E_INVALIDARG (0x80070057, issue 4334). Only pictures that Windows' processor had
+/// to turn or resize on the way came with a length.
+fn say_length(picture: &IMFSample) -> Result<()> {
+    unsafe {
+        if picture.GetTotalLength()? == 0 {
+            for i in 0..picture.GetBufferCount()? {
+                let buffer = picture.GetBufferByIndex(i)?;
+                buffer.SetCurrentLength(buffer.cast::<IMF2DBuffer>()?.GetContiguousLength()?)?;
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Whether the reader's processor, asked for `w` x `h` NV12, gives pictures with an all-zero colour plane (that is solid green, which
 /// no real picture is). Looked at through a reader of its own.
 fn colour_is_lost(source: &Path, w: u32, h: u32, info: &VideoInfo) -> bool {
@@ -577,6 +592,9 @@ fn pump(reader: &IMFSourceReader, writer: &IMFSinkWriter, lanes: &mut [Lane], du
             unsafe { writer.SendStreamTick(lane.sink_idx, ts)? };
         }
         if let Some(mut s) = sample {
+            if lane.video {
+                say_length(&s)?;
+            }
             if let Some(r) = &lane.reshape {
                 s = r.apply(&s)?;
             }
@@ -1130,6 +1148,24 @@ mod tests {
         let info = VideoInfo { width: 720, height: 480, fps_num: 30000, fps_den: 1001, rotation: 0, par: (32, 27) };
         assert_eq!(info.shown(), (853, 480), "a DVD's wide pixels make the shown picture wider");
         assert!((info.fps() - 29.97).abs() < 0.01);
+    }
+
+    /// Issue 4334: a picture as Windows' AV1 decoder gives it, with a length of 0.
+    #[test]
+    fn a_picture_without_a_length_gets_its_own() {
+        startup();
+        unsafe {
+            let buffer = MFCreate2DMediaBuffer(64, 48, u32::from_le_bytes(*b"NV12"), false).unwrap();
+            buffer.SetCurrentLength(0).unwrap();
+            let picture = MFCreateSample().unwrap();
+            picture.AddBuffer(&buffer).unwrap();
+            assert_eq!(picture.GetTotalLength().unwrap(), 0);
+            say_length(&picture).unwrap();
+            assert_eq!(picture.GetTotalLength().unwrap(), 64 * 48 * 3 / 2);
+            buffer.SetCurrentLength(100).unwrap();
+            say_length(&picture).unwrap();
+            assert_eq!(picture.GetTotalLength().unwrap(), 100, "a length that is said is left alone");
+        }
     }
 
     /// A live probe, off unless `RF_VIDEO_SAMPLES` names a folder of videos: every one is converted to every target into
