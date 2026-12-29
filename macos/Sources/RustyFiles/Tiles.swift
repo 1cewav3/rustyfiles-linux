@@ -133,9 +133,10 @@ final class ThumbnailCache {
             guard images.count < take else { break }
             let child = (path as NSString).appendingPathComponent(name)
             // only plain files: a subfolder (or a package, which is a directory) is not pictured.
-            // lstat/stat instead of attributesOfItem, which also lists xattrs (issue 7622).
+            // lstat instead of attributesOfItem, which also lists xattrs (issue 7622); not stat: a link to an online-only
+            // file would pass both checks, and opening it downloads the file.
             var st = stat()
-            guard stat(child, &st) == 0, st.st_mode & S_IFMT == S_IFREG else { continue }
+            guard lstat(child, &st) == 0, st.st_mode & S_IFMT == S_IFREG else { continue }
             // A dataless file is never opened for a collage: ImageIO or a thumbnail decode would
             // make a provider that materializes on read download the whole file (issue 7622).
             guard !onlineOnly(child) else { continue }
