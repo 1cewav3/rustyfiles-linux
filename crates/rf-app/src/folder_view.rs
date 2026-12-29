@@ -2375,7 +2375,7 @@ pub struct FolderView {
     content_width: Pixels,
     /// The list's height at its last paint (the convert ring is kept inside it, `convert_ring::fit_center`).
     content_height: Pixels,
-    /// The window's size at the list's last paint (the convert ring is kept inside the window).
+    /// The window's size at the list's last drawing (the convert ring is kept inside the window, and `content_width` follows its change).
     viewport: Size<Pixels>,
     /// Where the item area starts on screen (the probe's corner): the Column view's band is drawn from there (issue 263).
     content_origin: Point<Pixels>,
@@ -13425,8 +13425,7 @@ impl FolderView {
                 let changed = this.update(cx, |v, cx| {
                     v.content_origin = bounds.origin;
                     v.content_height = bounds.size.height;
-                    v.viewport = window.viewport_size();
-                    let changed = v.content_width != bounds.size.width;
+                    let changed = other_width(v.content_width, bounds.size.width);
                     if changed {
                         v.content_width = bounds.size.width;
                         LAST_CONTENT_WIDTH.with(|w| w.set(bounds.size.width));
@@ -14889,7 +14888,7 @@ impl FolderView {
                 let changed = this.update(cx, |v, cx| {
                     // (where this pane starts: the drive list of Alt+F2 opens over the right pane's Home too, not at the window's corner)
                     v.content_origin = bounds.origin;
-                    let changed = v.content_width != bounds.size.width;
+                    let changed = other_width(v.content_width, bounds.size.width);
                     if changed {
                         v.content_width = bounds.size.width;
                         LAST_CONTENT_WIDTH.with(|w| w.set(bounds.size.width));
@@ -15143,6 +15142,17 @@ fn occupied_grid_cols(visible: usize, capacity: usize, units: Option<&[GridUnit]
         if widest >= capacity { return capacity; }
     }
     widest
+}
+
+/// How wide a list of `content` px is when its window went from `was` to `now` px (0: not drawn yet): it takes the whole change, as what
+/// stands beside it keeps its width. A guess, for two panes side by side a wrong one: the list is measured after it, and drawn again then.
+fn width_after_resize(content: Pixels, was: Pixels, now: Pixels) -> Pixels {
+    if was <= px(0.) || now <= px(0.) { content } else { (content + now - was).max(px(0.)) }
+}
+
+/// Whether a measured width is another one than the list was laid out with (and not the same, added up with other roundings).
+fn other_width(laid_out: Pixels, measured: Pixels) -> bool {
+    (f32::from(laid_out) - f32::from(measured)).abs() > 0.01
 }
 
 fn centered_grid_offset(avail: f32, width: f32, cols: usize, gap: f32) -> f32 {
@@ -15586,6 +15596,20 @@ mod tile_tests {
             assert!(row <= avail && avail - row < cols as f32, "{cols} tiles: {row} of {avail} px");
         }
     }
+    #[test]
+    fn the_list_takes_the_change_of_the_window_s_width() {
+        use super::{other_width, width_after_resize};
+        use gpui::px;
+        assert_eq!(width_after_resize(px(700.), px(1000.), px(1040.)), px(740.), "wider");
+        assert_eq!(width_after_resize(px(700.), px(1000.), px(960.)), px(660.), "narrower");
+        assert_eq!(width_after_resize(px(700.), px(1000.), px(200.)), px(0.), "never less than nothing");
+        assert_eq!(width_after_resize(px(700.), px(0.), px(960.)), px(700.), "a list not drawn yet");
+        // 0.8 px a step (one pixel at 125 %), 300 steps out: still the width that is measured, no second drawing
+        let guessed = (0..300).fold(px(700.), |w, i| width_after_resize(w, px(1000. + 0.8 * i as f32), px(1000. + 0.8 * (i + 1) as f32)));
+        assert!(!other_width(guessed, px(940.)), "{guessed:?}");
+        assert!(other_width(px(700.), px(700.8)), "a real pixel is another width");
+    }
+
     #[test]
     fn centered_grid_accounts_for_gaps_and_marquee() {
         use super::{centered_grid_offset, marquee_cols};
@@ -17128,6 +17152,15 @@ pub(crate) fn open_in_background_sorted(path: PathBuf, key: SortKey, ascending: 
 
 impl Render for FolderView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // The width is measured after the list was laid out with it: without this every new size of the window was laid out with the
+        // width before it, and then drawn a second time.
+        let now = window.viewport_size();
+        let width = width_after_resize(self.content_width, self.viewport.width, now.width);
+        if width != self.content_width {
+            self.content_width = width;
+            LAST_CONTENT_WIDTH.with(|w| w.set(width));
+        }
+        self.viewport = now;
         // A hidden tab may have missed both disabling and enabling the add-on.
         #[cfg(windows)]
         if self.cloud_generation.is_some_and(|g| !crate::hyperdrive::is_current(g)) {
