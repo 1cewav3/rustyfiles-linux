@@ -696,6 +696,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
             t.right = r
             rightActive = true
             root.needsLayout = true
+            // shown now, not at the next layout: a search shown again takes the keyboard at once, and AppKit gives the
+            // keyboard of a hidden list to the other pane, which then was the active one
+            rightList.card.isHidden = false
             load(r)
             updateChrome()
             refreshTabs()
