@@ -2105,7 +2105,11 @@ pub(crate) const MOVED_HERE: &[(crate::settings_nav::Sub, &str)] = &[
 
 /// The "Moved here from …" line of a page, while it is shown.
 pub(crate) fn moved_line(sub: crate::settings_nav::Sub) -> Option<String> {
-    if !trail_shown(env!("CARGO_PKG_VERSION"), MOVED_UNTIL) {
+    moved_line_in(env!("CARGO_PKG_VERSION"), sub)
+}
+
+fn moved_line_in(now: &str, sub: crate::settings_nav::Sub) -> Option<String> {
+    if !trail_shown(now, MOVED_UNTIL) {
         return None;
     }
     let (_, old) = MOVED_HERE.iter().find(|(s, _)| *s == sub)?;
@@ -2568,7 +2572,8 @@ impl Knob {
             assert!(subs.insert(*sub), "{sub:?} twice");
             assert!(en.contains(old), "{old} has no English");
         }
-        crate::dock_page::while_turkish(|| assert!(moved_line(crate::settings_nav::Sub::DockLeft).unwrap().contains("Dock: sol ada")));
-        assert!(moved_line(crate::settings_nav::Sub::Overview).is_none());
+        crate::dock_page::while_turkish(|| assert!(moved_line_in(MOVED_UNTIL, crate::settings_nav::Sub::DockLeft).unwrap().contains("Dock: sol ada")));
+        assert!(moved_line_in("1.3.6-beta.1", crate::settings_nav::Sub::DockLeft).is_none(), "gone after its last version");
+        assert!(moved_line_in(MOVED_UNTIL, crate::settings_nav::Sub::Overview).is_none());
     }
 }
