@@ -1614,7 +1614,10 @@ mod mf_tests {
         assert_ne!(GEN.load(Ordering::SeqCst), epoch, "a page still loading is given up");
         let (tx, rx) = std::sync::mpsc::channel();
         crate::sta::run_preview(move |_| {
-            let _ = tx.send(HOST.with(|h| h.borrow().as_ref().map(|x| (x.owner, x.path.is_some(), x.handler.is_some()))));
+            let left = HOST.with(|h| h.borrow().as_ref().map(|x| (x.owner, x.path.is_some(), x.handler.is_some())));
+            // the window goes too: one left on this thread is not named in `SHOWN` again once another test has cleared it
+            owner_closed(0);
+            let _ = tx.send(left);
         });
         assert_eq!(rx.recv().unwrap(), Some((0, false, false)));
     }
