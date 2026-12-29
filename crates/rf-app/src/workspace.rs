@@ -9385,6 +9385,10 @@ impl Workspace {
         if root && !rf_win::localized::is_network(&path) {
             items.push(Item::action(t!("Disk kullanımını göster"), MenuIcon::Lucide(L::ChartPie), with(|ws, p, w, cx| ws.open_tab_beside(Location::DiskUsage(p), None, true, w, cx))));
         }
+        let own_scan = root && !rf_win::localized::is_network(&path) && crate::ctx_menu::scans_with_rustytree(&path, cx);
+        if own_scan {
+            items.push(crate::ctx_menu::rustytree_row(&path));
+        }
         // Windows' own Map / Disconnect network drive, on a drive's row (discussion 1063: they were in the command palette only, and
         // were looked for here, as in File Explorer's This PC). Not on Linux, where there is no such window and the row did nothing.
         if !cfg!(target_os = "linux") && path.parent().is_none() {
@@ -9536,7 +9540,7 @@ impl Workspace {
             crate::fluent_menu::show(Menu { quick, items }, at, window, cx)
         };
         let view = self.active_tab().downgrade();
-        crate::ctx_menu::load_shell_more(menu.downgrade(), rf_win::ctxmenu::ShellTarget::One(path), view, cx);
+        crate::ctx_menu::load_shell_more(menu.downgrade(), rf_win::ctxmenu::ShellTarget::One(path), own_scan, view, cx);
     }
 
     /// Renames a folder of the sidebar or the folder tree (its menu's Rename, issue 53): asks the new name, renames it off the
