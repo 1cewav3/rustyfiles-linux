@@ -12186,7 +12186,10 @@ impl Workspace {
         let bin_layout = sidebar_bin_layout(recycle_place, recycle_shown, self.hd_installed, hd_top);
         // the open folder is already a selected row of the sidebar (a pinned folder or a drive): the tree draws no second selection
         let network = self.places.read(cx).network.clone();
-        let mut shown_elsewhere = pinned.iter().any(|f| network_pin::is_at(&f.path, &cur, &network));
+        let at_pin = pinned.iter().any(|f| network_pin::is_at(&f.path, &cur, &network));
+        let follow_pin = at_pin && self.shows_tree(rail) && !self.tree_folded(cx)
+            && matches!(&cur, Location::Path(path) if sidebar_tree::follow_pin(cx.global::<crate::settings::Settings>(), path, self.places.read(cx).drives.iter().map(|d| d.root.as_path())));
+        let mut shown_elsewhere = at_pin && !follow_pin;
         let pin_row_h = sidebar_row_height(sidebar_row_base_height(metrics, explorer_look, rail, rail_peek), compact, medium, extra_compact);
         // (or a folder inside one of them, in the tree the pin opens to)
         let in_pin_tree = pins_tree && {
@@ -12207,7 +12210,7 @@ impl Workspace {
                 head = head.children(recycle_item.take());
             }
             let loc = Location::Path(f.path.clone());
-            let active = network_pin::is_at(&f.path, &cur, &network);
+            let active = !follow_pin && network_pin::is_at(&f.path, &cur, &network);
             let title = labels[i].clone();
             let drag = PinDrag { ix: i, path: f.path.clone(), title: title.clone().into() };
             let target_path = f.path.clone();
@@ -12367,10 +12370,10 @@ impl Workspace {
             if !folders.is_empty() {
                 col = col.child(header(t!("Kullanıcı klasörleri")));
             }
-            shown_elsewhere |= folders.iter().any(|(.., f)| cur == Location::Path(f.path.clone()));
+            shown_elsewhere |= !follow_pin && folders.iter().any(|(.., f)| cur == Location::Path(f.path.clone()));
             for (i, (name, known, f)) in folders.into_iter().enumerate() {
                 let loc = Location::Path(f.path);
-                let active = cur == loc;
+                let active = !follow_pin && cur == loc;
                 let row = self.sidebar_item_with_shell_icon(
                     ("sb-user", i).into(),
                     f.icon,
