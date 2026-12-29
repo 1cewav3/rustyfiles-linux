@@ -9,7 +9,7 @@
 
 use std::sync::atomic::Ordering;
 
-use windows::Win32::Foundation::{CloseHandle, HANDLE, LPARAM, LRESULT, WAIT_OBJECT_0, WPARAM};
+use windows::Win32::Foundation::{HANDLE, LPARAM, LRESULT, WAIT_OBJECT_0, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::{CreateEventW, ResetEvent, SetEvent, WaitForSingleObject};
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, HOT_KEY_MODIFIERS, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, RegisterHotKey, VK_CONTROL, VK_LMENU, VK_RMENU, VK_SHIFT};
@@ -126,35 +126,15 @@ impl Hotkey for RealHotkey {
             return Ok(());
         }
         self.create_event_only()?;
-        let h = HANDLE(self.event.unwrap_or(0) as *mut _);
         let (init_tx, init_rx) = std::sync::mpsc::channel();
-        std::thread::Builder::new().name("escape-chord".into()).spawn(move || thread_main(init_tx)).map_err(|e| {
-            // SAFETY: closing the event just created.
-            unsafe {
-                let _ = CloseHandle(h);
-            }
-            self.event = None;
-            signals::WAKE.store(0, Ordering::SeqCst);
-            e.to_string()
-        })?;
+        // Keep the named escape event open even if the thread fails to start, fails to register,
+        // or is slow to report: `--panic` opens it (`signal_running_guard_panic`) to hand off to
+        // this guard, and a slow thread may still install the hook after the timeout.
+        std::thread::Builder::new().name("escape-chord".into()).spawn(move || thread_main(init_tx)).map_err(|e| e.to_string())?;
         match init_rx.recv_timeout(std::time::Duration::from_secs(5)) {
             Ok(Ok(())) => Ok(()),
-            Ok(Err(e)) => {
-                unsafe {
-                    let _ = CloseHandle(h);
-                }
-                self.event = None;
-                signals::WAKE.store(0, Ordering::SeqCst);
-                Err(e)
-            }
-            Err(_) => {
-                unsafe {
-                    let _ = CloseHandle(h);
-                }
-                self.event = None;
-                signals::WAKE.store(0, Ordering::SeqCst);
-                Err("escape hotkey thread did not report registration status".into())
-            }
+            Ok(Err(e)) => Err(e),
+            Err(_) => Err("escape hotkey thread did not report registration status".into()),
         }
     }
 
