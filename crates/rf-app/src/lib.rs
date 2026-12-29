@@ -873,6 +873,18 @@ pub(crate) fn activate_main_services(cx: &mut App) {
     cx.background_spawn(async { crate::admin_helper::check_version() }).detach();
     #[cfg(windows)]
     cx.background_spawn(async { ctx_menu::find_bridge() }).detach();
+    // (once the sign-in is over; never from a test copy, whose settings are not the user's)
+    #[cfg(windows)]
+    if std::env::var_os("RUSTYFILES_CONFIG_DIR").is_none() && std::env::var_os("RUSTYFILES_MULTI_INSTANCE").is_none() {
+        let later = cx.background_executor().timer(std::time::Duration::from_secs(90));
+        cx.background_spawn(async move {
+            later.await;
+            if let Ok(exe) = std::env::current_exe() {
+                rf_win::dialogs::repair_sign_in_task(&rf_win::package::launch_path(&exe));
+            }
+        })
+        .detach();
+    }
 }
 
 fn open_main_window_handle(
