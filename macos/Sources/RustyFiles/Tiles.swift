@@ -447,6 +447,16 @@ final class TileCollectionView: NSCollectionView, NSServicesMenuRequestor {
         }
     }
 
+    // a drag that went elsewhere, or was given up, no longer opens the folder it last rested on
+    override func draggingExited(_ sender: NSDraggingInfo?) {
+        super.draggingExited(sender)
+        list?.cancelSpringLoad()
+    }
+    override func draggingEnded(_ sender: NSDraggingInfo) {
+        super.draggingEnded(sender)
+        list?.cancelSpringLoad()
+    }
+
     override func magnify(with event: NSEvent) { list?.pinched(event) }
     override func otherMouseUp(with event: NSEvent) {
         guard event.buttonNumber == 2, let list, let at = indexPathForItem(at: convert(event.locationInWindow, from: nil)) else { return super.otherMouseUp(with: event) }
