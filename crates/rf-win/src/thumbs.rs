@@ -87,6 +87,11 @@ pub fn own_picture_here(path: &Path, size: u32) -> Option<Bgra> {
     is_own_picture(path).then(|| crate::look::decode::own_picture_thumbnail(path, size)).flatten()
 }
 
+/// A picture's bytes (JPEG, PNG) as a thumbnail, its longer side at most `size`: the cover inside a video, for the same helper.
+pub fn picture_of_bytes(bytes: &[u8], size: u32) -> Option<Bgra> {
+    crate::look::decode::picture_of_bytes(bytes, size)
+}
+
 /// Whether the shell has a thumbnail provider for files of this extension (lower case, no dot): one a program registered for the
 /// type itself, for its class or for its kind. Read from the registry once for each extension and remembered until the program ends
 /// (a provider installed meanwhile is seen after a restart).
@@ -1710,13 +1715,14 @@ pub fn has_own_picture(name: &str) -> bool {
 
 // Pictures kept under 4 and 5 had the colours of straight-alpha icons divided by their alpha a second time.
 // Pictures kept under 6 could be .url shortcut icons framed in a 1 px gray square by the shell above 48 px (issue 6472).
-// (7 and 9 were earlier KEPT_FOLDER; 8 is KEPT_VIDEO; 11 is KEPT_FOLDER, 12 is KEPT_TIFF.)
+// (7 and 9 were earlier KEPT_FOLDER; 8 was an earlier KEPT_VIDEO; 11 is KEPT_FOLDER, 12 is KEPT_TIFF, 13 is KEPT_VIDEO.)
 const KEPT_ICON: u8 = 10;
 // Folders kept under 7 could be the plain folder, where the shell had kept their preview without alpha (issue 4116).
 // Folders kept under 9 could be Windows' copy from before the folder's files changed (issue 7296).
 const KEPT_FOLDER: u8 = 11;
 // Videos kept under 1 that start black had Windows' choice: the player's icon, or the same intro on every episode (issue 5878).
-const KEPT_VIDEO: u8 = 8;
+// Videos kept under 8 that start black lack the cover the file carries (issue 7677).
+const KEPT_VIDEO: u8 = 13;
 // TIFFs kept under 1 lay as the pixels do in the file, without its orientation.
 const KEPT_TIFF: u8 = 12;
 
