@@ -741,7 +741,7 @@ impl Render for ImageView {
         }
         let (ox, oy) = self.offset;
         let image = self.frames.get(self.frame).cloned().or_else(|| self.thumb.clone());
-        let label = self.label_until.filter(|t| Instant::now() < *t).and(layout).map(|(z, ..)| format!("{:.0}%", z * 100.0));
+        let label = self.label_until.filter(|t| Instant::now() < *t).and(layout).map(|(z, ..)| crate::i18n::pct(z * 100.0));
 
         let mut root = div()
             .id("look-image")

@@ -14081,7 +14081,7 @@ impl FolderView {
                                             } else {
                                                 String::new()
                                             }))
-                                            .when(!cloud_mount && !d.no_media && d.total > 0, |r| r.child(div().flex_shrink_0().child(format!("{}%", (frac * 100.).round() as u32)))),
+                                            .when(!cloud_mount && !d.no_media && d.total > 0, |r| r.child(div().flex_shrink_0().child(crate::i18n::pct((frac * 100.).round())))),
                                     ),
                             )
                             // where the space goes, as its own tab (the card itself opens the drive)
