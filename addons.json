@@ -1099,7 +1099,7 @@
     {
       "id": "kinoplay",
       "name": "KinoPlay",
-      "version": "0.1.1",
+      "version": "0.3.1",
       "license": "MIT",
       "by": "community",
       "author": "leonsivanaDev",
@@ -1107,19 +1107,27 @@
       "source": "https://github.com/leonsivanaDev/kinoplay",
       "files": {
         "x64": {
-          "url": "https://github.com/leonsivanaDev/kinoplay/releases/download/v0.1.1/kinoplay-0.1.1-x64.zip",
-          "sha256": "52ef7c5c2cfdba84056b29817f1f1364d88aa65df4ed08e25b65379cdbfce8fe",
-          "size": 8112174
+          "url": "https://github.com/leonsivanaDev/kinoplay/releases/download/v0.3.1/kinoplay-0.3.1-x64.zip",
+          "sha256": "77f8e041fa36a46a933a48559e5eb4a1bf5a99fa5f99f1f9abcd4353290ab957",
+          "size": 8327787
         }
       },
       "uninstall": "--uninstall",
-      "icon": "https://raw.githubusercontent.com/leonsivanaDev/kinoplay/v0.1.1/assets/app_icon.png",
+      "icon": "https://raw.githubusercontent.com/leonsivanaDev/kinoplay/v0.3.1/assets/app_icon.png",
       "summary": "Fast native Rust & GPUI video and audio player with Blurred glass UI (requires ffmpeg & ffprobe in PATH).",
-      "description": "KinoPlay is a lightweight, native media player for Windows built with Rust and GPUI. It provides instant cached library startup, responsive uniform grid cards, sorting and grouping by date, name, and size, full-canvas video playback with auto-hiding controls, a docked Mini-Player, and Windows Open With integration. Note: requires ffmpeg and ffprobe installed in your system PATH for media probing, decoding, and thumbnails.",
-      "usage": "Make sure ffmpeg and ffprobe are in your PATH, then install and open KinoPlay to browse Music, Videos, and Downloads or pass any media file path on the command line. Use Configuracion -> Asociar con RustyFiles / Windows to register Open With; uninstalling runs kinoplay.exe --uninstall to remove those registry entries.",
+      "description": "KinoPlay is a lightweight, native media player for Windows built with Rust and GPUI. Completely redesigned UI with Blur, Transparent, and Solid glass surfaces, Editorial Ivory / Dark Room / Automatic themes with custom accent and background colors, live RustyFiles look.json tracking, 4-column video grid, navigable folder explorer, mixed playlists with floating Up Next drawer, circular disc music player, Ko-fi support dialog, and Windows Open With integration. Note: requires ffmpeg and ffprobe installed in your system PATH for media probing, decoding, and thumbnails.",
+      "usage": "Make sure ffmpeg and ffprobe are in your PATH, then install and open KinoPlay to browse Music, Videos, Folders, and Playlists or pass media paths on the command line. KinoPlay follows RustyFiles live appearance (look.json / --theme / --lang) by default and can be customized in Settings; uninstalling runs kinoplay.exe --uninstall to remove Open With registry entries.",
       "screenshots": [
-        "https://raw.githubusercontent.com/leonsivanaDev/kinoplay/v0.1.1/docs/screenshots/home.png",
-        "https://raw.githubusercontent.com/leonsivanaDev/kinoplay/v0.1.1/docs/screenshots/miniplayer.png"
+        "https://raw.githubusercontent.com/leonsivanaDev/kinoplay/v0.3.1/docs/screenshots/demo_01_onboarding.png",
+        "https://raw.githubusercontent.com/leonsivanaDev/kinoplay/v0.3.1/docs/screenshots/demo_02_home.png",
+        "https://raw.githubusercontent.com/leonsivanaDev/kinoplay/v0.3.1/docs/screenshots/demo_03_videos.png",
+        "https://raw.githubusercontent.com/leonsivanaDev/kinoplay/v0.3.1/docs/screenshots/demo_04_music.png",
+        "https://raw.githubusercontent.com/leonsivanaDev/kinoplay/v0.3.1/docs/screenshots/demo_05_folders.png",
+        "https://raw.githubusercontent.com/leonsivanaDev/kinoplay/v0.3.1/docs/screenshots/demo_06_playlists.png",
+        "https://raw.githubusercontent.com/leonsivanaDev/kinoplay/v0.3.1/docs/screenshots/demo_07_favorites.png",
+        "https://raw.githubusercontent.com/leonsivanaDev/kinoplay/v0.3.1/docs/screenshots/demo_08_settings.png",
+        "https://raw.githubusercontent.com/leonsivanaDev/kinoplay/v0.3.1/docs/screenshots/demo_09_video_player.png",
+        "https://raw.githubusercontent.com/leonsivanaDev/kinoplay/v0.3.1/docs/screenshots/demo_10_music_player.png"
       ],
       "locales": {
         "zh-Hans": {
