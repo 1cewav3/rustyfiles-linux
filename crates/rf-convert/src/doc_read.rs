@@ -1995,7 +1995,13 @@ fn odt_blocks(parent: roxmltree::Node<'_, '_>, out: &mut Vec<Block>, list_style:
                     out.push(Block::Table { rows, header });
                 }
             }
-            "section" | "table-of-content" | "index-body" | "table-header-rows" | "table-rows" | "frame" => odt_blocks(n, out, list_style, cx),
+            // (a picture or a text box anchored to the page stands here, in no paragraph)
+            "frame" if n.children().any(|c| is_el(c, "image")) => {
+                let mut images = Vec::new();
+                odt_inline(n, &Style::default(), &mut Vec::new(), &mut images, cx);
+                out.extend(images.into_iter().map(Block::Image));
+            }
+            "section" | "table-of-content" | "index-body" | "table-header-rows" | "table-rows" | "frame" | "text-box" | "custom-shape" | "g" => odt_blocks(n, out, list_style, cx),
             _ => {}
         }
     }
@@ -2070,6 +2076,27 @@ mod tests {
         write!(z, "<w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:body>{}</w:body></w:document>", "<w:p><w:r><w:t>shown</w:t></w:r><w:r><w:rPr><w:vanish/></w:rPr><w:t> secret</w:t><w:tab/></w:r><w:r><w:rPr><w:vanish w:val=\"0\"/></w:rPr><w:t> too</w:t></w:r></w:p>").unwrap();
         let d = docx(&z.finish().unwrap().into_inner()).unwrap();
         assert!(matches!(&d.blocks[..], [Block::Para(s)] if spans_text(s) == "shown too"), "{:?}", d.blocks);
+    }
+
+    /// A picture or a text box anchored to the page stands in the text's own list of elements, in no paragraph.
+    #[test]
+    fn what_is_anchored_to_the_page_of_an_odt_file_is_kept() {
+        use std::io::Write as _;
+        let mut png = Cursor::new(Vec::new());
+        image::RgbaImage::new(3, 2).write_to(&mut png, image::ImageFormat::Png).unwrap();
+        let mut z = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        let o = zip::write::SimpleFileOptions::default();
+        z.start_file("Pictures/a.png", o).unwrap();
+        z.write_all(png.get_ref()).unwrap();
+        z.start_file("content.xml", o).unwrap();
+        let picture = "<d:frame t:anchor-type=\"page\"><d:image x:href=\"Pictures/a.png\"/></d:frame>";
+        let boxed = "<d:frame t:anchor-type=\"page\"><d:text-box><t:p>first line</t:p><t:p>second line</t:p></d:text-box></d:frame>";
+        let shapes = "<d:g><d:custom-shape t:anchor-type=\"page\"><t:p>in a shape</t:p></d:custom-shape></d:g>";
+        write!(z, "<o:c xmlns:o=\"o\" xmlns:t=\"t\" xmlns:d=\"d\" xmlns:x=\"x\"><o:text>{picture}{boxed}{shapes}<t:p>body</t:p></o:text></o:c>").unwrap();
+        let d = odt(&z.finish().unwrap().into_inner()).unwrap();
+        let [Block::Image(i), rest @ ..] = &d.blocks[..] else { panic!("{:?}", d.blocks) };
+        let text: Vec<String> = rest.iter().map(|b| if let Block::Para(s) = b { spans_text(s) } else { panic!("{b:?}") }).collect();
+        assert_eq!((i.width, text), (3, ["first line", "second line", "in a shape", "body"].map(String::from).to_vec()));
     }
 
     #[test]
