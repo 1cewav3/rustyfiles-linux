@@ -2754,8 +2754,69 @@ enum SelfTest {
         }
     }
 
+    private static func renameCaret(_ root: URL) {
+        let defaults = UserDefaults.standard
+        let previous = defaults.object(forKey: "renameKeepCaret")
+        defer { defaults.set(previous, forKey: "renameKeepCaret") }
+        defaults.set(false, forKey: "renameKeepCaret")
+        let restore = withoutGroups()
+        defer { restore() }
+        let fm = FileManager.default
+        try? fm.createDirectory(at: root, withIntermediateDirectories: true)
+        let original = "01_Report.csv", next = "02_QA.csv"
+        for file in [original, next] { fm.createFile(atPath: root.appendingPathComponent(file).path, contents: Data(file.utf8)) }
+        let (list, window) = dropList(root, .details)
+        defer { window.orderOut(nil) }
+        guard let folder = list.folder else { check(false, "test folder"); return }
+        list.sortKey = .name
+        list.ascending = true
+        list.show(folder, at: root, selecting: [original])
+        list.beginRename()
+        func arrow(_ down: Bool) {
+            guard let editor = window.firstResponder as? NSTextView, let field = list.nameField(list.selectedRows.first ?? 0, make: false) else {
+                check(false, "field editor available"); return
+            }
+            let action = down ? #selector(NSResponder.moveDown(_:)) : #selector(NSResponder.moveUp(_:))
+            _ = list.control(field, textView: editor, doCommandBy: action)
+        }
+        func caret(_ at: Int) -> Bool {
+            (window.firstResponder as? NSTextView)?.selectedRange() == NSRange(location: at, length: 0)
+        }
+        if let editor = window.firstResponder as? NSTextView, let field = list.nameField(list.selectedRows.first ?? 0, make: false) {
+            check(!list.control(field, textView: editor, doCommandBy: #selector(NSResponder.moveDown(_:))), "leave arrows to the editor when disabled")
+        }
+        defaults.set(true, forKey: "renameKeepCaret")
+        arrow(false)
+        check(caret(0) && list.selectedNames == [original], "Up collapses the selection")
+        (window.firstResponder as? NSTextView)?.setSelectedRange(NSRange(location: 3, length: 0))
+        arrow(true)
+        check(caret(3) && list.selectedNames == [next], "Down preserves caret")
+        arrow(true)
+        check(caret(3) && list.selectedNames == [next], "last row does not wrap")
+        arrow(false)
+        check(caret(3) && list.selectedNames == [original], "Up preserves caret")
+        let fromEnd = FileListController.RenamePosition(original, utf16: 7, directory: false, fromEnd: true)
+        check(fromEnd.offset(in: next, directory: false) == 3, "count from the end of the stem")
+        let unicode = FileListController.RenamePosition("👩‍💻한.csv", utf16: 5, directory: false, fromEnd: false)
+        check(unicode.offset(in: "가나.txt", directory: false) == 1, "composed characters")
+        list.onReload = { [weak list] names, rename in
+            guard let list, let current = try? Folder.open(path: root.path, column: .name, ascending: true, foldersFirst: true, showHidden: false) else { return }
+            list.show(current, at: root, selecting: names)
+            list.focus()
+            if rename { list.beginRename() }
+        }
+        (window.firstResponder as? NSTextView)?.setSelectedRange(NSRange(location: 0, length: 2))
+        (window.firstResponder as? NSTextView)?.insertText("99", replacementRange: NSRange(location: NSNotFound, length: 0))
+        check(caret(2), "caret after typing")
+        arrow(true)
+        pump(until: { list.isRenaming && list.selectedNames == [next] }, seconds: 3)
+        check(caret(2) && list.selectedNames == [next] && fm.fileExists(atPath: root.appendingPathComponent("99_Report.csv").path),
+              "renaming and re-sorting keeps the intended next file")
+    }
+
     /// The rows change while a name is being edited: the file now in that row got the name.
     private static func renameTarget(_ root: URL, then done: @escaping () -> Void) {
+        renameCaret(root.appendingPathComponent("rename-caret"))
         let dir = root.appendingPathComponent("rename-target"), fm = FileManager.default, grouped = withoutGroups()
         func names() -> [String] { ((try? fm.contentsOfDirectory(atPath: dir.path)) ?? []).sorted() }
         /// `files`, with "mine.md" typed as the new name of `file` and not yet confirmed.

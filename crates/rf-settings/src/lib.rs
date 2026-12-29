@@ -2098,6 +2098,8 @@ pub struct Settings {
     /// In the rename box Down and Up apply the name and edit the next or the previous item's, as Tab and Shift+Tab always do
     /// (issue 5137). Off by default.
     pub rename_arrows: bool,
+    /// Keep the insertion point when moving between names with Up and Down. Tab still selects the stem.
+    pub rename_keep_caret: bool,
     pub select_on_hover: bool,
     /// Each tab as wide as its name (within the usual limits) instead of all tabs equally wide. Issue 119.
     pub tabs_fit_names: bool,
@@ -3436,6 +3438,7 @@ impl Default for Settings {
             same_name_number: SameNameNumber::Spaced,
             rename_new_item: true,
             rename_arrows: false,
+            rename_keep_caret: false,
             select_on_hover: false,
             tabs_fit_names: false,
             inactive_tab_style: InactiveTabStyle::Off,
@@ -4876,6 +4879,20 @@ mod dialog_auto_jump_tests {
         assert!(Settings::parse_lenient(&saved).unwrap().dialog_auto_jump);
         assert!(s.dialog_open_tabs && Settings::parse_lenient("").unwrap().dialog_open_tabs, "as it was before the switch (issue 7446)");
         assert!(!Settings::parse_lenient("dialog_open_tabs = false").unwrap().dialog_open_tabs);
+    }
+}
+
+#[cfg(test)]
+mod rename_caret_tests {
+    use super::Settings;
+
+    #[test]
+    fn existing_arrow_users_keep_stem_selection_until_they_opt_in() {
+        let mut s = Settings::parse_lenient("rename_arrows = true").unwrap();
+        assert!(s.rename_arrows && !s.rename_keep_caret);
+        s.rename_keep_caret = true;
+        let back = Settings::parse_lenient(&toml::to_string_pretty(&s).unwrap()).unwrap();
+        assert!(back.rename_arrows && back.rename_keep_caret);
     }
 }
 

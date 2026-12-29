@@ -7421,6 +7421,14 @@ fn files(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         Some(t!("↓ yazılan adı uygular ve alttaki öğenin adını düzenlemeye açar, ↑ üsttekinin adını. Öğelerin alt alta durduğu görünümlerde çalışır. Sekme tuşu bunu her zaman yapar.")),
         sw("rename-arrows", p, s.rename_arrows, |s, v| s.rename_arrows = v),
     ));
+    let caret = card(
+        p,
+        L::TextCursorInput,
+        t!("↑ ve ↓ ile adlar arasında geçerken imlecin yerini koru"),
+        Some(t!("Metin seçiliyse ilk basışta ↑ seçimin başına, ↓ sonuna gider. Sondan saymak için Ctrl tuşunu basılı tutun.")),
+        sw("rename-keep-caret", p, s.rename_keep_caret, |s, v| s.rename_keep_caret = v),
+    );
+    v.push(needs_on(p, "rename-arrows-on", s.rename_arrows, &crate::settings_keys::title_now(t!("Ad düzenlenirken ↑ ve ↓ komşu öğenin adına geçer"), s), caret, |_, cx| settings::update(cx, |s| s.rename_arrows = true)));
     part_at(v.len(), Sub::FilesArchives);
     // (where archives open is the switch's own row now: it was left out while archives opened in another program)
     let (pp, open_in) = (*p, s.archives_open_in);
