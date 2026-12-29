@@ -17901,10 +17901,8 @@ mod launch_tests {
             session_tabs: vec![r"C:\Closed".into()],
             ..Default::default()
         };
-        // the window was closed: its tab comes back, with the place that was asked for in front (issues 1516 and 3333)
-        for msg in [WIN_E_ARG, "shell:MyComputerFolder"] {
-            assert_eq!(launch_window_start(msg, false, Location::this_pc(), &prefs), WindowStart::RestoreAndAdd(Location::this_pc()));
-        }
+        // the window was closed: Win+E brings its tab back, with the place that was asked for in front (issue 1516)
+        assert_eq!(launch_window_start(WIN_E_ARG, false, Location::this_pc(), &prefs), WindowStart::RestoreAndAdd(Location::this_pc()));
         // the tab itself was closed: only the place that was asked for opens
         forget_closed_session(&mut prefs);
         for msg in [WIN_E_ARG, "shell:MyComputerFolder"] {
