@@ -1627,30 +1627,38 @@ mod mf_tests {
             let mut wav = [b"RIFF".as_slice(), &8036u32.to_le_bytes(), b"WAVEfmt ", &[16, 0, 0, 0, 1, 0, 1, 0, 0x40, 0x1F, 0, 0, 0x80, 0x3E, 0, 0, 2, 0, 16, 0], b"data"].concat();
             wav.extend(8000u32.to_le_bytes());
             wav.resize(wav.len() + 8000, 0);
-            let file = deep.join("a.wav");
-            std::fs::write(&file, &wav).unwrap();
-            media_play(0, &file, None);
-            let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
-            let plays = loop {
-                let mut msg = MSG::default();
-                while unsafe { PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE) }.as_bool() {
-                    unsafe { DispatchMessageW(&msg) };
-                }
-                if rx.try_recv().is_ok() || std::time::Instant::now() > until {
-                    break false;
-                }
-                if media_state().is_some_and(|s| s.position > 0.0) {
-                    break true;
-                }
-                std::thread::sleep(std::time::Duration::from_millis(5));
+            let plays = |file: &Path| {
+                std::fs::write(file, &wav).unwrap();
+                media_play(0, file, None);
+                let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+                let plays = loop {
+                    let mut msg = MSG::default();
+                    while unsafe { PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE) }.as_bool() {
+                        unsafe { DispatchMessageW(&msg) };
+                    }
+                    if rx.try_recv().is_ok() || std::time::Instant::now() > until {
+                        break false;
+                    }
+                    if media_state().is_some_and(|s| s.position > 0.0) {
+                        break true;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                };
+                hide();
+                plays
             };
-            hide();
+            // (a machine with no sound device plays neither)
+            let (short, long) = (plays(&base.join("a.wav")), plays(&deep.join("a.wav")));
             set_media_events(|_| {});
             if let Some(old) = HOST.with(|h| h.borrow_mut().take()) {
                 destroy_host(old);
             }
             let _ = std::fs::remove_dir_all(&base);
-            assert!(plays, "it was said not to play");
+            if !short {
+                eprintln!("no sound can be played here, skipped");
+                return;
+            }
+            assert!(long, "it was said not to play");
         })
         .join()
         .unwrap();
