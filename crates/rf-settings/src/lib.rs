@@ -1683,6 +1683,8 @@ pub struct Settings {
     pub menu_side_buttons: bool,
     /// Every command in the right-click menu without Shift (off: the seldom needed ones come with Shift+right click).
     pub menu_show_all: bool,
+    /// The right-click menu of programs (.exe, .com) has "Open with" only with Shift (off: it has it as every file does; issue 3017).
+    pub menu_programs_no_open_with: bool,
     /// A new tab (Ctrl+T, the + button) puts the keyboard in the address bar, ready for a typed or pasted path (issue 240).
     pub new_tab_address: bool,
     /// Backspace opens the parent folder instead of going back in history (PR 1248). Off.
@@ -3232,6 +3234,7 @@ impl Default for Settings {
             tab_wheel_switch: false,
             menu_side_buttons: true,
             menu_show_all: false,
+            menu_programs_no_open_with: false,
             new_tab_address: false,
             backspace_to_parent: false,
             drive_menu_on_path_click: false,
