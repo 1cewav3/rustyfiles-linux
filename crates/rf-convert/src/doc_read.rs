@@ -1627,8 +1627,17 @@ fn docx_runs(parent: roxmltree::Node<'_, '_>, style: &Style, spans: &mut Vec<Spa
                         // (Word writes a group of pictures or a text box twice, for itself and for older programs: one is read)
                         "AlternateContent" => {
                             let one = c.children().find(|x| is_el(*x, "Choice")).or_else(|| c.children().find(|x| is_el(*x, "Fallback")));
-                            for d in one.into_iter().flat_map(|x| x.children()).filter(|d| matches!(d.tag_name().name(), "drawing" | "pict" | "object")) {
-                                docx_picture(d, images, cx);
+                            for d in one.into_iter().flat_map(|x| x.children()) {
+                                match d.tag_name().name() {
+                                    "drawing" | "pict" | "object" => docx_picture(d, images, cx),
+                                    // (an emoji is named by its number)
+                                    "symEx" if !hidden => {
+                                        if let Some(emoji) = attr(d, "char").and_then(|v| u32::from_str_radix(v, 16).ok()).and_then(char::from_u32) {
+                                            spans.push(s.span(&emoji.to_string()));
+                                        }
+                                    }
+                                    _ => {}
+                                }
                             }
                         }
                         _ => {}
@@ -2176,6 +2185,19 @@ mod tests {
         z.write_all(b"<w:document xmlns:w=\"w\" xmlns:mc=\"mc\" xmlns:a=\"a\" xmlns:r=\"r\" xmlns:v=\"v\"><w:body><w:p><w:r><mc:AlternateContent><mc:Choice><w:drawing><a:blip r:embed=\"r1\"/></w:drawing></mc:Choice><mc:Fallback><w:pict><v:imagedata r:id=\"r1\"/></w:pict></mc:Fallback></mc:AlternateContent></w:r></w:p></w:body></w:document>").unwrap();
         let d = docx(&z.finish().unwrap().into_inner()).unwrap();
         assert!(matches!(&d.blocks[..], [Block::Image(i)] if i.width == 3), "{:?}", d.blocks);
+    }
+
+    /// Word 365 writes an emoji twice: as a symbol of its own for itself, and as text for older programs.
+    #[test]
+    fn an_emoji_of_a_word_file_is_kept() {
+        use std::io::Write as _;
+        let emoji = |code: &str, text: &str, pr: &str| format!("<w:r>{pr}<mc:AlternateContent><mc:Choice Requires=\"w16se\"><w16se:symEx w16se:font=\"Segoe UI Emoji\" w16se:char=\"{code}\"/></mc:Choice><mc:Fallback><w:t>{text}</w:t></mc:Fallback></mc:AlternateContent></w:r>");
+        let body = format!("<w:p><w:r><w:t xml:space=\"preserve\">Done </w:t></w:r>{}{}<w:r><w:t>!</w:t></w:r></w:p>", emoji("1F60A", "\u{1F60A}", ""), emoji("1F600", "\u{1F600}", "<w:rPr><w:vanish/></w:rPr>"));
+        let mut z = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        z.start_file("word/document.xml", zip::write::SimpleFileOptions::default()).unwrap();
+        write!(z, "<w:document xmlns:w=\"w\" xmlns:mc=\"mc\" xmlns:w16se=\"w16se\"><w:body>{body}</w:body></w:document>").unwrap();
+        let d = docx(&z.finish().unwrap().into_inner()).unwrap();
+        assert!(matches!(&d.blocks[..], [Block::Para(s)] if spans_text(s) == "Done \u{1F60A}!"), "{:?}", d.blocks);
     }
 
     #[test]
