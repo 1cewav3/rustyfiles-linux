@@ -178,6 +178,8 @@ pub const EN: &[(&str, &str)] = &[
     ("Dosya yaşı", "File age"),
     ("Isı haritası stili", "Heatmap style"),
     ("Isı haritası tarihi", "Heatmap date"),
+    ("Aç ve Kaydet pencerelerinde de", "In Open and Save windows too"),
+    ("Kapalıyken bu pencerelerde öğeler renklenmez, seçili olanlar daha kolay görünür.", "When off, items in those windows have no tint, so the selected ones are easier to see."),
     ("En yenisi (değiştirme veya oluşturma)", "Later of modified and created"),
     ("Yalnızca değiştirme tarihi", "Modified date only"),
     ("Yedekten geri yüklenen dosyalar yeni oluşturulmuş sayılır ve yeni görünür. Yalnızca değiştirme tarihi seçilirse gerçek yaşlarıyla renklenirler.", "Files restored from a backup count as just created, so they look new. With the modified date only, they are coloured by their real age."),

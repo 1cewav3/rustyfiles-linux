@@ -3733,13 +3733,19 @@ impl FolderView {
         .detach();
     }
 
+    /// Whether the "Recent changes heatmap" fills the items' boxes here: in an Open/Save window it has a switch of its own, because a
+    /// tinted tile was taken for a selected one there (issue 7623).
+    fn tints_by_age(&self, s: &crate::settings::Settings) -> bool {
+        s.heatmap && (s.heatmap_in_dialogs || !self.picking)
+    }
+
     fn render_col_rows(&mut self, range: std::ops::Range<usize>, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let list_text = crate::settings::list_text_px(window);
         let hover_select = cx.global::<crate::settings::Settings>().select_on_hover;
         let ext = ExtDisplay::from_settings(cx.global::<crate::settings::Settings>());
         let alternating = cx.global::<crate::settings::Settings>().alternating_rows;
         let go_on = stripes_go_on(cx);
-        let heat_now = cx.global::<crate::settings::Settings>().heatmap.then(now_ms);
+        let heat_now = self.tints_by_age(cx.global::<crate::settings::Settings>()).then(now_ms);
         let p = Palette::for_window(window);
         let row_icons = icons::RowIcons::new(cx.global::<crate::settings::Settings>(), p.dark, px(COL_ROW_H));
         // Settings › "Colour file names by type" (issue 2324)
@@ -7853,7 +7859,7 @@ impl FolderView {
             renamed: self.renamed.clone(),
             hover: Palette::for_window(window).hover,
             compare_marks: self.compare_marks(cx),
-            heat_now: cx.global::<crate::settings::Settings>().heatmap.then(now_ms),
+            heat_now: self.tints_by_age(cx.global::<crate::settings::Settings>()).then(now_ms),
             a11y: window.is_a11y_active(),
         };
         // Settings → "Alternating row colors": every other line across all the columns, under them, from the left padding to the
@@ -8140,7 +8146,7 @@ impl FolderView {
             renamed: self.renamed.clone(),
             hover: p.hover,
             compare_marks: self.compare_marks(cx),
-            heat_now: cx.global::<crate::settings::Settings>().heatmap.then(now_ms),
+            heat_now: self.tints_by_age(cx.global::<crate::settings::Settings>()).then(now_ms),
             a11y: window.is_a11y_active(),
         };
         for u in range {
@@ -8221,7 +8227,7 @@ impl FolderView {
         let mut out = Vec::with_capacity(range.len());
         let (_, slice_h) = self.grid_slices();
         let compare_marks = self.compare_marks(cx);
-        let mut g = GridCellCtx { hover_select, p, tile_w, row_h, thumb_px, style, visual_px, ext, renamed, hover: p.hover, compare_marks, heat_now: cx.global::<crate::settings::Settings>().heatmap.then(now_ms), a11y: window.is_a11y_active() };
+        let mut g = GridCellCtx { hover_select, p, tile_w, row_h, thumb_px, style, visual_px, ext, renamed, hover: p.hover, compare_marks, heat_now: self.tints_by_age(cx.global::<crate::settings::Settings>()).then(now_ms), a11y: window.is_a11y_active() };
         // the row of tiles (by its first tile) that the lines above have drawn already
         let mut drawn = None;
         let go_on = style == GridStyle::List && stripes_go_on(cx);
@@ -12513,7 +12519,7 @@ impl FolderView {
         // (see render_col_rows)
         let a11y = window.is_a11y_active();
         // (with the style "column" the age has a column of its own and the rows stay plain)
-        let heat_now = (prefs.heatmap && !heat_column(prefs)).then(now_ms);
+        let heat_now = (self.tints_by_age(prefs) && !heat_column(prefs)).then(now_ms);
         let measurable = self.location().path().is_none_or(crate::archive_view::folder_has_size);
         let folder_sizes = self.folder_sizes_here(cx) || prefs.folder_sizes_everything;
         let on_disk = prefs.folder_size_on_disk;
