@@ -111,6 +111,9 @@ pub struct Preview {
     folder: Option<WeakEntity<crate::folder_view::FolderView>>,
     /// Which folders of the Folder contents tree are open, and the children read for them so far.
     tree: FolderTree,
+    /// A file of the Folder contents tree the pointer rests on (hover peek), and one a single click keeps shown.
+    peek_hover: Option<(PathBuf, Entry)>,
+    peek_click: Option<(PathBuf, Entry)>,
     _extra_task: Option<Task<()>>,
     /// Our own audio / video player for the current target (Media Foundation, in the host
     /// window): created on the first Play, never by just selecting a file.
@@ -878,6 +881,8 @@ impl Preview {
             extra: None,
             folder: None,
             tree: FolderTree::default(),
+            peek_hover: None,
+            peek_click: None,
             _extra_task: None,
             player: None,
             resume: None,
@@ -1942,7 +1947,11 @@ impl Preview {
                 cx.notify();
                 return;
             }
-            TargetDecision::New => self.tree = FolderTree::default(),
+            TargetDecision::New => {
+                self.tree = FolderTree::default();
+                self.peek_hover = None;
+                self.peek_click = None;
+            }
         }
         self.histogram = None;
         // A video poster must not stand in for a document while its handler is being looked up.
@@ -2256,6 +2265,31 @@ impl Preview {
         .detach();
     }
 
+    /// The file the pointer is over in the Folder contents tree: its picture shows in the visual box until the pointer leaves.
+    fn set_hover_peek(&mut self, peek: Option<(PathBuf, Entry)>, cx: &mut Context<Self>) {
+        if self.peek_hover.as_ref().map(|(p, _)| p) == peek.as_ref().map(|(p, _)| p) {
+            return;
+        }
+        self.peek_hover = peek;
+        cx.notify();
+    }
+
+    /// A single click on a file row of the Folder contents tree keeps its picture up; a second click on the same row puts the
+    /// folder's own picture back. (Single clicks on folder rows toggle the tree; double clicks open the row as before.)
+    fn toggle_click_peek(&mut self, path: PathBuf, entry: Entry, cx: &mut Context<Self>) {
+        if self.peek_click.as_ref().is_some_and(|(p, _)| *p == path) {
+            self.peek_click = None;
+        } else {
+            self.peek_click = Some((path, entry));
+        }
+        cx.notify();
+    }
+
+    fn clear_click_peek(&mut self, cx: &mut Context<Self>) {
+        self.peek_click = None;
+        cx.notify();
+    }
+
     /// Walks `path` for the pane's folder size, on a background thread (the shared size cache); a newer target stops it.
     fn start_folder_size(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -2419,6 +2453,9 @@ fn render_extra_sized(
                 let row_path = row.path.clone();
                 let is_dir = row.dir;
                 let toggle_path = row.path.clone();
+                let hover_path = row.path.clone();
+                let peek_entry = Entry::new(&row.name, if row.dir { rf_core::EntryKind::Dir } else { rf_core::EntryKind::File }, row.size, 0, 0, 0);
+                let hover_entry = peek_entry.clone();
                 let chevron: AnyElement = if following && row.dir {
                     div()
                         .id(("pv-extra-toggle", i))
@@ -2449,19 +2486,34 @@ fn render_extra_sized(
                     .gap_2()
                     .items_center()
                     .text_xs()
-                    .when(following && folder.is_some() && !row.note, |d| {
+                    .when(following && !row.note, |d| {
                         d.cursor_pointer().hover(|s| s.bg(p.hover)).on_mouse_down(
                             MouseButton::Left,
-                            cx.listener(move |_, ev: &MouseDownEvent, _, cx| {
+                            cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
                                 // (a single click stays: selecting the item would change the pane under the pointer
                                 // before the second click arrives)
-                                if ev.click_count >= 2
-                                    && let Some(folder) = folder.clone().and_then(|f| f.upgrade())
-                                {
-                                    folder.update(cx, |v, cx| v.open_preview_row(row_path.clone(), is_dir, cx));
+                                if ev.click_count >= 2 {
+                                    this.clear_click_peek(cx);
+                                    if let Some(folder) = folder.clone().and_then(|f| f.upgrade()) {
+                                        folder.update(cx, |v, cx| v.open_preview_row(row_path.clone(), is_dir, cx));
+                                    }
+                                } else if is_dir {
+                                    this.clear_click_peek(cx);
+                                    this.toggle_folder_tree(row_path.clone(), cx);
+                                } else {
+                                    this.toggle_click_peek(row_path.clone(), peek_entry.clone(), cx);
                                 }
                             }),
                         )
+                        .when(!row.dir, |d| {
+                            d.on_hover(cx.listener(move |this, on: &bool, _, cx| {
+                                if *on {
+                                    this.set_hover_peek(Some((hover_path.clone(), hover_entry.clone())), cx);
+                                } else if this.peek_hover.as_ref().is_some_and(|(p, _)| *p == hover_path) {
+                                    this.set_hover_peek(None, cx);
+                                }
+                            }))
+                        })
                     })
                     // (an archive's list has nothing to open, and keeps its rows at the edge)
                     .when(following, |d| d.child(chevron))
@@ -2635,6 +2687,9 @@ impl Preview {
         }
         let cat = self.effective_category(&path, &e);
         let dir = path.parent().map(Path::to_path_buf).unwrap_or_default();
+        // (hovering or clicking a file of the Folder contents tree shows its picture in the box above the tree)
+        let peek = self.peek_click.clone().or_else(|| self.peek_hover.clone());
+        let shown_name = peek.as_ref().map(|(_, pe)| pe.name.clone()).unwrap_or_else(|| e.name.clone());
         let real = self.real_of(&path);
         let pdf = self.own_pdf(real.as_ref(), &e, p.hover, cx);
         let handler = pdf.is_none() && !self.is_hidden() && real.is_some() && self.wants_handler(&path, &e, cx);
@@ -2704,24 +2759,32 @@ impl Preview {
                 };
                 pane_picture_px(logical * window.scale_factor())
             };
-            let thumb = self.thumb_or_hold(&dir, &e, want, cx);
+            let peek_cat = peek.as_ref().filter(|(_, pe)| !pe.is_dir()).map(|(pp, pe)| self.effective_category(pp, pe));
+            let thumb = if let Some((pp, pe)) = peek.as_ref().filter(|(_, pe)| !pe.is_dir()) {
+                let pdir = pp.parent().map(Path::to_path_buf).unwrap_or_default();
+                let want = pane_ask_px(pe, want);
+                self.images.update(cx, |c, cx| c.pane_picture(&pdir, pe, want, cx)).0
+            } else {
+                self.thumb_or_hold(&dir, &e, want, cx)
+            };
             // Settings › "Windows' icons while pictures load" › "Preview pane": what has no picture shows Windows' own big icon for its
             // type (a folder's, a program's own), as Explorer's preview pane does, instead of ours
-            let preview_win_icons = cx.global::<crate::settings::Settings>().effective_windows_preview_icons().applies(e.is_dir());
+            let preview_win_icons = peek_cat.is_none() && cx.global::<crate::settings::Settings>().effective_windows_preview_icons().applies(e.is_dir());
             // (a program's, a shortcut's or a `.url`'s own icon is the file's own picture, not a placeholder for one still loading: it comes
             //  from `thumb_or_hold` whatever this setting says, so it is not asked for twice — issue 3290)
-            let windows_icon = if thumb.is_none() && preview_win_icons && !icons::has_own_icon(&e) {
+            let windows_icon = if peek_cat.is_none() && thumb.is_none() && preview_win_icons && !icons::has_own_icon(&e) {
                 self.images.update(cx, |c, cx| c.windows_icon(&dir, &e, 256, cx))
             } else {
                 None
             };
             // The picture keeps a 12 px breathing room inside its box, as it did before the box could be dragged taller.
             let image_h = (picture_h - 12.).max(0.);
+            let shown_cat = peek_cat.unwrap_or(cat);
             let visual: AnyElement = match (thumb, windows_icon) {
                 (Some(im), _) => img(im).w_full().map(|i| if fill { i.h_full() } else { i.h(px(image_h)) }).object_fit(ObjectFit::Contain).into_any_element(),
                 (None, Some(icon)) => img(icon).size(px(128.)).object_fit(ObjectFit::Contain).into_any_element(),
                 (None, None) if preview_win_icons => div().size(px(96.)).flex_shrink_0().into_any_element(),
-                (None, None) => Icon::new(icons::icon_for(cat)).size(px(96.)).text_color(theme::kind_color(cat, p.dark)).into_any_element(),
+                (None, None) => Icon::new(icons::icon_for(shown_cat)).size(px(96.)).text_color(theme::kind_color(shown_cat, p.dark)).into_any_element(),
             };
             div()
                 .w_full()
@@ -2765,10 +2828,22 @@ impl Preview {
             })
             .when(playable, |c| c.child(self.render_player_bar(&p, video, cx)))
             .child(
-                div()
-                    .text_sm()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(crate::rtl::display_text(&e.name)),
+                h_flex()
+                    .items_center()
+                    .gap_2()
+                    .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(crate::rtl::display_text(&shown_name)))
+                    .when(self.peek_click.is_some(), |d| {
+                        d.child(
+                            div()
+                                .id("pv-peek-close")
+                                .px_1p5()
+                                .rounded(theme::RADIUS_SM)
+                                .cursor_pointer()
+                                .hover(|s| s.bg(p.pressed))
+                                .child(Icon::new(L::X).size(icon::XS).text_color(p.text_secondary))
+                                .on_click(cx.listener(|this, _, _, cx| this.clear_click_peek(cx))),
+                        )
+                    }),
             );
 
         if let Some((tp, text)) = &self.text {
