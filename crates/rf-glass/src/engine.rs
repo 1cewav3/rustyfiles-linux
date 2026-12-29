@@ -1670,11 +1670,14 @@ impl Engine {
 
     /// Takes the verdict of a look at the z order: every shown window is covered when the answer says so (a window the walk did not meet
     /// is not, and neither is one with nothing to show). Changes nothing a window reports: see the module docs.
+    /// A window that is opening is never covered: it stays off the screen until its first glass frame, so without one it waited out the
+    /// app's whole limit (300 ms) whenever it opened under another window, and came up without the glass. The first look after it has
+    /// opened marks it as any other.
     fn apply_cover(&mut self, answer: &BTreeMap<isize, bool>, now: Instant) {
         let mut uncovered = false;
         for w in self.wins.values_mut().filter(|w| w.visible) {
             let Some(geo) = w.geo else { continue };
-            let covered = glass_on_screen(&geo, w.shape).is_some() && answer.get(&w.hwnd).copied().unwrap_or(false);
+            let covered = !super::is_opening(w.hwnd) && glass_on_screen(&geo, w.shape).is_some() && answer.get(&w.hwnd).copied().unwrap_or(false);
             let was = w.covered;
             if w.set_covered(covered) {
                 log::debug!("glass: window {:#x} is in view again", w.hwnd);
@@ -2722,6 +2725,21 @@ mod tests {
         e.cover_due = false;
         e.apply_cover(&all_covered, Instant::now());
         assert!(e.wins.get(&1).unwrap().covered, "and a glass with an area that is under others is covered, as any");
+    }
+
+    /// A window opening under another one gets its first frame (the app keeps it off the screen until then); once open it is covered.
+    #[test]
+    fn a_window_that_is_opening_is_not_covered_until_it_has_opened() {
+        let hwnd = 0x7e57_0001;
+        let mut e = idle_engine(CaptureMode::Session);
+        e.wins.insert(hwnd, settled_window(hwnd, geo_at(0, 0, 400, 300, 1)));
+        let under = BTreeMap::from([(hwnd, true)]);
+        super::super::set_opening(hwnd, true);
+        e.apply_cover(&under, Instant::now());
+        assert!(e.wins.get(&hwnd).unwrap().active(), "it is worked for while the app waits for its glass");
+        super::super::set_opening(hwnd, false);
+        e.apply_cover(&under, Instant::now());
+        assert!(e.wins.get(&hwnd).unwrap().covered, "and is left out as any other window from then on");
     }
 
     /// A covered window whose shape moves may come into view by it; a shape that moves in a window in view changes nothing about that.
