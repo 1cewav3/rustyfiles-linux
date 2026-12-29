@@ -606,6 +606,8 @@ impl SidebarTree {
         self.was_home = home;
         let s = cx.global::<crate::settings::Settings>();
         let filter = TreeFilter { show_hidden: s.show_hidden, show_system: s.show_system_files, dot_hidden: !s.show_dot_files };
+        // (a place the sidebar already shows selected, a pinned Desktop, is not opened in the tree as well: Discord, 2026-11-29, a click
+        // on the pinned Desktop unfolded the whole user folder below; `follow_pin` is the switch for those who want it. Issue 7670)
         // Only one tree should expand and scroll for each navigation.
         let follow = s.sidebar_tree_follow && !shown_elsewhere;
         let mut changed = self.model.set_filter(filter);
@@ -1424,7 +1426,8 @@ impl Render for SidebarTree {
         self.taller = self.taller_rows(f32::from(window.rem_size()), cx);
         let now = self.now();
         if let Some(row) = self.model.take_scroll_target() {
-            // Only an explicit request to reveal a pin should scroll the sidebar under the pointer (issue 7670).
+            // The sidebar is not scrolled under the pointer: following a click on a drive or a tag by scrolling took the row just clicked
+            // away. Only an explicit request to reveal a pin does it (issue 7670).
             let reveal_pin = self.pin.is_none() && cx.global::<crate::settings::Settings>().sidebar_tree_follow_pins
                 && self.places.read(cx).pinned.iter().any(|pin| self.model.is_marked(&pin.path));
             if reveal_pin || !self.scroll.bounds().contains(&window.mouse_position()) {
