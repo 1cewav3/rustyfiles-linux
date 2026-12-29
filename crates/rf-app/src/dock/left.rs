@@ -1264,7 +1264,7 @@ impl Render for LeftIsland {
                                 if let Some(mid) = super::host::middle_island_on(me.mon, cx) {
                                     mid.read(cx).target_for_click(&mut app, cx);
                                 }
-                                super::actions::click_app_reporting(&app, rf_win::dock::foreground_root(), super::open_here::wish(me.mon, &app, cx), |_| {})
+                                super::actions::click_app_reporting(&app, super::actions::click_action(&app, cx), super::open_here::wish(me.mon, &app, cx), |_| {})
                             }))
                             .on_mouse_up(MouseButton::Right, move |ev: &MouseUpEvent, window, cx| {
                                 if ev.modifiers.shift {

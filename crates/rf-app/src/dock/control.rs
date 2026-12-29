@@ -278,6 +278,8 @@ pub struct Keys {
     /// A middle click on a running app's icon closes it instead of starting another instance: read from the file when the click
     /// comes.
     pub middle_click_close: bool,
+    /// A click on the icon of the app in front goes to its next window: read from the file when the click comes.
+    pub click_next_window: bool,
     /// The room between the islands opens the dock's menu on a right click: the running dock makes or removes the windows for it.
     pub gap_menu: bool,
     /// A click between two icons does not wait for a second one: the running dock reads it when the click comes.
@@ -477,6 +479,7 @@ impl Keys {
             app_menu: s.dock_app_menu,
             app_menu_hidden: s.dock_app_menu_hidden.clone(),
             middle_click_close: s.dock_middle_click_close,
+            click_next_window: s.dock_click_next_window,
             gap_menu: s.dock_gap_menu,
             gap_click_at_once: s.dock_gap_click_at_once,
             hide_volume_popup: s.dock_hide_volume_popup,
@@ -943,6 +946,7 @@ mod tests {
             |s| s.dock_app_menu = false,
             |s| s.dock_app_menu_hidden = vec!["admin".into()],
             |s| s.dock_middle_click_close = true,
+            |s| s.dock_click_next_window = true,
             |s| s.dock_gap_menu = true,
             |s| s.dock_gap_click_at_once = true,
             |s| s.dock_hide_volume_popup = true,
