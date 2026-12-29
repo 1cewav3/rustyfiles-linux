@@ -6471,9 +6471,13 @@ impl Workspace {
         match k {
             TcKey::Copy | TcKey::Move if dual && cx.global::<crate::settings::Settings>().tc_confirm_ops => {
                 let kind = if k == TcKey::Copy { rf_win::fileops::Transfer::Copy } else { rf_win::fileops::Transfer::Move };
-                let (paths, renaming) = view.update(cx, |v, _| {
-                    let paths = if v.location().cloud_address().is_some() { v.transfer_sources() } else { v.selection_paths() };
-                    (paths, v.renaming.is_some())
+                // (a phone's items have no path on a disk: the question takes them by their parsing names, as F5 without the question
+                // does, and lists them by the names the file list shows. With `selection_paths` alone the list of a phone's folder was
+                // empty, so the question never opened and F5 / F6 did nothing there)
+                let (paths, names, renaming) = view.update(cx, |v, _| {
+                    let paths = if v.location().cloud_address().is_some() || is_device_folder(v.location()) { v.transfer_sources() } else { v.selection_paths() };
+                    let names = v.transfer_names(&paths);
+                    (paths, names, v.renaming.is_some())
                 });
                 let target = self.other_pane(&view).and_then(|o| match o.read(cx).location() {
                     loc if loc.cloud_address().is_some() => loc.cloud_address().map(|p| p.to_string_lossy().into_owned()),
@@ -6481,7 +6485,7 @@ impl Workspace {
                     _ => None,
                 });
                 match target {
-                    Some(target) if !paths.is_empty() && !renaming => crate::tc_confirm::show_transfer(kind, paths, target, window, cx),
+                    Some(target) if !paths.is_empty() && !renaming => crate::tc_confirm::show_transfer(kind, paths, names, target, window, cx),
                     // (a phone's folder or a server in the other pane has no path for the box: copied or moved at once, as without
                     // the question, where F5 and F6 did nothing with the question on)
                     None if !renaming => view.update(cx, |v, cx| v.to_other_pane(kind, cx)),

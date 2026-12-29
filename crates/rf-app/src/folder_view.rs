@@ -10264,6 +10264,18 @@ impl FolderView {
         self.selection_paths()
     }
 
+    /// What the F5 / F6 question lists for `paths` (from [`Self::transfer_sources`]): the names the file list shows. A phone's items
+    /// are named by their shell names, as their paths end in shell ids.
+    pub fn transfer_names(&self, paths: &[PathBuf]) -> Vec<String> {
+        if matches!(self.location(), Location::Shell { .. }) {
+            let items: Vec<rf_win::shellfolder::ShellChild> = self.acted_on().into_iter().filter_map(|i| self.shell_items.get(i as usize).cloned()).collect();
+            if items.len() == paths.len() {
+                return crate::tc_confirm::shell_item_names(&items);
+            }
+        }
+        crate::tc_confirm::item_names(paths)
+    }
+
     /// The marked items' paths only (what the script interface tells: no item under the cursor stands in for them).
     pub fn marked_paths(&self) -> Vec<PathBuf> {
         let mut v: Vec<u32> = self.selected.iter().copied().collect();
