@@ -777,7 +777,7 @@ enum SelfTest {
                             ArchiveDrag.current = nil
                             DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
                                 check(fm.fileExists(atPath: d.appendingPathComponent("inner/note.txt").path), "a folder dragged out of an archive arrives whole")
-                                unreadable(root) { links(root) { inside(root) { symlinkBadge(root) { dualPaneMove(root) { closedWindowFreed(root) { besideName(root) { replacedPicture(root) { folderAlias(root) { ownFolderIcon(root) { listWheel(root) { hyperSearch(root) { columnsRows(root) { scrollBars(root) { dropOnPicture(root) { dropInGap(root) { showInOpenTab(root) { searchText(root) { foreignDropPromises(root) { tagDots(root) { renameTarget(root) { finish(root) } } } } } } } } } } } } } } } } } } } } }
+                                unreadable(root) { links(root) { inside(root) { symlinkBadge(root) { dualPaneMove(root) { closedWindowFreed(root) { besideName(root) { replacedPicture(root) { folderAlias(root) { ownFolderIcon(root) { listWheel(root) { hyperSearch(root) { columnsRows(root) { scrollBars(root) { dropOnPicture(root) { dropInGap(root) { showInOpenTab(root) { searchText(root) { foreignDropPromises(root) { tagDots(root) { renameTarget(root) { refusedName(root) { finish(root) } } } } } } } } } } } } } } } } } } } } } }
                             }
                         }
                         DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
@@ -2485,6 +2485,37 @@ enum SelfTest {
         }
         grouped()
         done()
+    }
+
+    /// A name that is refused kept showing in the list, as if the item had it.
+    private static func refusedName(_ root: URL, then done: @escaping () -> Void) {
+        let dir = root.appendingPathComponent("refused-name"), fm = FileManager.default, grouped = withoutGroups()
+        try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        for f in ["a.txt", "taken.txt"] { fm.createFile(atPath: dir.appendingPathComponent(f).path, contents: Data("a".utf8)) }
+        @MainActor func next(_ cases: ArraySlice<(ViewMode, String, String)>) {
+            guard let (mode, name, what) = cases.first else { grouped(); return done() }
+            let (list, window) = dropList(dir, mode)
+            var error: String?
+            list.onError = { error = $0 }
+            if let folder = list.folder { list.show(folder, at: dir, selecting: ["a.txt"]) }
+            list.beginRename()
+            let editor = window.firstResponder as? NSTextView
+            editor?.insertText(name, replacementRange: NSRange(location: 0, length: 5))
+            let typed = editor?.string == name
+            list.focus()
+            // (not pumped: the answer comes on the main queue, which this runs on)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                MainActor.assumeIsolated {
+                    let shown = list.folder?.rowOf(name: "a.txt").flatMap { list.nameField(Int($0), make: false)?.stringValue }
+                    check(typed && error != nil && shown == "a.txt",
+                          "\(mode): after \(what) is refused the old name shows again (got \(shown?.prefix(20) ?? "none"), \(error == nil ? "not refused" : "refused"))")
+                    window.orderOut(nil)
+                    next(cases.dropFirst())
+                }
+            }
+        }
+        next([(.details, "a/b.txt", "a name with a slash"), (.columns, String(repeating: "x", count: 300) + ".txt", "a name that is too long"),
+              (.tiles, "taken.txt", "another file's name")])
     }
 
     private static func pump(until ready: () -> Bool, seconds: TimeInterval = 4) {
