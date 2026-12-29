@@ -7,6 +7,19 @@ use windows::Win32::Graphics::Gdi::{
     DT_SINGLELINE, DT_VCENTER, DeleteDC, DeleteObject, DrawTextW, FW_NORMAL, GdiFlush, OUT_DEFAULT_PRECIS, SelectObject, SetBkMode, SetTextColor, TRANSPARENT,
 };
 
+/// Makes fonts that are not installed (the ones the program carries) known to [`line`], for this process only and until it ends. GPUI's
+/// own list of them is DirectWrite's, which GDI does not see: the letters came out in another font.
+pub fn add_fonts<'a>(faces: impl IntoIterator<Item = &'a [u8]>) {
+    for face in faces {
+        let mut count = 0u32;
+        // SAFETY: Windows copies the bytes, which are readable for the length given.
+        let added = unsafe { windows::Win32::Graphics::Gdi::AddFontMemResourceEx(face.as_ptr().cast(), face.len() as u32, None, &raw mut count) };
+        if added.is_invalid() {
+            log::warn!("a font of {} bytes could not be added for drawing off the window", face.len());
+        }
+    }
+}
+
 /// `text` in the middle of a `size` picture, letters `font_px` high: one byte per pixel, 0 = nothing there, 255 = covered. The letters
 /// have one colour (an emoji comes out as its outline).
 pub fn line(text: &str, family: &str, font_px: u32, size: (u32, u32)) -> Option<Vec<u8>> {

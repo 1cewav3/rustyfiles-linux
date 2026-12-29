@@ -478,22 +478,17 @@ fn bookmark_files() -> Vec<PathBuf> {
 
 fn find_bookmark_files() -> Vec<PathBuf> {
     let Some(local) = dirs::data_local_dir() else { return Vec::new() };
-    let mut out = Vec::new();
-    for browser in ["Google\\Chrome", "Microsoft\\Edge"] {
-        let root = local.join(browser).join("User Data");
-        // the profiles the browser knows (Local State → profile.info_cache), else Default
-        let profiles: Vec<String> = std::fs::read(root.join("Local State"))
-            .ok()
-            .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
-            .and_then(|v| v.pointer("/profile/info_cache").and_then(|c| c.as_object()).map(|o| o.keys().cloned().collect()))
-            .unwrap_or_else(|| vec!["Default".to_string()]);
-        for p in profiles {
-            let f = root.join(p).join("Bookmarks");
-            if f.is_file() {
-                out.push(f);
-            }
-        }
-    }
+    ["Google\\Chrome", "Microsoft\\Edge"].iter().flat_map(|browser| bookmark_files_in(&local.join(browser).join("User Data"))).collect()
+}
+
+/// The `Bookmarks` file of every profile folder in a browser's "User Data", found by the folders themselves. WHY NOT FROM `Local State`,
+/// which lists the profiles: the browser keeps the key of its saved passwords in that file too, so a guard program reported a search in
+/// Start as an attempt on the passwords. Nothing here opens it.
+fn bookmark_files_in(user_data: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(user_data) else { return Vec::new() };
+    let mut out: Vec<PathBuf> =
+        entries.flatten().filter(|e| e.file_type().is_ok_and(|t| t.is_dir())).map(|e| e.path().join("Bookmarks")).filter(|f| f.is_file()).collect();
+    out.sort();
     out
 }
 
@@ -3039,6 +3034,25 @@ impl Render for QuickSearch {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn bookmarks_are_found_by_the_profile_folders() {
+        let root = std::env::temp_dir().join(format!("rf-bookmark-profiles-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        for profile in ["Profile 2", "Default", "Crashpad"] {
+            std::fs::create_dir_all(root.join(profile)).unwrap();
+        }
+        // (a `Local State` that names other profiles changes nothing: it is not read)
+        std::fs::write(root.join("Local State"), br#"{"profile":{"info_cache":{"Profile 9":{}}}}"#).unwrap();
+        for profile in ["Profile 2", "Default"] {
+            std::fs::write(root.join(profile).join("Bookmarks"), b"{}").unwrap();
+        }
+        let got = super::bookmark_files_in(&root);
+        let missing = super::bookmark_files_in(&root.join("no such folder"));
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(got, [root.join("Default").join("Bookmarks"), root.join("Profile 2").join("Bookmarks")]);
+        assert!(missing.is_empty());
+    }
+
     #[cfg(windows)]
     #[test]
     fn ctrl_shift_enter_runs_only_programs_as_administrator() {

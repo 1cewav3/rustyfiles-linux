@@ -31,7 +31,8 @@ use rf_core::entry::{Entry, EntryKind};
 use super::args::PreviewArgs;
 use super::drop::{self, Accepts, DropAction, Over, Where};use super::geometry::Mapping;
 use super::label;
-use super::label_shadow::{self, Area, LightGrid, Shadow, Strength};
+use super::label_halo;
+use super::label_shadow::{self, Area, LightGrid, Shadow};
 use super::names;
 use super::select::{Placed, Selection, rect_of};
 use super::shared::{Peers, SharedStore};
@@ -225,6 +226,12 @@ impl PictureShadows {
     }
 }
 
+/// A name's shadow picture (`label_halo`); none while it is being made. `seen`: the last frame that drew it.
+struct Halo {
+    image: Option<Arc<RenderImage>>,
+    seen: u64,
+}
+
 struct LabelLayout {
     hit: Rect,
     area: Option<Area>,
@@ -240,14 +247,15 @@ struct Wrapped {
 struct WrapKey {
     name: String,
     width: u32,
+    one_line: u32,
     font: u32,
     family: SharedString,
     limit: usize,
 }
 
 impl WrapKey {
-    fn new(name: &str, width: f32, font: f32, family: &SharedString, limit: usize) -> Self {
-        Self { name: name.to_string(), width: (width * 4.0) as u32, font: (font * 4.0) as u32, family: family.clone(), limit }
+    fn new(name: &str, width: f32, one_line_w: f32, font: f32, family: &SharedString, limit: usize) -> Self {
+        Self { name: name.to_string(), width: (width * 4.0) as u32, one_line: (one_line_w * 4.0) as u32, font: (font * 4.0) as u32, family: family.clone(), limit }
     }
 }
 
@@ -275,6 +283,8 @@ struct Frame {
     font: f32,
     family: SharedString,
     icon_px: u32,
+    /// The names without the extra room (`crowded_names`).
+    crowded: BTreeSet<ItemId>,
 }
 
 /// What the host of a cover window gives its view: everything the preview's own loader would have read, read once for all the
@@ -370,6 +380,9 @@ pub struct DesktopView {
     icon_opacity: f32,
     // misc
     wrap: HashMap<WrapKey, Wrapped>,
+    halos: HashMap<label_halo::Key, Halo>,
+    halos_wanted: Vec<label_halo::Key>,
+    halo_frame: u64,
     /// Painted last and tested first, without changing the grid order used for keyboard navigation.
     pub(super) expanded: Option<ItemId>,
     /// The click area follows the line count. The next wallpaper can arrive with the shadows already in place.
@@ -544,6 +557,9 @@ impl DesktopView {
             live_active: false,
             icon_opacity: 1.0,
             wrap: HashMap::new(),
+            halos: HashMap::new(),
+            halos_wanted: Vec::new(),
+            halo_frame: 0,
             expanded: None,
             label_layout: HashMap::new(),
             touched: false,
@@ -1077,8 +1093,7 @@ impl DesktopView {
     // ---------- text ----------
 
     fn wrap_label(&mut self, name: &str, width: f32, one_line_w: f32, limit: usize, frame: &Frame, window: &Window) -> Wrapped {
-        // (the slack is a fixed share of the layout, so the width and the font already tell a cached wrap apart)
-        let key = WrapKey::new(name, width, frame.font, &frame.family, limit);
+        let key = WrapKey::new(name, width, one_line_w, frame.font, &frame.family, limit);
         if let Some(l) = self.wrap.get(&key) {
             return l.clone();
         }
@@ -1135,37 +1150,85 @@ impl DesktopView {
 
     // ---------- drawing ----------
 
-    /// The shadow and the white letters share the same text and centring on every line.
-    fn label_line(text: &SharedString, w: f32, h: f32, frame: &Frame, strength: Strength) -> Div {
+    /// The name's shadow, once its picture is made; asks for it the first time.
+    fn halo(&mut self, lines: &Arc<[SharedString]>, line: (u32, u32), frame: &Frame) -> Option<Arc<RenderImage>> {
+        let key = label_halo::Key { lines: lines.clone(), family: frame.family.clone(), font: self.map.picture_px(frame.tl.font), line };
+        let now = self.halo_frame;
+        match self.halos.get_mut(&key) {
+            Some(h) => {
+                h.seen = now;
+                h.image.clone()
+            }
+            None => {
+                self.halos.insert(key.clone(), Halo { image: None, seen: now });
+                self.halos_wanted.push(key);
+                None
+            }
+        }
+    }
+
+    /// Makes the shadows this frame was the first to ask for, and lets go of the ones no name uses any more.
+    fn make_halos(&mut self, cx: &mut Context<Self>) {
+        let now = self.halo_frame;
+        self.halo_frame += 1;
+        if self.halos.len() > self.label_layout.len() * 2 + 128 {
+            let gone: Vec<_> = self.halos.extract_if(|_, h| h.seen != now).filter_map(|(_, h)| h.image).collect();
+            // the GPU atlas keeps an uploaded image until it is told to let go
+            cx.defer(move |cx| gone.into_iter().for_each(|i| cx.drop_image(i, None)));
+        }
+        if self.halos_wanted.is_empty() {
+            return;
+        }
+        let wanted = std::mem::take(&mut self.halos_wanted);
+        cx.spawn(async move |this, cx| {
+            let made = cx.background_spawn(async move {
+                wanted.into_iter().filter_map(|k| Some((label_halo::draw(&k).and_then(|p| to_render_image(&p))?, k))).collect::<Vec<_>>()
+            }).await;
+            let _ = this.update(cx, |v, cx| {
+                for (image, key) in made {
+                    if let Some(h) = v.halos.get_mut(&key) {
+                        h.image = Some(image);
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// The names that keep to their own cell in this frame, because the extra room of a one-line name would run into a neighbour's.
+    fn crowded_names(&mut self, order: &[(usize, DesktopItem)], frame: &Frame, window: &Window) -> BTreeSet<ItemId> {
+        let tl = frame.tl;
+        let (text_w, one_line_w) = self.name_room(&tl);
+        let unit = self.map.unit();
+        let mut spread = Vec::with_capacity(order.len());
+        let mut ids = Vec::with_capacity(order.len());
+        for (_, it) in order {
+            let Some(cell) = self.cell_rect_of(&it.id) else { continue };
+            let name = self.shown_name(it, frame.show_ext);
+            let width = self.wrap_label(&name, text_w, one_line_w, label::NORMAL_LINES, frame, window).width / unit;
+            spread.push(label::Spread { middle: (cell.left + cell.right) as f32 / 2.0, top: cell.top as f32, width });
+            ids.push(&it.id);
+        }
+        // (the gap two names of the normal width have between them in neighbouring cells)
+        let gap = (2 * (tl.text_pad + tl.margin)) as f32;
+        let crowded = label::crowded(&spread, tl.text_w() as f32, (tl.line_h * label::NORMAL_LINES as u32) as f32, gap);
+        ids.into_iter().zip(crowded).filter(|(_, c)| *c).map(|(id, _)| id.clone()).collect()
+    }
+
+    /// The width of a line of a name, and of one that stands alone on its line. The second may run a few pixels into the tile's side
+    /// room and the cell's margin (`label::wrap_with_slack`); it is drawn centred and unwrapped, so it stands out a little on both sides.
+    fn name_room(&self, tl: &TileLayout) -> (f32, f32) {
+        let text_w = self.map.len(tl.text_w() as f32);
+        (text_w, text_w + self.map.len((4 * (tl.text_pad + tl.margin)) as f32))
+    }
+
+    /// The stand-in shadow and the white letters share the same text and centring on every line.
+    fn label_line(text: &SharedString, w: f32, h: f32, frame: &Frame, copy: Option<f32>) -> Div {
         let one = || div().absolute().w(px(w)).h(px(h)).flex().justify_center().whitespace_nowrap().text_size(px(frame.font)).line_height(px(h)).child(text.clone());
         let mut line = div().relative().w(px(w)).h(px(h));
-        if frame.drop_y.is_some() && strength.glow > 0.0 {
-            // the soft glow first, under everything: the words' own width, blurred (label_shadow::glow)
-            let (blur, spread, pad) = label_shadow::glow(frame.font);
-            let glow = gpui::BoxShadow {
-                color: black(strength.glow),
-                offset: gpui::point(px(0.), px(label_shadow::glow_drop(frame.font))),
-                blur_radius: px(blur),
-                spread_radius: px(spread),
-                inset: false,
-            };
-            line = line.child(
-                div().absolute().left(px(0.)).top(px(0.)).w(px(w)).h(px(h)).flex().justify_center().items_center().child(
-                    div()
-                        .px(px(pad))
-                        .h(px(h * 0.7))
-                        .rounded(px(h))
-                        .shadow(vec![glow])
-                        .whitespace_nowrap()
-                        .text_size(px(frame.font))
-                        .line_height(px(h * 0.7))
-                        .text_color(black(0.0))
-                        .child(text.clone()),
-                ),
-            );
-        }
-        if let Some(dy) = frame.drop_y {
-            line = line.child(one().left(px(0.)).top(px(dy)).text_color(black(strength.copy)));
+        if let (Some(dy), Some(copy)) = (frame.drop_y, copy) {
+            line = line.child(one().left(px(0.)).top(px(dy)).text_color(black(copy)));
         }
         line.child(one().left(px(0.)).top(px(0.)).text_color(white(label_shadow::TEXT_ALPHA)))
     }
@@ -1230,11 +1293,9 @@ impl DesktopView {
         let selected = self.sel.is_selected(&it.id) && !ghost;
         let renaming = self.renaming.as_ref().filter(|r| r.id == it.id).map(|r| r.input.clone());
         let name = self.shown_name(it, frame.show_ext);
-        let text_w = self.map.len(tl.text_w() as f32);
+        let (text_w, one_line_w) = self.name_room(&tl);
+        let one_line_w = if frame.crowded.contains(&it.id) { text_w } else { one_line_w };
         let limit = if self.expanded.as_ref() == Some(&it.id) { label::FOCUSED_LINES } else { label::NORMAL_LINES };
-        // a one-line name may run a few pixels into the tile's side room and the cell's margin (label::wrap_with_slack); the
-        // line is drawn centred and unwrapped, so it simply stands out a little on both sides
-        let one_line_w = text_w + self.map.len((4 * (tl.text_pad + tl.margin)) as f32);
         let lines = if renaming.is_some() { None } else { Some(self.wrap_label(&name, text_w, one_line_w, limit, frame, window)) };
         let nlines = lines.as_ref().map_or(label::NORMAL_LINES, |l| l.lines.len());
         let bounds = tl.bounds(cell, nlines, frame.work);
@@ -1312,8 +1373,28 @@ impl DesktopView {
                     .flex_col()
                     // (a press on the name, for the slow second click that renames: the tile's own handler runs after this one)
                     .on_mouse_down(MouseButton::Left, cx.listener(|this, _: &MouseDownEvent, _, _| this.label_hit = true));
+                // (as wide as a one-line name may stand out on both sides, as `name_room` lets it)
+                let out = 2 * (tl.text_pad + tl.margin);
+                let line = (self.map.picture_px(tl.text_w() + 2 * out), self.map.picture_px(tl.line_h));
+                let halo = frame.drop_y.and_then(|_| self.halo(&l.lines, line, frame));
+                let copy = halo.is_none().then_some(strength.copy);
+                if let Some(im) = halo {
+                    let logical = |physical: u32| physical as f32 / self.map.window_scale;
+                    let room = logical(label_halo::room(self.map.picture_px(tl.font)));
+                    let size = im.size(0);
+                    col = col.child(
+                        img(im)
+                            .absolute()
+                            .left(px(-self.map.len(out as f32) - room))
+                            .top(px(-room))
+                            .w(px(logical(size.width.0 as u32)))
+                            .h(px(logical(size.height.0 as u32)))
+                            .object_fit(ObjectFit::Fill)
+                            .opacity(label_halo::opacity(strength.glow)),
+                    );
+                }
                 for line in l.lines.iter() {
-                    col = col.child(Self::label_line(line, text_w, lh, frame, strength));
+                    col = col.child(Self::label_line(line, text_w, lh, frame, copy));
                 }
                 col.into_any_element()
             }
@@ -1552,12 +1633,12 @@ impl Render for DesktopView {
         } else {
             None
         };
-        let frame = match (self.tl, self.backend.as_ref()) {
+        let mut frame = match (self.tl, self.backend.as_ref()) {
             (Some(tl), Some(b)) => {
                 let family = cx.global::<crate::settings::InterfaceFont>().0.clone();
                 let drop_y = label_shadow::drop_offset(b.label_shadow, self.map.window_scale);
                 let work = b.specs.get(b.canvas).map_or(Rect::from_size(0, 0, canvas_px.w, canvas_px.h), |s| s.work);
-                Some(Frame { p, tl, work, show_ext, thumbs, folder_thumbs, drop_y, font: self.map.len(tl.font as f32), family, icon_px: self.map.picture_px(tl.icon) })
+                Some(Frame { p, tl, work, show_ext, thumbs, folder_thumbs, drop_y, font: self.map.len(tl.font as f32), family, icon_px: self.map.picture_px(tl.icon), crowded: BTreeSet::new() })
             }
             _ => None,
         };
@@ -1590,13 +1671,16 @@ impl Render for DesktopView {
         // (the landing box's place for this frame: x, y, width, height in the window, and its colour)
         let mut land_at: Option<(f32, f32, f32, f32, Hsla)> = None;
         let align = self.store.get().align_to_grid;
+        let order: Vec<(usize, DesktopItem)> = self.placed.iter().filter_map(|pl| self.by_id.get(&pl.id).map(|i| (*i, self.items[*i].clone()))).collect();
+        if let Some(frame) = &mut frame {
+            frame.crowded = self.crowded_names(&order, frame, window);
+        }
         if let Some(frame) = &frame {
             let dragging: BTreeSet<ItemId> = self.drag.as_ref().map(|d| d.ids.iter().cloned().collect()).unwrap_or_default();
             // (an item is lit only when dropping on it would hand it the files; files dragged in from other programs light the tile they
             // are over through GPUI's own drag-over style, which clears itself when they leave)
             let ro = self.read_only();
             let hot: Option<ItemId> = self.drag.as_ref().and_then(|d| d.over.as_ref().filter(|o| drop::lights_up(&d.ids, o, d.files, ro)).map(|o| o.id.clone()));
-            let order: Vec<(usize, DesktopItem)> = self.placed.iter().filter_map(|pl| self.by_id.get(&pl.id).map(|i| (*i, self.items[*i].clone()))).collect();
             crate::shell::timing::frame_begin();
             self.drag_icons.clear();
             for (ix, it) in &order {
@@ -1616,6 +1700,7 @@ impl Render for DesktopView {
             }
             crate::shell::timing::frame_done(order.len());
             self.update_label_shadows(cx);
+            self.make_halos(cx);
             // where the grabbed icon would land, outlined, unless the pointer is over something that takes the files
             if let (Some(d), Some(g)) = (self.drag.as_ref(), self.grid.as_ref())
                 && let Some(cell) = self.cell_rect_of(&d.grabbed)
@@ -1775,7 +1860,8 @@ impl Drop for DesktopView {
 
 #[cfg(test)]
 mod label_tests {
-    use super::{Area, LightGrid, PictureShadows, Rect, Size, Shadow, Strength, WrapKey};
+    use super::super::label_shadow::Strength;
+    use super::{Area, LightGrid, PictureShadows, Rect, Size, Shadow, WrapKey};
 
     #[test]
     fn a_move_uses_the_last_shadow_until_the_new_position_has_been_measured_once() {
@@ -1808,11 +1894,12 @@ mod label_tests {
 
     #[test]
     fn only_the_same_name_width_size_family_and_line_limit_reuse_the_line_breaks() {
-        let key = |name: &str, width, size, family: &'static str| WrapKey::new(name, width, size, &family.into(), 2);
+        let key = |name: &str, width, size, family: &'static str| WrapKey::new(name, width, 79.0, size, &family.into(), 2);
         let mut cache = std::collections::HashSet::new();
         assert!(cache.insert(key("Notes.txt", 71.0, 12.0, "Segoe UI")));
         assert!(!cache.insert(key("Notes.txt", 71.0, 12.0, "Segoe UI")));
-        assert!(cache.insert(WrapKey::new("Notes.txt", 71.0, 12.0, &"Segoe UI".into(), 8)));
+        assert!(cache.insert(WrapKey::new("Notes.txt", 71.0, 79.0, 12.0, &"Segoe UI".into(), 8)));
+        assert!(cache.insert(WrapKey::new("Notes.txt", 71.0, 71.0, 12.0, &"Segoe UI".into(), 2)), "beside a long neighbour");
         assert!(cache.insert(key("Notes.txt", 71.0, 12.0, "Inal Sans")));
         assert!(cache.insert(key("Notes.txt", 71.0, 13.0, "Segoe UI")));
         assert!(cache.insert(key("Notes.txt", 70.0, 12.0, "Segoe UI")));

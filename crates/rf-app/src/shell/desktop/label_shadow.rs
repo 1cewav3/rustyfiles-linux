@@ -1,5 +1,5 @@
-//! The wallpaper worker measures the light behind each name. The glow gives the white letters contrast.
-//! Copies on every side made an outline, so only one faint copy remains, directly below the ink.
+//! The wallpaper worker measures the light behind each name, and how dark the shadow under the white letters has to be for it
+//! (`label_halo` draws that shadow). Until the shadow's picture is there, one faint copy directly below the ink stands in for it.
 
 use rf_core::desktop::geom::{Rect, Size};
 use rf_win::thumbs::Bgra;
@@ -10,8 +10,7 @@ pub(super) const SELECTION_ALPHA: f32 = 0.34;
 // White at 4.5:1 allows (1 + 0.05) / 4.5 - 0.05 behind it.
 const LIGHT_LIMIT: f32 = 0.183;
 
-/// The soft glow under each line is a rounded shadow the width of the words. Keep the original
-/// strength when the picture is unavailable, for instance when a live wallpaper draws behind us.
+/// How far around the words the picture is measured, and the shadow's strength when the picture is unavailable, for instance when a live wallpaper draws behind us.
 pub const GLOW_ALPHA: f32 = 0.42;
 const GLOW_BLUR_EM: f32 = 0.6;
 const GLOW_SPREAD_EM: f32 = 0.08;
