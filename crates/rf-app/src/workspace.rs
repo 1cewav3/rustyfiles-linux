@@ -3062,7 +3062,7 @@ pub fn show_in_folder_from(from: AnyWindowHandle, file: &Path, cx: &mut App) {
 }
 
 /// Puts a search at the front of the remembered ones (once, whatever its case; ten are kept).
-fn remember_search(history: &mut Vec<String>, q: &str) {
+pub(crate) fn remember_search(history: &mut Vec<String>, q: &str) {
     let q = q.trim();
     if q.is_empty() {
         return;

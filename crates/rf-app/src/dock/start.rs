@@ -505,6 +505,13 @@ fn set_pin(pins: &mut PinFile, app: &AppEntry, pin: bool) -> bool {
     }
 }
 
+/// Record only a choice, never each edit. As in Quick Search, keep web queries, addresses and calculations out of history.
+fn keep_search(enabled: bool, query: &str, target: &Target) -> bool {
+    let q = query.trim();
+    enabled && !q.is_empty() && q.len() <= 256 && !q.contains(char::is_control)
+        && matches!(target, Target::App { .. } | Target::Path { .. } | Target::Setting { .. } | Target::RecycleBin)
+}
+
 impl StartView {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let input = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder_for(FieldAt::Top)));
@@ -1370,6 +1377,9 @@ impl StartView {
             Entry::StartMain => self.start_main(cx),
             Entry::Item(item) => {
                 let engine = cx.global::<Settings>().web_search;
+                if keep_search(cx.global::<Settings>().dock_search_history, &self.query, &item.target) {
+                    crate::settings::update(cx, |s| crate::workspace::remember_search(&mut s.start_search_history, &self.query));
+                }
                 match (&item.target, how) {
                     (Target::App { id, name }, how) => {
                         // (the app's use is counted where it is started; the choice for these letters is kept here)
@@ -2483,6 +2493,21 @@ mod tests {
 
     /// Typing in Start with no rustyfiles running starts one without a window for the files, at once the first time and then not
     /// more than once a minute (one that cannot start is not started again at every keystroke).
+    #[test]
+    fn only_local_result_choices_go_in_the_opt_in_start_history() {
+        use super::{Target, keep_search};
+        let app = Target::App { id: "test".into(), name: "Test".into() };
+        assert!(!keep_search(false, "test", &app));
+        assert!(!keep_search(true, "  ", &app));
+        assert!(!keep_search(true, "a\nb", &app));
+        assert!(!keep_search(true, &"x".repeat(257), &app));
+        assert!(keep_search(true, "test", &app));
+        assert!(keep_search(true, "text", &Target::Path { path: "text.txt".into(), dir: false }));
+        assert!(!keep_search(true, "private", &Target::Web { query: "private".into() }));
+        assert!(!keep_search(true, "url", &Target::Url { url: "https://example.org/".into() }));
+        assert!(!keep_search(true, "1+1", &Target::Calc { result: "2".into() }));
+    }
+
     #[test]
     fn the_dock_starts_rustyfiles_for_the_files_at_once_and_then_at_most_once_a_minute() {
         let now = Instant::now();

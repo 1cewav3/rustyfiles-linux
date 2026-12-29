@@ -70,6 +70,7 @@ pub(crate) const KEEP_ALWAYS: &[&str] = &[
 /// (`recent_hidden`, `recent_removed`, paths of this PC, kept out of an export too).
 /// `sidebar_groups` is kept by resets but still exported: the user's own groups are no setting a reset should take away.
 pub(crate) const KEEP_PRIVATE: &[&str] = &[
+    "start_search_history",
 
     "dialog_folders", "dialog_last_folders", "dock_weather_city", "ferry_inbox", "ferry_name", 
     "picker_place", "picker_preview_open", "picker_search_everywhere", "picker_size", "props_size", 

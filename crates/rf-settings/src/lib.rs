@@ -1424,6 +1424,9 @@ pub struct Settings {
     /// The last searches run with Enter (newest first, ten at most): offered under the empty
     /// search box.
     pub search_history: Vec<String>,
+    /// Searches that opened a local result in Start, separate from the file manager's own history.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub start_search_history: Vec<String>,
     /// The most hits one search returns. Set in settings.toml for folders and shares with more files than the default holds.
     #[serde(default = "default_search_max_results", skip_serializing_if = "is_default_search_max_results")]
     pub search_max_results: usize,
@@ -2722,6 +2725,8 @@ pub struct Settings {
     pub dock_search: DockSearch,
     /// A click on the dock's search field or button opens HyperSearch instead of the Start panel (issue 41). Off by default.
     pub dock_search_hypersearch: bool,
+    /// Remember and show recent local searches in the Dock's Start panel (opt-in).
+    pub dock_search_history: bool,
     /// Win+S and Win+Q open the dock's search (as a click on it) instead of Windows' search, while the Windows key opens our Start.
     /// Off by default: with it off the keys are Windows' own, as they always were.
     pub dock_win_search: bool,
@@ -3116,6 +3121,7 @@ impl Default for Settings {
             recent_hidden: Vec::new(),
             recent_removed: Vec::new(),
             search_history: Vec::new(),
+            start_search_history: Vec::new(),
             search_max_results: DEFAULT_SEARCH_MAX_RESULTS,
             toolbar_hidden: Vec::new(),
             toolbar_order: Vec::new(),
@@ -3620,6 +3626,7 @@ impl Default for Settings {
             dock_fullscreen_ignored_apps: String::new(),
             dock_search: DockSearch::Field,
             dock_search_hypersearch: false,
+            dock_search_history: false,
             dock_win_search: false,
             shell_clip_panel: false,
             clip_keep_pins: false,
