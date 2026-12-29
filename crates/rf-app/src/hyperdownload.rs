@@ -356,6 +356,11 @@ fn is_there(answer: &Result<Value, String>) -> bool {
     answer.as_ref().map_or_else(|e| e.starts_with("timeout"), |_| true)
 }
 
+/// Whether the add-on's answer says that it knows no download of that id (any more).
+fn is_forgotten(error: &str) -> bool {
+    error.eq_ignore_ascii_case("no such download")
+}
+
 /// The running add-on, if it is running (it is not started: a page that only looks must not start it). Blocking: off the UI thread.
 pub fn running() -> Option<Rpc> {
     read_rpc(&data_dir()?).filter(answers)
@@ -685,7 +690,13 @@ pub fn download_source(source: Source, dir: PathBuf, cx: &mut gpui::App) {
                     let _ = rpc.call(if want_pause { "aria2.pause" } else { "aria2.unpause" }, vec![json!(gid)]);
                     paused = want_pause;
                 }
-                let Ok(v) = rpc.call("aria2.tellStatus", vec![json!(gid)]) else { continue };
+                let v = match rpc.call("aria2.tellStatus", vec![json!(gid)]) {
+                    Ok(v) => v,
+                    // cancelled in the add-on's own window and taken off its list before this looked again: the card went on
+                    // "downloading" for ever (issue 7580)
+                    Err(e) if is_forgotten(&e) => return Ok(false),
+                    Err(_) => continue,
+                };
                 let s = seen(&v);
                 t.bytes.set(s.done, s.total.max(s.done));
                 // the card shows this same speed as the Downloads page (issue 5687)
@@ -899,6 +910,13 @@ mod tests {
         assert!(super::is_there(&Ok(serde_json::json!({ "version": "1.37.0" }))));
         assert!(super::is_there(&Err(ureq::Error::Timeout(ureq::Timeout::Global).to_string())));
         assert!(!super::is_there(&Err(ureq::Error::ConnectionFailed.to_string())));
+    }
+
+    #[test]
+    fn a_download_the_add_on_forgot_is_told_from_one_that_cannot_be_asked_about_now() {
+        assert!(super::is_forgotten("no such download"));
+        assert!(!super::is_forgotten(&ureq::Error::Timeout(ureq::Timeout::Global).to_string()));
+        assert!(!super::is_forgotten(&ureq::Error::ConnectionFailed.to_string()));
     }
 
     #[test]
