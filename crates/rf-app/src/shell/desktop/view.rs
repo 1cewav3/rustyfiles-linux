@@ -1542,7 +1542,7 @@ impl Render for DesktopView {
         // the season's falling snow, over the wallpaper and under the icons; the time is the view's own clock, so the
         // flakes are where they should be after a pause instead of jumping
         let snow: Option<AnyElement> = crate::seasonal::desktop_snow_on(cx)
-            .then(|| crate::seasonal::falling_snow(cx.global::<crate::settings::Settings>().snow(), self.boot.elapsed().as_secs_f32()));
+            .then(|| crate::seasonal::falling_snow(cx.global::<crate::settings::Settings>().snow(), self.boot.elapsed().as_secs_f64()));
         // (not while a full-screen program covers it: the timer draws again once it is gone)
         if snow.is_some() && !self.snow_covered && cx.global::<crate::settings::Settings>().seasonal_snow_smooth {
             window.request_animation_frame();
