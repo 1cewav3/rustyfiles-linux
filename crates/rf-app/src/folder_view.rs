@@ -15531,6 +15531,9 @@ mod tile_tests {
         assert_eq!(super::acted_on_of(&none, true, Some(3), &shown), vec![3]);
         assert_eq!(super::acted_on_of(&none, false, Some(3), &shown), Vec::<u32>::new());
         assert_eq!(super::acted_on_of(&none, true, None, &shown), Vec::<u32>::new());
+        let one = HashSet::from([2]);
+        assert_eq!(super::acted_on_of(&one, true, Some(3), &shown), vec![2]);
+        assert_eq!(super::acted_on_of(&one, false, None, &[5, 3]), vec![2]);
         assert_eq!(super::acted_on_of(&marked, true, Some(3), &shown), vec![5, 2], "in the list's order");
         assert_eq!(super::acted_on_of(&marked, false, Some(3), &shown), vec![5, 2]);
         // (issue 4444) numbered files read as 1, 10, 100, 11, 2 and shown as 1, 2, 10, 11, 100: a rename takes the shown order
@@ -15688,6 +15691,10 @@ fn escape_clears_filter(selected: usize, query: &str) -> bool {
 fn acted_on_of(selected: &HashSet<u32>, cursor_acts: bool, under_cursor: Option<u32>, visible: &[u32]) -> Vec<u32> {
     if selected.is_empty() {
         return if cursor_acts { under_cursor.into_iter().collect() } else { Vec::new() };
+    }
+    // One mark needs no ordering, even when the filter hides it.
+    if selected.len() == 1 {
+        return selected.iter().copied().collect();
     }
     let mut v: Vec<u32> = visible.iter().copied().filter(|i| selected.contains(i)).collect();
     if v.len() < selected.len() {
