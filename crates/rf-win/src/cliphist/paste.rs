@@ -221,9 +221,7 @@ fn write_clipboard(owner: windows::Win32::Foundation::HWND, kept: &Kept, exclude
             add_exclude_format(exclude)
         }
         Kept::Files { paths, move_ } => {
-            crate::clipboard::set_files(owner, paths, if *move_ { crate::fileops::Transfer::Move } else { crate::fileops::Transfer::Copy })?;
-            let _g = crate::clipboard::open(owner)?;
-            add_exclude_format(exclude)
+            crate::clipboard::write_files(owner, paths, if *move_ { crate::fileops::Transfer::Move } else { crate::fileops::Transfer::Copy }, Some(exclude))
         }
         Kept::Image { png_or_dib, is_png } => {
             let (w, h, rgba, png) = if *is_png {
@@ -241,9 +239,7 @@ fn write_clipboard(owner: windows::Win32::Foundation::HWND, kept: &Kept, exclude
                     .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)?;
                 (w, h, rgba, png)
             };
-            crate::clipboard::set_image(owner, w, h, &rgba, &png)?;
-            let _g = crate::clipboard::open(owner)?;
-            add_exclude_format(exclude)
+            crate::clipboard::write_image(owner, w, h, &rgba, &png, Some(exclude))
         }
     }
 }
