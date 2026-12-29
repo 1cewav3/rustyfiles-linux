@@ -64,7 +64,7 @@
   <a href="https://github.com/sponsors/gelenmedya"><img alt="GitHub orqali homiylik" src="https://img.shields.io/badge/Sponsor-EA4AAA?style=flat-square&logo=githubsponsors&logoColor=white"></a>
   <a href="https://www.buymeacoffee.com/ozerguzel"><img alt="Menga qahva olib bering" src="https://img.shields.io/badge/Buy_me_a_coffee-FFDD00?style=flat-square&logo=buymeacoffee&logoColor=black"></a>
   <br>
-  <sub>Bu dasturni bir kishi yaratgan. Uni har kuni ishlatadigan bo'lsangiz, muallifga yordam bering.</sub>
+  <sub>Bu dasturni bir kishi yaratgan. Uni har kuni ishlatadigan boʻlsangiz, muallifga yordam bering.</sub>
 </p>
 
 <table align="center">
