@@ -3847,6 +3847,7 @@ pub const EN: &[(&str, &str)] = &[
     ("Resim başka bir programda açık. Dosya olduğu gibi bırakıldı", "The picture is open in another program. The file was left unchanged"),
     ("Bu resmin döndürülünce kaybolacak Photoshop katmanları var. Dosya olduğu gibi bırakıldı", "This picture has Photoshop layers that rotating would lose. The file was left unchanged"),
     ("Windows bu resmin renklerini ya da ek kanallarını olduğu gibi yazamıyor. Dosya olduğu gibi bırakıldı", "Windows can't write this picture's colors or extra channels back as they are. The file was left unchanged"),
+    ("Resim değiştirilemedi. Döndürülmüş resim burada: {path}", "The picture could not be replaced. The rotated picture is in {path}"),
     ("Geçersiz sürücü harfi", "Invalid drive letter"),
     ("{letter}: sürücüsü çıkarılabilir değil", "Drive {letter}: can't be ejected"),
     ("Uzak depolar okunamadı", "Couldn't read the remotes"),
