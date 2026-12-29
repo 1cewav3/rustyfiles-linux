@@ -390,7 +390,9 @@ fn show_now(key: String, started: Instant, cx: &mut App) {
     }
     let controls = cx.try_global::<Settings>().is_some_and(|s| s.dock_preview_controls);
     let grid = preview::grid(alive.len(), work.width() as f32 / scale);
-    let cards: Vec<Card> = alive.iter().take(grid.shown).map(|&w| Card { win: w, title: winops::window_title(w.hwnd), minimized: winops::is_minimized(w.hwnd) }).collect();
+    // (a window without a title, as some games' launchers have, is called by its app's name, as on Windows' taskbar)
+    let title_of = |hwnd| Some(winops::window_title(hwnd)).filter(|t| !t.trim().is_empty()).unwrap_or_else(|| info.app.name.clone());
+    let cards: Vec<Card> = alive.iter().take(grid.shown).map(|&w| Card { win: w, title: title_of(w.hwnd), minimized: winops::is_minimized(w.hwnd) }).collect();
     // The card's height follows the window's shape, so the shapes are asked BEFORE the window is sized: each source is registered to the
     // (hidden or shown) preview window for a moment, asked and given back (`probe_size`); the windows that get no card stay unknown.
     let probe_started = Instant::now();
@@ -944,7 +946,9 @@ impl Render for PreviewView {
                         .child(Icon::new(L::X).size(icon::XS).text_color(if hot { text } else { secondary }))
                         // the press is the x's: the card under it took the click as its own, brought the window forward and closed
                         // the preview, and the x never got it; the window closed only at a second try (issue 132)
-                        .on_mouse_down(MouseButton::Left, cx.listener(move |_, _, _, cx| {
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        // on the release, as the taskbar does: a press that slides off the x closes nothing (issue 7680)
+                        .on_click(cx.listener(move |_, _, _, cx| {
                             cx.stop_propagation();
                             close_window(win, cx);
                         })),

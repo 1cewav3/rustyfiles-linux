@@ -289,6 +289,9 @@ fn with_image_crate_frames(
         let (width, height) = (frames[0].0.width, frames[0].0.height);
         return Ok(Decoded { source: DecodedSource::Image, frames, orientation: 1, exif: Vec::new(), width, height });
     }
+    if format == image::ImageFormat::OpenExr {
+        super::exr_strips::check(bytes)?;
+    }
     let mut dec = reader.into_decoder()?;
     let (orientation, exif) = dec.exif_metadata().ok().flatten().map(|r| exif_fields(&r, default_orientation)).unwrap_or((default_orientation, Vec::new()));
     // DirectLook decodes JPEGs here, bypassing the pane's colour transform (#2171).
@@ -1004,6 +1007,12 @@ pub(crate) fn own_picture_thumbnail(path: &Path, size: u32) -> Option<Bgra> {
     }
     let bytes = std::fs::read(path).ok()?;
     let decoded = with_image_crate_frames(&bytes, size, 1, shrink, false, false).or_else(|_| wic(path, size)).ok()?;
+    decoded.frames.into_iter().next().map(|(b, _)| b)
+}
+
+/// The same from a picture's bytes, such as the cover inside a video.
+pub(crate) fn picture_of_bytes(bytes: &[u8], size: u32) -> Option<Bgra> {
+    let decoded = with_image_crate_frames(bytes, size, 1, shrink, false, false).ok()?;
     decoded.frames.into_iter().next().map(|(b, _)| b)
 }
 

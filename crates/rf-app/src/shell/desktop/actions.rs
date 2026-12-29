@@ -356,7 +356,8 @@ impl DesktopView {
                 }
             }
             if let Err(e) = rf_win::desktop::wallpaper::next_slideshow_picture() {
-                log::warn!("desktop: next background: {e:#}");
+                // (with no Explorer that object does not exist; what is missing then is a theme whose pictures we can read)
+                log::warn!("desktop: next background: {e:#}; the theme is {:?}", rf_win::desktop::themewall::current_theme());
             }
         });
     }
