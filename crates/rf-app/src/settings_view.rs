@@ -7226,7 +7226,8 @@ fn files(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         p,
         L::Trash,
         t!("Silmeden önce sor"),
-        None,
+        // (issue 7494: asked with "only for permanent" chosen, and nothing said why)
+        Some(t!("Geri dönüşüm kutusunun özelliklerinde “Silme onayı iletişim kutusunu görüntüle” işaretliyse “Yalnızca kalıcı silmede” seçiliyken kutuya taşırken de sorulur")),
         dropdown(
             "confirm-del",
             p,

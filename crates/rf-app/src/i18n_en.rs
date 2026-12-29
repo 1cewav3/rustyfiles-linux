@@ -1635,6 +1635,7 @@ pub const EN: &[(&str, &str)] = &[
     ("Kenar çubuğundakileri yeni sekmede aç", "Open sidebar items in a new tab"),
     ("Kenar çubuğundaki bir yere ya da klasör ağacındaki bir klasöre tıklamak onu öndeki sekmenin yerine yeni bir sekmede açar.", "Clicking a place in the sidebar, or a folder in its tree, opens it in a new tab instead of the one in front."),
     ("Yalnızca kalıcı silmede", "Only for permanent deletion"),
+    ("Geri dönüşüm kutusunun özelliklerinde “Silme onayı iletişim kutusunu görüntüle” işaretliyse “Yalnızca kalıcı silmede” seçiliyken kutuya taşırken de sorulur", "When “Display delete confirmation dialog” is ticked in the Recycle Bin's properties, “Only for permanent deletion” also asks before moving items to the bin"),
     ("Bundan sonra Windows'un penceresini kullan:", "From now on, use Windows' own window for"),
     ("Bu programda Windows'un Aç / Kaydet penceresi açılır.", "This program gets Windows' own Open / Save window."),
     ("Windows'un simgeleri: araç çubuğunda", "Windows' icons: on the toolbar"),
