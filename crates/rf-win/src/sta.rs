@@ -723,23 +723,15 @@ mod tests {
     /// such an inner job the thread counted as idle although the outer one still ran, so one that hung was never left behind.
     #[test]
     fn a_job_that_ran_another_one_inside_still_counts_as_busy() {
-        use windows::Win32::UI::WindowsAndMessaging::{DispatchMessageW, MSG, PM_REMOVE, PeekMessageW};
         let t = super::start_async("rf-test-sta", false);
         let (inner_tx, inner) = std::sync::mpsc::channel::<()>();
         let (said_tx, said) = std::sync::mpsc::channel::<bool>();
         let (free, held) = std::sync::mpsc::channel::<()>();
-        super::run_queued(t, move |_| {
+        super::run_queued(t, move |hwnd| {
             super::run_queued(t, move |_| drop(inner_tx.send(())));
-            let end = std::time::Instant::now() + Duration::from_secs(5);
-            let mut ran = false;
-            while !ran && std::time::Instant::now() < end {
-                let mut msg = MSG::default();
-                while unsafe { PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE) }.as_bool() {
-                    unsafe { DispatchMessageW(&msg) };
-                }
-                ran = inner.try_recv().is_ok();
-                std::thread::sleep(Duration::from_millis(5));
-            }
+            // (what the window does with the message of the job that came in; this test's thread is in none of the lists `drain` asks)
+            super::run_queue(t, hwnd);
+            let ran = inner.try_recv().is_ok();
             let _ = said_tx.send(ran);
             let _ = held.recv_timeout(Duration::from_secs(10));
         });
