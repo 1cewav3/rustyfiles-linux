@@ -1315,7 +1315,10 @@ fn load_from(hwnd: HWND, path: &Path, copy: Option<&windows::Win32::System::Com:
             ph.cast::<IInitializeWithStream>().ok()?.Initialize(copy, STGM_READ.0).ok()?;
             ok = true;
         } else if let Ok(init) = ph.cast::<IInitializeWithStream>() {
-            if let Ok(stream) = SHCreateStreamOnFileEx(PCWSTR(wpath.as_ptr()), (STGM_READ | STGM_SHARE_DENY_NONE).0, 0, false, None) {
+            // (the `\\?\` form for the stream alone: past 260 characters a plain path is not found here and the pane stayed empty;
+            // the shell's item below takes only the plain one)
+            let long = crate::wide::long_path(path);
+            if let Ok(stream) = SHCreateStreamOnFileEx(PCWSTR(long.as_ptr()), (STGM_READ | STGM_SHARE_DENY_NONE).0, 0, false, None) {
                 ok = init.Initialize(&stream, STGM_READ.0).is_ok();
             }
         }
@@ -1917,6 +1920,39 @@ mod mf_tests {
             let _ = DestroyWindow(owner_hwnd);
         }
         run_sta(Box::new(|| {}));
+    }
+
+    /// The stream a handler reads was asked for with a plain path: past 260 characters the pane stayed empty.
+    #[test]
+    fn a_file_past_260_characters_is_previewed() {
+        use windows::Win32::UI::WindowsAndMessaging::{CreateWindowExW, DestroyWindow, WINDOW_EX_STYLE, WS_OVERLAPPEDWINDOW};
+
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let base = std::env::temp_dir().join(format!("rf-preview-long-{}", std::process::id()));
+        let deep = base.join("a".repeat(120)).join("b".repeat(120));
+        std::fs::create_dir_all(&deep).unwrap();
+        let (short, long) = (base.join("a.txt"), deep.join("a.txt"));
+        std::fs::write(&short, b"hello").unwrap();
+        std::fs::write(&long, b"hello").unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        crate::sta::run_preview(move |_| {
+            let shown = [short, long].map(|path| unsafe {
+                let window = CreateWindowExW(WINDOW_EX_STYLE(0), w!("STATIC"), w!(""), WS_OVERLAPPEDWINDOW, 0, 0, 400, 300, None, None, None, None).unwrap();
+                let rect = RECT { left: 0, top: 0, right: 300, bottom: 200 };
+                let handler = load_from(window, &path, None, rect, &Colors { background: 0xFFFFFF, text: 0x000000 });
+                let shown = handler.is_some();
+                if let Some(h) = handler {
+                    let _ = h.Unload();
+                }
+                let _ = DestroyWindow(window);
+                shown
+            });
+            let _ = tx.send(shown);
+        });
+        let shown = rx.recv_timeout(std::time::Duration::from_secs(60)).unwrap();
+        let _ = std::fs::remove_dir_all(&base);
+        // (a PC with no text previewer shows neither)
+        assert_eq!(shown[1], shown[0], "short {}, long {}", shown[0], shown[1]);
     }
 }
 
