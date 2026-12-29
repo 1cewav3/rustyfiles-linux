@@ -23,6 +23,7 @@ use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError, HWND, LPARA
 use windows::Win32::System::SystemInformation::GetTickCount64;
 use windows::Win32::System::Threading::{CreateMutexW, GetCurrentThreadId};
 use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent};
+use windows::Win32::UI::Controls::TB_ISBUTTONENABLED;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     EnableWindow, GetAsyncKeyState, HOT_KEY_MODIFIERS, IsWindowEnabled, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_WIN, RegisterHotKey, UnregisterHotKey, VK_CONTROL, VK_LBUTTON, VK_LWIN, VK_MENU,
     VK_RBUTTON, VK_RETURN, VK_RWIN, VK_SHIFT,
@@ -30,7 +31,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 use windows::Win32::UI::WindowsAndMessaging::{
     DispatchMessageW, EVENT_SYSTEM_FOREGROUND, EnumChildWindows, GetClassNameW, GUITHREADINFO, GetDlgCtrlID, GetForegroundWindow, GetGUIThreadInfo, GetMessageW, GetParent,
     GetWindowThreadProcessId, IsChild, IsWindow, IsWindowVisible, KillTimer, MSG, PM_NOREMOVE, PeekMessageW, PostThreadMessageW, SMTO_ABORTIFHUNG, SendMessageTimeoutW, SendNotifyMessageW, SetTimer,
-    TranslateMessage, WINEVENT_OUTOFCONTEXT, WM_GETTEXT, WM_HOTKEY, WM_KEYDOWN, WM_NULL, WM_QUIT, WM_SETTEXT, WM_TIMER,
+    TranslateMessage, WINEVENT_OUTOFCONTEXT, WM_COMMAND, WM_GETTEXT, WM_HOTKEY, WM_KEYDOWN, WM_NULL, WM_QUIT, WM_SETTEXT, WM_TIMER,
 };
 use windows::core::{BOOL, PCWSTR};
 
@@ -59,6 +60,21 @@ fn address_box(children: &[Child]) -> Option<(isize, bool)> {
         return None;
     }
     children.iter().find(|c| c.class == "Edit" && c.id == 41477 && c.parent == "ComboBox").map(|c| (c.hwnd, c.visible))
+}
+
+/// The Up button of a window that stands in an empty folder: the part it belongs to, and the bar it is on. `None`: the window has its address
+/// box, or is none of these. Pure.
+///
+/// WHY: Windows makes the box ([`address_box`]) with the first folder that has something in it, and until then there is nothing to type a
+/// folder into. One folder up there is always something: the empty one. A bar that Windows never finished has no progress bar in it, and
+/// takes no address at all, not even one typed by hand: such a window stays where it is.
+fn up_button(children: &[Child]) -> Option<(isize, isize)> {
+    if address_box(children).is_some() || !children.iter().any(|c| c.class == "SHELLDLL_DefView" && c.visible) {
+        return None;
+    }
+    let part = |class: &str, parent: &str| children.iter().find(|c| c.class == class && c.parent == parent).map(|c| c.hwnd);
+    part("msctls_progress32", "Address Band Root")?;
+    Some((part("UpBand", "ReBarWindow32")?, part("ToolbarWindow32", "UpBand")?))
 }
 
 /// What tells that the window went to another folder: its list of files (every folder gets a new one) and what the address bar says.
@@ -91,6 +107,14 @@ impl Place {
 /// What the address bar says ("Address: C:\Work"); nothing when there is none, or no answer.
 fn bar_of(children: &[Child]) -> String {
     children.iter().find(|c| c.class == "ToolbarWindow32" && c.parent == "Breadcrumb Parent").and_then(|c| text(HWND(c.hwnd as *mut _))).unwrap_or_default()
+}
+
+/// `folder` as the address bar will write it: with the folders' own names. A tab can stand in a short one (`C:\PROGRA~1` typed, or
+/// `%TEMP%` of a user with a long name), and the window that showed `C:\Program Files` was waited for as if it had not come. Only to
+/// compare: the window is given the folder as it is, which may be short because the whole path is too long for it. Asks the disk, only about
+/// a path with a `~`.
+fn as_shown(folder: &Path) -> String {
+    crate::wide::long_names(&[folder.to_path_buf()]).remove(0).display().to_string()
 }
 
 /// The text of another program's control; `None` when the program does not answer.
@@ -153,7 +177,11 @@ fn is_dialog(h: HWND) -> bool {
 /// Whether `h` is one of Windows' Open / Save windows, of a program that takes messages from this one (one that runs as administrator
 /// does not, and would lose its keys for nothing).
 fn is_file_dialog(h: HWND) -> bool {
-    is_dialog(h) && address_box(&children(h)).is_some() && !crate::cliphist::paste::target_is_higher_integrity(h.0 as isize)
+    if !is_dialog(h) {
+        return false;
+    }
+    let children = children(h);
+    (address_box(&children).is_some() || up_button(&children).is_some()) && !crate::cliphist::paste::target_is_higher_integrity(h.0 as isize)
 }
 
 /// Whether rustyfiles itself opened it (Settings ask for a file here and there, DirectLook saves a picture from a process of its own): it
@@ -706,7 +734,8 @@ fn go_once(dialog: isize, folder: &Path, limit: Option<(Duration, u64, bool)>) -
     let window = HWND(dialog as *mut _);
     let before = Place::of(window);
     // (one that is off already was switched off by somebody else)
-    let address = address_box(&children(window)).map(|(a, _)| HWND(a as *mut _)).filter(|a| unsafe { IsWindowEnabled(*a) }.as_bool());
+    let address = || address_box(&children(window)).map(|(a, _)| HWND(a as *mut _));
+    let off_before = address().is_some_and(|a| !unsafe { IsWindowEnabled(a) }.as_bool());
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     let none = std::process::Stdio::null;
     let mut more = Vec::new();
@@ -718,7 +747,8 @@ fn go_once(dialog: isize, folder: &Path, limit: Option<(Duration, u64, bool)>) -
     if let Some(went) = Went::ALL.into_iter().find(|w| status.code() == Some(*w as i32)) {
         return Ok(went);
     }
-    if let Some(address) = address.filter(|a| !unsafe { IsWindowEnabled(*a) }.as_bool()) {
+    // (looked for again: in an empty folder there was none before)
+    if let Some(address) = address().filter(|a| !off_before && !unsafe { IsWindowEnabled(*a) }.as_bool()) {
         // (not before the window has read Enter: it would give the box the keyboard)
         arrive(window, address, folder, &before);
         let _ = unsafe { EnableWindow(address, true) };
@@ -776,7 +806,7 @@ fn button_down() -> bool {
 /// (a slow drive keeps it busy for long; closed meanwhile it has no box any more), and then [`ARRIVE`]. An answer alone does not mean that
 /// it is there: it answers while it waits for a server.
 fn arrive(dialog: HWND, address: HWND, folder: &Path, before: &Place) -> bool {
-    let folder = folder.display().to_string();
+    let folder = as_shown(folder);
     let mut answered: Option<Instant> = None;
     while unsafe { IsWindow(Some(address)) }.as_bool() {
         if unsafe { SendMessageTimeoutW(address, WM_NULL, WPARAM(0), LPARAM(0), SMTO_ABORTIFHUNG, 1000, None) }.0 != 0 {
@@ -792,21 +822,60 @@ fn arrive(dialog: HWND, address: HWND, folder: &Path, before: &Place) -> bool {
     false
 }
 
+/// The id of the Up button.
+const UP: usize = 256;
+
+/// Takes `dialog` out of the empty folder it stands in, one up ([`up_button`]), and waits for its address box as [`arrive`] does. The button
+/// is pressed by its message: the keyboard and the file's name stay where they are.
+fn leave_empty(dialog: HWND, (band, buttons): (isize, isize)) -> Result<(isize, bool), Went> {
+    let mut enabled = 0usize;
+    if unsafe { SendMessageTimeoutW(HWND(buttons as *mut _), TB_ISBUTTONENABLED, WPARAM(UP), LPARAM(0), SMTO_ABORTIFHUNG, 1000, Some(&mut enabled)) }.0 == 0 {
+        return Err(Went::Silent);
+    }
+    // (another button, or none: no window this knows)
+    if enabled == 0 {
+        return Err(Went::NoAddressBar);
+    }
+    let before = Place::of(dialog);
+    unsafe {
+        let _ = SendNotifyMessageW(HWND(band as *mut _), WM_COMMAND, WPARAM(UP), LPARAM(buttons));
+    }
+    let mut answered: Option<Instant> = None;
+    while unsafe { IsWindow(Some(dialog)) }.as_bool() {
+        if unsafe { SendMessageTimeoutW(dialog, WM_NULL, WPARAM(0), LPARAM(0), SMTO_ABORTIFHUNG, 1000, None) }.0 != 0 {
+            if let Some(address) = address_box(&children(dialog)).filter(|_| Place::of(dialog).bar != before.bar) {
+                return Ok(address);
+            }
+            if answered.get_or_insert_with(Instant::now).elapsed() >= ARRIVE {
+                return Err(Went::Asked);
+            }
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    Err(Went::NoAddressBar)
+}
+
 /// [`go_once`] in this process.
 pub fn go_here(dialog: isize, folder: &Path, limit: Option<Limit>) -> Went {
     if !fits(folder) {
         return Went::Unfit;
     }
     let dialog = HWND(dialog as *mut _);
-    let Some((address, open)) = address_box(&children(dialog)) else { return Went::NoAddressBar };
-    if open {
+    let parts = children(dialog);
+    let (address, empty) = (address_box(&parts), up_button(&parts));
+    if address.is_none() && empty.is_none() {
+        return Went::NoAddressBar;
+    }
+    if address.is_some_and(|(_, open)| open) {
         return Went::Typing;
     }
     if !unsafe { IsWindowEnabled(dialog) }.as_bool() {
         return Went::Busy;
     }
-    let before = Place::of(dialog);
-    if before.is(&folder.display().to_string()) == Some(true) {
+    let shown = as_shown(folder);
+    let is_there = |place: &Place| place.is(&shown) == Some(true);
+    let mut before = Place::of(dialog);
+    if is_there(&before) {
         return Went::There;
     }
     // (Ctrl of Ctrl+G is still down when a quick program has come this far, and the box would read Ctrl+Enter)
@@ -820,6 +889,24 @@ pub fn go_here(dialog: isize, folder: &Path, limit: Option<Limit>) -> Went {
     if !behind && !front.is_invalid() && front != dialog {
         return Went::Busy;
     }
+    let address = match (address, empty) {
+        (Some((address, _)), _) => address,
+        (None, None) => return Went::NoAddressBar,
+        // Nobody pressed the keys: a window without its box is not finished yet, or stands in an empty folder. It is not moved up for this:
+        // what it shows would then no longer be what was read first (`Limit::mark`), and it would stay one folder up.
+        (None, Some(_)) if limit.is_some() => return Went::Busy,
+        (None, Some(up)) => match leave_empty(dialog, up) {
+            Ok((address, false)) => {
+                before = Place::of(dialog);
+                if is_there(&before) {
+                    return Went::There;
+                }
+                address
+            }
+            Ok((_, true)) => return Went::Typing,
+            Err(went) => return went,
+        },
+    };
     let address = HWND(address as *mut _);
     let wide: Vec<u16> = folder.as_os_str().encode_wide().chain([0]).collect();
     let send = |msg: u32, w: usize, l: isize| {
@@ -908,6 +995,26 @@ mod tests {
     }
 
     #[test]
+    fn a_window_in_an_empty_folder_has_its_up_button() {
+        let parts = || {
+            vec![
+                child(1, "SHELLDLL_DefView", 1121, "CtrlNotifySink"),
+                child(2, "UpBand", 0, "ReBarWindow32"),
+                child(3, "ToolbarWindow32", 0, "UpBand"),
+                child(4, "Address Band Root", 41477, "ReBarWindow32"),
+                child(5, "msctls_progress32", 0, "Address Band Root"),
+            ]
+        };
+        assert_eq!(up_button(&parts()), Some((2, 3)));
+        assert_eq!(address_box(&parts()), None);
+        let mut with_box = parts();
+        with_box.push(Child { visible: false, ..child(6, "Edit", 41477, "ComboBox") });
+        assert_eq!(up_button(&with_box), None, "it can be told the folder");
+        assert_eq!(up_button(&parts()[..4]), None, "a bar Windows never finished takes no address");
+        assert_eq!(up_button(&parts()[1..]), None, "a dialog without files");
+    }
+
+    #[test]
     fn the_window_is_there_when_its_bar_says_so() {
         let at = |list, bar: &str| Place { list: Some(list), bar: bar.into() };
         let before = at(1, r"Address: C:\Work");
@@ -919,6 +1026,18 @@ mod tests {
         assert!(!at(1, "Address: Documents").came_to(r"C:\Users\me\Documents", &before), "a name, and the same list");
         assert_eq!(at(1, r"Address: C:\Work").is(r"C:\Work"), Some(true));
         assert_eq!(at(1, "Address: Documents").is(r"C:\Users\me\Documents"), None);
+    }
+
+    #[test]
+    fn a_window_is_there_also_when_the_tab_has_a_short_path() {
+        assert_eq!(as_shown(Path::new(r"C:\Work\2026")), r"C:\Work\2026");
+        assert_eq!(as_shown(Path::new(r"C:\no such~1\folder")), r"C:\no such~1\folder", "not on the disk: as it is");
+        // (a drive can be without short names: then there is nothing to try)
+        let short = Path::new(r"C:\PROGRA~1");
+        if short.is_dir() {
+            let at = Place { list: Some(1), bar: r"Address: C:\Program Files".into() };
+            assert_eq!(at.is(&as_shown(short)), Some(true));
+        }
     }
 
     #[test]
