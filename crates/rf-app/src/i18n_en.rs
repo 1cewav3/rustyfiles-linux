@@ -4738,6 +4738,9 @@ pub const EN: &[(&str, &str)] = &[
     ("{drive} yanıt vermiyor. Hiçbir şey değiştirilmedi. Biraz sonra yeniden deneyin.", "{drive} does not answer. Nothing was changed. Try again in a moment."),
     // Undo of a copy or a move whose item was replaced by something else meanwhile (undo.rs)
     ("Aynı adla artık başka bir öğe var. Ona dokunulmadı: {items}", "Something else is there now under the same name. It was left alone: {items}"),
+    // Click empty wallpaper to toggle Show Desktop (desktop_page.rs)
+    ("Boş masaüstüne tıklayınca masaüstünü göster", "Click wallpaper to reveal desktop"),
+    ("Masaüstünün boş bir yerine tek tıklamak açık pencereleri gizler; tekrar tıklamak pencereleri geri getirir.", "Clicking empty space on the desktop hides open windows; clicking again restores them."),
 ];
 
 
