@@ -10559,6 +10559,12 @@ impl FolderView {
         }
     }
 
+    /// The item's name as it is on the disk: the entry's, or the new name of a rename whose change the listing has not taken yet
+    /// (`renamed`, issue 7617: a second rename started from the old name when the watcher never reported the first).
+    pub(crate) fn name_on_disk(&self, ei: u32) -> String {
+        disk_name(&self.entry(ei).name, self.renamed.as_ref())
+    }
+
     pub(crate) fn path_of(&self, ei: u32) -> Option<PathBuf> {
         if matches!(self.location(), Location::Shell { .. }) {
             // only items that are real files have a path; a phone's items have none
@@ -10837,15 +10843,32 @@ impl FolderView {
         self.navigate(Location::Path(dir), cx);
     }
 
-    /// A rename is being carried out: the row of `old` shows `new` until the listing has the new name (see `renamed`).
-    pub(crate) fn show_renamed(&mut self, old: &str, new: &str) {
-        self.renamed = Some((old.into(), new.into()));
+    /// The row overlay of a rename under way (see `renamed`), for a caller that puts it back on a failed attempt.
+    pub(crate) fn renamed_overlay(&self) -> Option<(Arc<str>, Arc<str>)> {
+        self.renamed.clone()
     }
 
-    /// A rename did not happen (the answer was no, the name was taken, the system refused): the row shows its own name again.
-    pub(crate) fn rename_failed(&mut self, cx: &mut Context<Self>) {
+    /// A rename is being carried out: the row of `old` shows `new` until the listing has the new name (see `renamed`).
+    pub(crate) fn show_renamed(&mut self, old: &str, new: &str) {
+        let (entry_old, shown) = chain_renamed(self.renamed.take(), old, new);
+        self.renamed = Some((entry_old, shown));
+    }
+
+    /// A rename that worked is still shown only by the row overlay (`renamed`): the watcher never reported it, so the folder is
+    /// read again to bring the listing up to date (issue 7617).
+    pub(crate) fn reread_if_renamed(&mut self, cx: &mut Context<Self>) {
+        if self.renamed.is_some() {
+            self.soft_reload(cx);
+        }
+    }
+
+    /// A rename did not happen (the answer was no, the name was taken, the system refused): the row shows the name it had before
+    /// this attempt (`prev`, issue 7617: an earlier rename the listing has not taken yet stays shown).
+    pub(crate) fn rename_failed(&mut self, prev: Option<(Arc<str>, Arc<str>)>, cx: &mut Context<Self>) {
         self.clear_reselect();
+        // (the view may have gone elsewhere meanwhile: its overlay is already gone)
         if self.renamed.take().is_some() {
+            self.renamed = prev;
             cx.notify();
         }
     }
@@ -15930,6 +15953,24 @@ pub(crate) fn row_name(e: &Entry, ext: ExtDisplay, renamed: Option<&(Arc<str>, A
     }
 }
 
+/// `entry_name` as it is on the disk: the new name while the overlay holds the rename of this entry (issue 7617).
+pub(crate) fn disk_name(entry_name: &str, renamed: Option<&(Arc<str>, Arc<str>)>) -> String {
+    match renamed {
+        Some((old, new)) if &**old == entry_name => new.to_string(),
+        _ => entry_name.to_string(),
+    }
+}
+
+/// The overlay for renaming `old` to `new`: an overlay already showing `old` (an earlier rename the listing never took) keeps its
+/// first name, because the entry still bears that one (issue 7617).
+pub(crate) fn chain_renamed(prev: Option<(Arc<str>, Arc<str>)>, old: &str, new: &str) -> (Arc<str>, Arc<str>) {
+    let entry_old = match prev {
+        Some((entry_old, shown)) if &*shown == old || &*entry_old == old => entry_old,
+        _ => Arc::from(old),
+    };
+    (entry_old, Arc::from(new))
+}
+
 /// An error (issue 766), empty folder or empty filter shows a message instead
 /// of the list. The scroll handle still has the previous list's bounds.
 fn can_marquee(error: bool, visible: usize) -> bool {
@@ -18768,7 +18809,7 @@ fn send_index_hits(paths: &[PathBuf], tx: &mpsc::UnboundedSender<Msg>, cancel: &
 
 #[cfg(test)]
 mod rename_name_tests {
-    use super::{ExtDisplay, row_name, shown_name, shown_new_name};
+    use super::{ExtDisplay, chain_renamed, disk_name, row_name, shown_name, shown_new_name};
     use rf_core::{Entry, EntryKind};
     use std::sync::Arc;
 
@@ -18825,6 +18866,21 @@ mod rename_name_tests {
 
         let renamed: (Arc<str>, Arc<str>) = ("4-Media.lnk".into(), "5-Media.lnk".into());
         assert_eq!(row_name(&file("4-Media.lnk"), no_links, Some(&renamed)), "5-Media");
+    }
+
+    /// Issue 7617: a rename whose change the listing never took still gives the name on the disk, and a second rename chains
+    /// onto the first entry name so its row shows the latest name.
+    #[test]
+    fn a_second_rename_before_the_listing_updates_starts_from_the_new_name() {
+        let first = chain_renamed(None, "a.txt", "b.txt");
+        assert_eq!(disk_name("a.txt", Some(&first)), "b.txt");
+        assert_eq!(disk_name("other.txt", Some(&first)), "other.txt");
+
+        let second = chain_renamed(Some(first), "b.txt", "c.txt");
+        assert_eq!((&*second.0, &*second.1), ("a.txt", "c.txt"));
+        assert_eq!(disk_name("a.txt", Some(&second)), "c.txt");
+        // the row still held by the entry shows the latest name
+        assert_eq!(row_name(&file("a.txt"), ExtDisplay { show: true, hide_shortcuts: false }, Some(&second)), "c.txt");
     }
 }
 
