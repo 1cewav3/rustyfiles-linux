@@ -17086,7 +17086,8 @@ pub(crate) fn open_in_background_sorted(path: PathBuf, key: SortKey, ascending: 
                 let _ = std::fs::create_dir_all(&dir);
                 let local = dir.join(name);
                 if let Err(e) = rf_win::remote::download(&path.to_string_lossy(), &local) {
-                    log::warn!("ftp download {path:?}: {e}");
+                    // (the address can hold the server's password, and this log is what people send in with a report)
+                    log::warn!("ftp download {:?}: {e}", rf_core::history::redact_credentials(&path.to_string_lossy()));
                     return None;
                 }
                 local
