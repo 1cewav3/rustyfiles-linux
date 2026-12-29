@@ -4733,6 +4733,7 @@ pub const EN: &[(&str, &str)] = &[
     ("Sol adadaki hava durumu simgesini (güneş, ay, yağmur, kar) ve sıcaklık yazısını duruma ve sıcaklığa göre renklendirir.", "Colorize the left island's weather icon (sun, moon, rain, snow) and temperature readout by condition and temperature."),
     // Custom left-island width (Settings > Dock > Start and search)
     ("Sol ada genişliği", "Left island width"),
+    ("Varsayılan: {x}. Çift tıklayınca geri gelir.", "Default: {x}. Double-click to put it back."),
     ("Sol adanın sağ kenarını sürükleyerek ayarlanan genişlik; kenara çift tıklamak ya da buradan sıfırlamak otomatik genişliğe döndürür.", "Width set by dragging the left island's edge; double-clicking the edge or resetting here returns to automatic width."),
     // a folder that could not be watched (notices.rs, issue 6346)
     ("“{name}” kendiliğinden yenilenmiyor: sistemin klasör izleme sınırına ({setting}) ulaşıldı.", "“{name}” does not refresh by itself: the system's limit for watching folders ({setting}) is reached."),

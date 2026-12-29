@@ -4086,8 +4086,10 @@ impl SnowKnob {
 fn seasonal_snow_card(p: &Palette, s: &Settings, cx: &mut App) -> AnyElement {
     let toggle = sw("seasonal-desktop-snow", p, s.seasonal_desktop_snow, |s, v| s.seasonal_desktop_snow = v);
     let mut rows: Vec<AnyElement> = Vec::new();
+    let defaults = Settings::default();
     for knob in SnowKnob::ALL {
         let (lo, hi, step) = knob.range();
+        let default = SliderDefault { at: ((knob.get(&defaults) - lo) / step) as u8, words: knob.shown(knob.get(&defaults)) };
         let value = knob.get(s);
         let spec = SliderSpec {
             id: knob.id(),
@@ -4105,7 +4107,7 @@ fn seasonal_snow_card(p: &Palette, s: &Settings, cx: &mut App) -> AnyElement {
         let control = h_flex()
             .gap_3()
             .items_center()
-            .child(slider_for(spec, p, ((value - lo) / step) as u8, hg_focus(cx, knob.id()), slider_dragged(cx, knob.id())))
+            .child(slider_with_default(spec, Some(default), p, ((value - lo) / step) as u8, hg_focus(cx, knob.id()), slider_dragged(cx, knob.id())))
             .child(div().w(px(40.)).flex_shrink_0().text_right().text_sm().text_color(p.text_secondary).child(knob.shown(value)))
             .into_any_element();
         rows.push(sub(p, knob.title(), Some(knob.desc()), control));
@@ -4696,6 +4698,10 @@ static HG_DRAG: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize:
 /// reaches every slider as a mouse-up-out; only the one that was pressed has a gesture to end.
 static SLIDER_HELD: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(usize::MAX);
 
+/// The press that holds the slider now was a double click, which put the default back. The hand often moves a little while it presses
+/// twice, and that small drag would set the value under the pointer again.
+static SLIDER_PUT_BACK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// What a key does to a slider that has the focus: the new value, or `None` for a key the slider does not take. Arrows move by 1,
 /// Shift or Page Up / Down by 10, Home and End jump to the ends.
 #[cfg(test)]
@@ -4718,6 +4724,15 @@ fn slider_key_in(value: u8, key: &str, shift: bool, max: u8, big: u8) -> Option<
     })
 }
 
+/// Where a press puts a slider: under the pointer, or for the second press of a double click (and any after it) at the default, when
+/// the slider knows one; and whether it was that.
+fn slider_press(under: u8, clicks: usize, default: Option<u8>) -> (u8, bool) {
+    match default {
+        Some(at) if clicks >= 2 => (at, true),
+        _ => (under, false),
+    }
+}
+
 /// What a slider drags: which of the five.
 #[derive(Clone)]
 struct SliderDrag(usize);
@@ -4731,7 +4746,7 @@ impl Render for SliderGhost {
 
 /// A slider for one HyperGlass value: a thin track filled up to a round thumb. A click puts the thumb there, a drag moves it, the arrow
 /// keys move it while it has the focus. Every step is applied and drawn at once and written to the file once the steps settle.
-fn slider(which: Hg, p: &Palette, value: u8, focus: FocusHandle, dragging: bool) -> AnyElement {
+fn slider(which: Hg, p: &Palette, value: u8, default: u8, focus: FocusHandle, dragging: bool) -> AnyElement {
     let spec = SliderSpec {
         id: which as usize,
         max: 100,
@@ -4744,7 +4759,7 @@ fn slider(which: Hg, p: &Palette, value: u8, focus: FocusHandle, dragging: bool)
         }),
         release: None,
     };
-    slider_for(spec, p, value, focus, dragging)
+    slider_with_default(spec, Some(SliderDefault { at: default, words: default.to_string() }), p, value, focus, dragging)
 }
 
 /// What a slider is bound to: the positions 0..=`max` it offers, how to read the current one and what to do for each step. The
@@ -4768,8 +4783,22 @@ pub(crate) struct SliderSpec {
 pub(crate) type SliderStep = std::rc::Rc<dyn Fn(u8, &mut App)>;
 pub(crate) type SliderEnd = std::rc::Rc<dyn Fn(&mut App)>;
 
+/// Where a slider's default is: its position, and the value as the row says it ("100 ms").
+#[derive(Clone)]
+pub(crate) struct SliderDefault {
+    pub at: u8,
+    pub words: String,
+}
+
 /// The slider of a [`SliderSpec`], with its box and thumb as the HyperGlass sliders have them.
 pub(crate) fn slider_for(spec: SliderSpec, p: &Palette, value: u8, focus: FocusHandle, dragging: bool) -> AnyElement {
+    slider_with_default(spec, None, p, value, focus, dragging)
+}
+
+/// [`slider_for`] that knows its default: a small mark on the track shows where it is, the tip says it, and a double click puts it
+/// back, as a double click on the island's edge or a column's edge gives back their usual width. WHY: a slider that had been moved
+/// said nowhere what it was before.
+pub(crate) fn slider_with_default(spec: SliderSpec, default: Option<SliderDefault>, p: &Palette, value: u8, focus: FocusHandle, dragging: bool) -> AnyElement {
     let id = spec.id;
     let max = spec.max.max(1);
     let value = value.min(max);
@@ -4799,10 +4828,18 @@ pub(crate) fn slider_for(spec: SliderSpec, p: &Palette, value: u8, focus: FocusH
         .focus(|s| s.border_color(p.accent))
         // (the probe records where the slider is; the mouse events do not carry the element's box)
         .child(canvas(move |b, _, _| b_probe.set(b), |_, _, _, _| {}).absolute().top_0().left_0().size_full());
+    // The mark stands across the track, 3 px out of it on both sides, in the lane the thumb's centre travels. The thumb is drawn over
+    // it, so a slider at its default looks as it did.
+    let mark = default.as_ref().map(|d| {
+        let middle = if liquid { (crate::liquid::SL_BOX_H - 2.0 * crate::liquid::SL_BORDER) / 2.0 } else { 12.0 };
+        div().absolute().left(px(thumb_w / 2.0)).right(px(thumb_w / 2.0)).top(px(middle - 5.0)).h(px(10.)).child(
+            div().absolute().top_0().left(relative(f32::from(d.at.min(max)) / f32::from(max))).ml(px(-1.)).w(px(2.)).h_full().rounded_full().bg(p.text_tertiary),
+        )
+    });
     let root = if let Some(group) = group {
         // a 4 px track and a capsule thumb that turns into a glass lens while it is held (no clip anywhere: it overhangs the box)
         let (track, lane) = crate::liquid::slider_parts(id, group, p, SLIDER_W - 2.0 * crate::liquid::SL_BORDER, frac, dragging);
-        root.child(track).child(lane)
+        root.child(track).children(mark).child(lane)
     } else {
         root.child(
             // the track, filled up to the thumb
@@ -4816,6 +4853,7 @@ pub(crate) fn slider_for(spec: SliderSpec, p: &Palette, value: u8, focus: FocusH
                 .bg(p.pressed)
                 .child(crate::rtl::from_the_left(div()).h_full().rounded_full().bg(p.accent).w(relative(frac))),
         )
+        .children(mark)
         .child(
             // The thumb's lane is the slider's inner width less one thumb, and the thumb sits at a share of it. Measured from the
             // box the children are placed in (not from SLIDER_W), so it agrees with the track and with the pointer mapping whatever
@@ -4834,17 +4872,25 @@ pub(crate) fn slider_for(spec: SliderSpec, p: &Palette, value: u8, focus: FocusH
             ),
         )
     };
+    let default_at = default.as_ref().map(|d| d.at.min(max));
     let root = root
+        .when_some(default, |d, default| {
+            let tip: SharedString = t!("Varsayılan: {x}. Çift tıklayınca geri gelir.").replace("{x}", &default.words).into();
+            d.tooltip(move |_, cx| rf_ui::tooltip::text(tip.clone(), cx))
+        })
         .on_mouse_down(MouseButton::Left, move |e, window, cx| {
             window.focus(&f_down, cx);
             SLIDER_HELD.store(id, std::sync::atomic::Ordering::Relaxed);
             let b = b_down.get();
-            apply_down(slider_position_at(f32::from(e.position.x), f32::from(b.left()), f32::from(b.size.width), thumb_w, max), cx);
+            let under = slider_position_at(f32::from(e.position.x), f32::from(b.left()), f32::from(b.size.width), thumb_w, max);
+            let (to, put_back) = slider_press(under, e.click_count, default_at);
+            SLIDER_PUT_BACK.store(put_back, std::sync::atomic::Ordering::Relaxed);
+            apply_down(to, cx);
             cx.stop_propagation();
         })
         .on_drag(SliderDrag(id), |_, _, _, cx| cx.new(|_| SliderGhost))
         .on_drag_move(move |e: &DragMoveEvent<SliderDrag>, window, cx| {
-            if e.drag(cx).0 == id {
+            if e.drag(cx).0 == id && !SLIDER_PUT_BACK.load(std::sync::atomic::Ordering::Relaxed) {
                 if liquid && HG_DRAG.swap(id, std::sync::atomic::Ordering::Relaxed) != id {
                     // the thumb turns into the held lens at the first step of the drag, even when the value did not change
                     window.refresh();
@@ -4975,6 +5021,7 @@ fn hyperglass_card(p: &Palette, s: &Settings, unused: Option<&'static str>, cx: 
         Some(reset),
         move || {
             let mut rows: Vec<AnyElement> = Vec::new();
+            let defaults = Settings::default();
             for (which, focus) in Hg::ALL.into_iter().zip(focus) {
                 let value = which.get(s);
                 // dragged right now: the drag is on and it is this slider's (a flag left over from a drag that ended does not count)
@@ -4982,7 +5029,7 @@ fn hyperglass_card(p: &Palette, s: &Settings, unused: Option<&'static str>, cx: 
                 let control = h_flex()
                     .gap_3()
                     .items_center()
-                    .child(slider(which, p, value, focus, dragging))
+                    .child(slider(which, p, value, which.get(&defaults), focus, dragging))
                     .child(div().w(px(32.)).flex_shrink_0().text_right().text_sm().text_color(p.text_secondary).child(value.to_string()))
                     .into_any_element();
                 rows.push(sub(p, which.title(), Some(which.desc()), control));
@@ -5097,8 +5144,10 @@ fn cursor_blur_card(p: &Palette, s: &Settings, cx: &mut App) -> AnyElement {
         return card(p, L::MousePointer, title, Some(desc), toggle);
     }
     let mut rows: Vec<AnyElement> = Vec::new();
+    let defaults = Settings::default();
     for knob in BlurKnob::ALL {
         let (lo, hi) = knob.range();
+        let default = SliderDefault { at: knob.get(&defaults) - lo, words: knob.shown(knob.get(&defaults)) };
         let value = knob.get(s);
         let spec = SliderSpec {
             id: knob.id(),
@@ -5116,7 +5165,7 @@ fn cursor_blur_card(p: &Palette, s: &Settings, cx: &mut App) -> AnyElement {
         let control = h_flex()
             .gap_3()
             .items_center()
-            .child(slider_for(spec, p, value - lo, hg_focus(cx, knob.id()), slider_dragged(cx, knob.id())))
+            .child(slider_with_default(spec, Some(default), p, value - lo, hg_focus(cx, knob.id()), slider_dragged(cx, knob.id())))
             .child(div().w(px(40.)).flex_shrink_0().text_right().text_sm().text_color(p.text_secondary).child(knob.shown(value)))
             .into_any_element();
         rows.push(sub(p, knob.title(), Some(knob.desc()), control));
@@ -5151,10 +5200,12 @@ fn selection_fade_card(p: &Palette, s: &Settings, cx: &mut App) -> AnyElement {
         }),
         release: Some(std::rc::Rc::new(|cx| settings::update(cx, |_| {}))),
     };
+    let default = crate::settings::selection_fade_ms(&Settings::default());
+    let default = SliderDefault { at: (default / 25) as u8, words: format!("{default} ms") };
     let control = h_flex()
         .gap_3()
         .items_center()
-        .child(slider_for(spec, p, (value / 25) as u8, hg_focus(cx, 14), slider_dragged(cx, 14)))
+        .child(slider_with_default(spec, Some(default), p, (value / 25) as u8, hg_focus(cx, 14), slider_dragged(cx, 14)))
         .child(div().w(px(52.)).flex_shrink_0().text_right().text_sm().text_color(p.text_secondary).child(format!("{value} ms")))
         .into_any_element();
     card(
@@ -11934,6 +11985,28 @@ mod hyperglass_tests {
         }
         // a box too small to hold the thumb does not divide by zero
         assert_eq!(slider_value_at(5.0, 0.0, 0.0, THUMB), 0);
+    }
+
+    /// A double click on a slider puts the default back wherever the pointer is; a slider that knows none, and one click, keep to the
+    /// pointer. And each slider's default is one of its own steps, so what comes back is the default and not the step beside it.
+    #[test]
+    fn a_double_click_puts_a_slider_back_to_its_default() {
+        use super::{BlurKnob, SnowKnob, slider_press};
+        assert_eq!(slider_press(70, 1, Some(4)), (70, false));
+        assert_eq!(slider_press(70, 2, Some(4)), (4, true));
+        assert_eq!(slider_press(70, 3, Some(4)), (4, true));
+        assert_eq!(slider_press(70, 2, None), (70, false));
+        let d = crate::settings::Settings::default();
+        for knob in SnowKnob::ALL {
+            let (lo, hi, step) = knob.range();
+            let v = knob.get(&d);
+            assert!((lo..=hi).contains(&v) && (v - lo) % step == 0, "{}: {v} is between two steps", knob.title());
+        }
+        for knob in BlurKnob::ALL {
+            let (lo, hi) = knob.range();
+            assert!((lo..=hi).contains(&knob.get(&d)));
+        }
+        assert_eq!(crate::settings::selection_fade_ms(&d) % 25, 0);
     }
 
     #[test]
