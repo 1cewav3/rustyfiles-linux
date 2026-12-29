@@ -87,7 +87,7 @@ enum Switch {
 use rf_win::sysstatus::toggles::{self, PowerMode};
 use rf_win::sysstatus::wifi::{self, Listing, WifiSnapshot};
 
-use super::cc_model::{self, Area, Detail, Quick, QuickState, Section, Shown, Swap, Tile, Unfold, Words};
+use super::cc_model::{self, Area, Detail, Part, Quick, QuickState, Section, Shown, Swap, Tile, Unfold, Words};
 use super::icons::{self, IconCache};
 use super::look::{Env, Palette};
 use super::sysstate::{self, SysState};
@@ -252,6 +252,8 @@ pub struct CcView {
     /// the tiles. How far it is out is `unfold`.
     detail: Option<Detail>,
     unfold: Unfold,
+    /// The sections that stood there when the panel was last at rest: what comes or goes since then moves with the glass.
+    rest: Vec<Section>,
     /// Which side of the sound card has the slider (0 the speaker, 1 the microphone), and which display of the brightness card
     /// (its place in `brightness`), with the motion while two change places.
     sound_swap: Swap,
@@ -368,6 +370,7 @@ impl CcView {
             _tasks: Vec::new(),
             detail: None,
             unfold: Unfold::folded(),
+            rest: Vec::new(),
             sound_swap: Swap::at(0),
             bright_swap: Swap::at(0),
             born: Instant::now(),
@@ -594,6 +597,7 @@ impl CcView {
         self.closing = false;
         self.windows_shell = rf_win::shell_switch::explorer_is_shell();
         self.anim = Some((Instant::now(), true));
+        self.rest.clear();
         self.detail = None;
         self.unfold = Unfold::folded();
         self._unfold = None;
@@ -2516,13 +2520,28 @@ impl Render for CcView {
         }
 
         let mut body = v_flex().size_full().p(px(cc_model::PAD)).gap(px(cc_model::GAP)).opacity(frame.opacity).mt(px(frame.drop_px));
-        let layout = cc_model::layout(&self.shown_now(cx));
+        let shown = self.shown_now(cx);
+        let layout = cc_model::layout(&shown);
         // Grown panels anchor to the island below, so bottom-aligning `body` keeps the lower cards stationary without flipping alignment between closed and open details (issue 3295).
         if grown.is_some() {
             body = body.justify_end();
         }
-        for s in layout.before {
-            body = body.children(self.section(s, panel_width, &look, words, cx));
+        // (with a detail out the place it opens in does the moving: `render_area`)
+        let short = grown.filter(|g| g.moving && layout.area.is_none()).map_or(0.0, |g| cc_model::height_at(&shown, 0.0) - g.area[3]);
+        for p in cc_model::parts(&self.rest, &layout.before, short) {
+            match p {
+                Part::Section { section, hidden, .. } if hidden <= 0.0 => body = body.children(self.section(section, panel_width, &look, words, cx)),
+                Part::Section { section, hidden, of } => {
+                    let h = cc_model::section_height(&section) - hidden;
+                    let seen = if of > 0.0 { 1.0 - hidden / of } else { 1.0 };
+                    let cards = v_flex().gap(px(cc_model::GAP)).children(self.section(section, panel_width, &look, words, cx));
+                    body = body.child(div().flex_shrink_0().h(px(h.max(0.0))).mt(px(h.min(0.0))).overflow_hidden().opacity(seen).child(cards));
+                }
+                Part::Gone(h) => body = body.child(div().flex_shrink_0().h(px(h)).mt(px(-cc_model::GAP))),
+            }
+        }
+        if grown.is_none_or(|g| !g.moving) {
+            self.rest = layout.before;
         }
         if let Some(area) = &layout.area {
             body = body.child(self.render_area(area, now, panel_width, &look, words, cx));
