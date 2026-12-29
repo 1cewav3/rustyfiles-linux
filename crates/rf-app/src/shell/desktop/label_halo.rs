@@ -51,7 +51,7 @@ pub(super) fn draw(key: &Key) -> Option<Bgra> {
     for (n, text) in key.lines.iter().enumerate().filter(|(_, t)| !t.is_empty()) {
         // (with the room above and below it: a tall letter is not cut)
         let tall = key.line.1 + 2 * m;
-        let fine = rf_win::text_mask::line(text, &key.family, key.font * FINE, (w * FINE, tall * FINE))?;
+        let fine = rf_win::text_mask::line(text, &key.family, key.font * FINE, (w * FINE, tall * FINE), crate::rtl::first_strong_is_rtl(text))?;
         let top = n * key.line.1 as usize;
         for (y, rows) in fine.chunks_exact((w * FINE * FINE) as usize).enumerate() {
             for x in 0..w as usize {
@@ -150,7 +150,7 @@ mod tests {
             let k = key(&["Notes"], font);
             let p = draw(&k).unwrap();
             let (w, tall) = (p.width, k.line.1 + 2 * room(font));
-            let ink = rf_win::text_mask::line("Notes", "Segoe UI", font, (w, tall)).unwrap();
+            let ink = rf_win::text_mask::line("Notes", "Segoe UI", font, (w, tall), false).unwrap();
             let covered = |x: i32, y: i32| x >= 0 && y >= 0 && x < w as i32 && y < tall as i32 && ink[(y * w as i32 + x) as usize] > 200;
             let mut beside = Vec::new();
             for y in 0..tall as i32 {
