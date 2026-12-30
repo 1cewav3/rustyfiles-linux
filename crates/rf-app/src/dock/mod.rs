@@ -77,6 +77,7 @@ mod lang_hint;
 mod left;
 pub(crate) mod look;
 mod middle;
+mod level_bar;
 mod net_speed;
 mod notif_model;
 mod notif_state;

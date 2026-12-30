@@ -2470,6 +2470,10 @@ pub const EN: &[(&str, &str)] = &[
     ("Başlat düğmesindeki logonun dış köşeleri belirgin biçimde yuvarlatılır.", "The outer corners of the Start button's logo are clearly rounded."),
     ("Prize takılı", "Plugged in"),
     ("Ağ hızını göster", "Show the network speed"),
+    ("Sesi tekerlekle ayarlarken sağ adayı çubuğa çevir", "Turn the right island into a bar while the wheel changes the volume"),
+    ("Dock'ta tekerlekle sistemin sesi değişirken sağ adanın tamamı kısa süre ses çubuğu olur ve HyperIsland açılmaz. Dock ekranın yan kenarındayken düzey simgenin ipucunda görünür.", "While the wheel changes the overall volume on the Dock, the whole right island is a volume bar for a moment and HyperIsland stays closed. With the Dock at the side of the screen, the level is in the symbol's tooltip."),
+    ("Ağ simgesi üzerinde tekerlek ekran parlaklığını değiştirsin", "The wheel over the network symbol changes the brightness"),
+    ("Parlaklığı bilgisayardan ayarlanabilen bütün ekranlar birlikte açılır ya da kısılır; her birinin düzeyi sağ adada kendi çubuğunda görünür.", "Every display whose brightness can be set from the PC goes up or down together, each with its own bar on the right island."),
     ("Ağ simgesinin yanında indirme ve yükleme hızını yazar. Dock ekranın yan kenarındayken hız simgenin ipucunda görünür.", "Shows the download and upload speed beside the network symbol. With the Dock at the side of the screen, the speed is in the symbol's tooltip."),
     ("İndirme {down}, yükleme {up}", "Download {down}, upload {up}"),
     // (written in English in both places, the Turkish is the maintainer's to give)

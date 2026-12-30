@@ -1322,7 +1322,7 @@ impl MiddleIsland {
 
     /// The wheel over an app's icon, here or on the left island: its launchers are drawn from this island's list, and a level turned
     /// over one is kept here too ([`MiddleIsland::level_of`]).
-    pub(super) fn app_scrolled(&mut self, a: &DockApp, ev: &ScrollEvent, cx: &mut Context<Self>) {
+    pub(super) fn app_scrolled(&mut self, a: &rf_win::dock::DockApp, ev: &ScrollEvent, cx: &mut Context<Self>) {
         let target = wheel_target(cx.try_global::<Settings>(), a.running());
         if target == WheelTarget::None {
             return;
@@ -1342,9 +1342,15 @@ impl MiddleIsland {
         let key = a.key.clone();
         let step = super::right::wheel_step(cx.try_global::<Settings>(), target == WheelTarget::Overall);
         if target == WheelTarget::Overall {
+            // (the system's level: the right island shows it, as for the wheel over its own symbol, and no icon is covered)
+            if let Some(right) = host::right_island_on(super::host::MonId::HOME, cx)
+                && right.update(cx, |r, cx| r.volume_on_bar(notches, step, cx))
+            {
+                return;
+            }
             let island = cx.try_global::<Settings>().is_some_and(|s| s.dock_hyperisland);
             // (HyperIsland's capsule already says the system's level, and the square covered the icon to say it again: issue 7632)
-            if let Some((volume, muted)) = super::right::turn_system_volume(notches, step)
+            if let Some((volume, muted)) = super::right::turn_system_volume(notches, step, true)
                 && !island
             {
                 self.volume_shown(key, Some(rf_win::appvolume::Level { volume, muted }), cx);
