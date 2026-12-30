@@ -2859,7 +2859,16 @@ fn quick_search_cards(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement
             sw("quick-search", p, s.quick_search, |s, v| s.quick_search = v),
         ),
         // (named: the page has two shortcut rows, and both read "Shortcut"; a reader took the second for a duplicate of the first)
-        card(p, L::Keyboard, t!("HyperSearch kısayolu"), Some(keys_desc), pill),
+        // Linux: no program is given a key that works in every window (Wayland has no request for one, and a desktop's own
+        // keyboard settings are where its users give keys to commands), so the keys recorded here were never heard. The row
+        // hands over the command to give a key to instead.
+        if cfg!(target_os = "linux") {
+            let command = crate::quick_search::launch_command();
+            let desc = t!("Give {command} a key in your desktop's keyboard settings: Linux lets no program take a key in every window itself. The same key closes the search again.").replace("{command}", &command);
+            card(p, L::Keyboard, t!("HyperSearch kısayolu"), Some(&desc), button("qs-copy-command", p, t!("Copy the command"), move |_, cx| cx.write_to_clipboard(ClipboardItem::new_string(command.clone()))))
+        } else {
+            card(p, L::Keyboard, t!("HyperSearch kısayolu"), Some(keys_desc), pill)
+        },
     ];
     // (the keyboard hook is Windows' only, and with HyperSearch off there is nothing to open)
     if cfg!(windows) && s.quick_search {

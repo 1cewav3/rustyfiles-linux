@@ -40,6 +40,29 @@ pub const PREVIEW_CAPTURE: &str = "@quick-search-preview";
 /// `rustyfiles.exe --quick-search` opens it too (in the running rustyfiles).
 pub const LAUNCH_ARG: &str = "--quick-search";
 
+/// The command that opens (and closes) the search from outside, for a shortcut of the desktop to run: `rustyfiles` when that name
+/// starts this program, else the file that runs (an AppImage's own path, not the place it is unpacked to while it runs).
+pub fn launch_command() -> String {
+    let exe = std::env::var_os("APPIMAGE").map(std::path::PathBuf::from).or_else(|| std::env::current_exe().ok());
+    let on_path = std::env::var_os("PATH").and_then(|path| std::env::split_paths(&path).map(|d| d.join("rustyfiles")).find(|f| f.is_file()));
+    command_for(exe.as_deref(), on_path.as_deref())
+}
+
+/// [`launch_command`] for the program at `exe`, when `on_path` is what the name `rustyfiles` starts.
+fn command_for(exe: Option<&Path>, on_path: Option<&Path>) -> String {
+    let same = |a: &Path, b: &Path| a == b || std::fs::canonicalize(a).ok().zip(std::fs::canonicalize(b).ok()).is_some_and(|(a, b)| a == b);
+    let program = match (exe, on_path) {
+        (Some(exe), Some(named)) if same(exe, named) => "rustyfiles".to_string(),
+        (None, _) => "rustyfiles".to_string(),
+        // (quoted when a shell would split it)
+        (Some(exe), _) => {
+            let text = exe.to_string_lossy();
+            if text.chars().all(|c| c.is_ascii_alphanumeric() || "/._-+".contains(c)) { text.into_owned() } else { format!("'{}'", text.replace('\'', "'\\''")) }
+        }
+    };
+    format!("{program} {LAUNCH_ARG}")
+}
+
 const WIDTH: f32 = 680.;
 const ROW_H: f32 = 46.;
 /// How tall the list grows at most before it scrolls, in rows: what the default numbers of results need (4 apps, 7 files,
@@ -3119,6 +3142,27 @@ impl Render for QuickSearch {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_command_for_a_desktop_shortcut_names_the_program_that_runs() {
+        use std::path::Path;
+        let dir = std::env::temp_dir().join(format!("rf-qs-command-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("with space")).unwrap();
+        let (installed, other, spaced) = (dir.join("rustyfiles"), dir.join("other"), dir.join("with space").join("it's.AppImage"));
+        for f in [&installed, &other, &spaced] {
+            std::fs::write(f, b"").unwrap();
+        }
+        // the name alone when it starts this very program; the file itself otherwise, quoted where a shell would split it
+        assert_eq!(super::command_for(Some(&installed), Some(&installed)), "rustyfiles --quick-search");
+        assert_eq!(super::command_for(None, None), "rustyfiles --quick-search");
+        assert_eq!(super::command_for(Some(&other), Some(&installed)), format!("{} --quick-search", other.display()));
+        assert_eq!(super::command_for(Some(&other), None), format!("{} --quick-search", other.display()));
+        let quoted = super::command_for(Some(&spaced), None);
+        assert_eq!(quoted, format!("'{}' --quick-search", spaced.display().to_string().replace('\'', "'\\''")));
+        assert!(quoted.contains("it'\\''s"), "{quoted}");
+        let _ = Path::new("");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     #[test]
     fn bookmarks_are_found_by_the_profile_folders() {
         let root = std::env::temp_dir().join(format!("rf-bookmark-profiles-{}", std::process::id()));

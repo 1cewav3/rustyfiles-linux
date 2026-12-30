@@ -1338,6 +1338,9 @@ pub const EN: &[(&str, &str)] = &[
     ("Bu kısayolu başka bir uygulama kullanıyor (ChatGPT, Gemini, PowerToys…): başka bir kısayol seçin", "Another app uses this shortcut (ChatGPT, Gemini, PowerToys…): choose another one"),
     ("Bu kısayol kullanılamıyor: Ctrl, Alt, Shift ya da Win ile bir tuş seçin", "This shortcut can't be used: choose a key with Ctrl, Alt, Shift or Win"),
     ("Değiştirmek için tıklayıp yeni tuşlara basın", "Click and press the new keys to change it"),
+    // Linux's HyperSearch shortcut row: English in both places, the Turkish is for the maintainer
+    ("Give {command} a key in your desktop's keyboard settings: Linux lets no program take a key in every window itself. The same key closes the search again.", "Give {command} a key in your desktop's keyboard settings: Linux lets no program take a key in every window itself. The same key closes the search again."),
+    ("Copy the command", "Copy the command"),
     ("Değiştirmek için tıklayıp yeni tuşlara basın; art arda iki kez Ctrl de olur", "Click and press the new keys to change it; Ctrl pressed twice works too"),
     ("Hızlı arama", "Quick search"),
     ("Her yerden uygulamalar, dosyalar, klasörler, yer imleri ve web.", "Apps, files, folders, bookmarks and the web from anywhere."),
