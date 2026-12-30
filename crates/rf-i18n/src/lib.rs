@@ -439,9 +439,45 @@ pub fn key_id(key: &str) -> u32 {
 fn lookup(key: &str) -> Option<&'static str> {
     match active() {
         Lang::Tr | Lang::System => None,
-        Lang::En => EN.get(key).copied(),
-        Lang::Other(i) => table(i).and_then(|t| t.get(key_id(key))).or_else(|| EN.get(key).copied()),
+        Lang::En => EN.get(key).copied().map(|en| local_words(en, false)),
+        Lang::Other(i) => match table(i).and_then(|t| t.get(key_id(key))) {
+            // (British English is a language of its own here, and it names Windows' things as the English texts do)
+            Some(text) if british(i) => Some(local_words(text, true)),
+            Some(text) => Some(text),
+            None => EN.get(key).copied().map(|en| local_words(en, british(i))),
+        },
     }
+}
+
+fn british(i: u16) -> bool {
+    LOCALE_CODES.get(i as usize).is_some_and(|code| code.eq_ignore_ascii_case("en-GB"))
+}
+
+/// An English text in the words of the system the program runs on: Linux desktops call the place deleted files go to the
+/// Trash (the Rubbish Bin in British English, as GNOME's Files has it), and "Recycle Bin" is Windows' name for it. It stood in
+/// the sidebar, the menus and some sixty messages there. Only English: the other languages' texts are their translators', and
+/// most have one word for both.
+#[cfg(target_os = "linux")]
+fn local_words(en: &'static str, british: bool) -> &'static str {
+    if !en.contains("ecycle ") {
+        return en;
+    }
+    type Made = HashMap<(&'static str, bool), &'static str>;
+    static MADE: LazyLock<parking_lot::Mutex<Made>> = LazyLock::new(|| parking_lot::Mutex::new(HashMap::new()));
+    // (made once for each text and kept: a text is asked for at every draw)
+    MADE.lock().entry((en, british)).or_insert_with(|| Box::leak(linux_words(en, british).into_boxed_str()))
+}
+
+#[cfg(not(target_os = "linux"))]
+fn local_words(en: &'static str, _british: bool) -> &'static str {
+    en
+}
+
+/// [`local_words`]'s rewriting: "Recycle Bin" as "Trash" (or "Rubbish Bin") in each way of writing it.
+#[cfg(any(target_os = "linux", test))]
+fn linux_words(en: &str, british: bool) -> String {
+    let (name, small) = if british { ("Rubbish Bin", "rubbish bin") } else { ("Trash", "trash") };
+    en.replace("Recycle Bin", name).replace("Recycle bin", name).replace("recycle bin", small)
 }
 
 /// Translates a Turkish literal. Missing entries fall back to English, then to the Turkish text.
@@ -479,8 +515,12 @@ pub fn t_tip(tr: &'static str) -> String {
 pub fn tx(tr: &'static str, en: &'static str) -> &'static str {
     match active() {
         Lang::Tr | Lang::System => tr,
-        Lang::En => en,
-        Lang::Other(i) => table(i).and_then(|t| t.get(key_id(&format!("en:{en}")))).unwrap_or(en),
+        Lang::En => local_words(en, false),
+        Lang::Other(i) => match table(i).and_then(|t| t.get(key_id(&format!("en:{en}")))) {
+            Some(text) if british(i) => local_words(text, true),
+            Some(text) => text,
+            None => local_words(en, british(i)),
+        },
     }
 }
 
@@ -583,6 +623,38 @@ macro_rules! t {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_recycle_bin_is_the_trash_in_linuxs_english() {
+        for (windows, linux) in [
+            ("Recycle Bin", "Trash"),
+            ("Move to Recycle Bin", "Move to Trash"),
+            ("Emptying the Recycle Bin…", "Emptying the Trash…"),
+            ("Send to the recycle bin instead", "Send to the trash instead"),
+            ("Recycle bin", "Trash"),
+        ] {
+            assert_eq!(super::linux_words(windows, false), linux);
+        }
+        assert_eq!(super::linux_words("Recycle the paper", false), "Recycle the paper", "only the bin's name");
+        assert_eq!(super::linux_words("Move to Recycle Bin", true), "Move to Rubbish Bin");
+        assert_eq!(super::linux_words("the recycle bin", true), "the rubbish bin");
+        // every English text that names it comes out without Windows' name, and the others come out as they are
+        for (_, en) in crate::i18n_en::EN.iter() {
+            let said = super::linux_words(en, false);
+            assert!(!said.to_lowercase().contains("recycle bin"), "{en:?}");
+            if !en.to_lowercase().contains("recycle bin") {
+                assert_eq!(&said, en);
+            }
+        }
+        #[cfg(target_os = "linux")]
+        {
+            let one = super::local_words("Empty Recycle Bin", false);
+            assert_eq!(one, "Empty Trash");
+            assert!(std::ptr::eq(one, super::local_words("Empty Recycle Bin", false)), "made once");
+            assert_eq!(super::local_words("Empty Recycle Bin", true), "Empty Rubbish Bin");
+            assert_eq!(super::local_words("Open", false), "Open");
+        }
+    }
+
     use super::*;
 
     /// Every locale is stored deflated (build.rs) and comes back with the exact same entries as its JSON file.
