@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<!-- The words and the icon of the password question when rustyfiles changes files as administrator (crates/rf-linux/src/elevate.rs).
+     Without this file (an AppImage, a build of your own) the same question comes with polkit's own words.
+
+     Both paths below must be exactly what pkexec is given: the installed program, and the one argument that makes it the helper, so
+     that "pkexec rustyfiles" for a whole window as root is not this action. The password is asked every time (auth_admin, not
+     auth_admin_keep): a permission that is kept could be used by any other program of the user meanwhile. -->
+<policyconfig>
+  <vendor>rustyfiles</vendor>
+  <vendor_url>https://github.com/gelenmedya/rustyfiles</vendor_url>
+  <icon_name>rustyfiles</icon_name>
+  <action id="com.rustyfiles.linux.change-files">
+    <description>Change files as administrator</description>
+    <description xml:lang="tr">Dosyaları yönetici olarak değiştir</description>
+    <message>rustyfiles needs an administrator's password to change files you don't have permission for</message>
+    <message xml:lang="tr">rustyfiles, izniniz olmayan dosyaları değiştirmek için yönetici parolası istiyor</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/bin/rustyfiles</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">--elevated-helper</annotate>
+  </action>
+</policyconfig>

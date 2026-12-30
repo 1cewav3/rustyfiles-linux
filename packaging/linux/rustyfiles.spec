@@ -14,6 +14,7 @@ Source4:        rustyfiles.svg
 Source5:        copyright
 Source6:        rustyfiles.portal
 Source7:        org.freedesktop.impl.portal.desktop.rustyfiles.service
+Source8:        com.rustyfiles.linux.policy
 
 # The binaries are built beforehand for the machine that runs rpmbuild, so the package takes its architecture (issue 3943)
 ExclusiveArch:  x86_64 aarch64
@@ -28,6 +29,7 @@ Requires:       font(dejavusans)
 Recommends:     (mesa-vulkan-drivers or libvulkan_intel or libvulkan_radeon or libvulkan_lvp)
 Recommends:     /usr/bin/gio
 Recommends:     /usr/bin/xdg-open
+Recommends:     /usr/bin/pkexec
 
 %description
 rustyfiles is a file manager that never waits on the disk: tabs, dual panes,
@@ -52,6 +54,8 @@ install -d %{buildroot}%{_datadir}/xdg-desktop-portal/portals
 install -m 0644 %{SOURCE6} %{buildroot}%{_datadir}/xdg-desktop-portal/portals/rustyfiles.portal
 install -d %{buildroot}%{_datadir}/dbus-1/services
 install -m 0644 %{SOURCE7} %{buildroot}%{_datadir}/dbus-1/services/org.freedesktop.impl.portal.desktop.rustyfiles.service
+install -d %{buildroot}%{_datadir}/polkit-1/actions
+install -m 0644 %{SOURCE8} %{buildroot}%{_datadir}/polkit-1/actions/com.rustyfiles.linux.policy
 install -d %{buildroot}%{_datadir}/doc/rustyfiles
 install -m 0644 %{SOURCE5} %{buildroot}%{_datadir}/doc/rustyfiles/copyright
 
@@ -62,6 +66,7 @@ install -m 0644 %{SOURCE5} %{buildroot}%{_datadir}/doc/rustyfiles/copyright
 %{_datadir}/icons/hicolor/scalable/apps/rustyfiles.svg
 %{_datadir}/xdg-desktop-portal/portals/rustyfiles.portal
 %{_datadir}/dbus-1/services/org.freedesktop.impl.portal.desktop.rustyfiles.service
+%{_datadir}/polkit-1/actions/com.rustyfiles.linux.policy
 %{_datadir}/doc/rustyfiles/copyright
 
 %changelog
