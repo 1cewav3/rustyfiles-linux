@@ -1879,6 +1879,8 @@ impl QuickSearch {
                 // It may have come back (a window of the system passing through, or none at all for an instant), and then the search
                 // stays; otherwise it closes, and the log says which window took the foreground, so that the next report names it.
                 let me = crate::look::window::hwnd_of(window);
+                #[cfg(not(windows))]
+                let handle = window.window_handle();
                 cx.spawn(async move |this, cx| {
                     // (up to half a second: the foreground back to the search keeps it; another window's closes it; nobody's waits)
                     let mut front = 0;
@@ -1894,6 +1896,14 @@ impl QuickSearch {
                     }
                     if stays_open(me, front) {
                         log::info!("quick search: the foreground went away for a moment and came back: the window stays");
+                        return;
+                    }
+                    // Issue 5125: off Windows there is no window handle and nobody to ask which window is in front (both are 0), so
+                    // the search never "had the foreground again" and closed half a second after it opened: a Wayland window is
+                    // told that it is active only after it is on the screen. The window itself knows whether it is active now.
+                    #[cfg(not(windows))]
+                    if handle.update(cx, |_, window, _| window.is_window_active()).unwrap_or(false) {
+                        log::info!("quick search: the window is active again: it stays");
                         return;
                     }
                     log::info!("quick search: the window lost the foreground to {} and closes", window_owner(front));
