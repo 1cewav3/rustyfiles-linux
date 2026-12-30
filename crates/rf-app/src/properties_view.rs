@@ -470,6 +470,8 @@ pub struct PropsView {
     signatures: Option<rf_win::signature::Signatures>,
     sig_sel: usize,
     security: Option<Result<rf_win::security::Security, String>>,
+    /// Linux: the permission bits ticked on the Security page, until Apply gives them to the item (None: as they were read).
+    mode_edit: Option<u32>,
     sec_sel: usize,
     link: Option<rf_win::shortcut::Details>,
     link_loaded: Option<rf_win::shortcut::Details>,
@@ -632,6 +634,7 @@ impl PropsView {
             signatures: None,
             sig_sel: 0,
             security: None,
+            mode_edit: None,
             sec_sel: 0,
             link: None,
             link_loaded: None,
@@ -1007,10 +1010,23 @@ impl PropsView {
             || self.folder_tags_now(cx).is_some()
             || self.desc_now(cx) != self.desc_loaded
             || self.label_now(cx).is_some()
+            || self.mode_change().is_some()
     }
 
     fn dirty(&self, cx: &App) -> bool {
         self.file_dirty(cx) || self.compat != self.compat_loaded
+    }
+
+    /// Linux: the permission bits to give the item, when the Security page's boxes differ from what the item has.
+    #[cfg(target_os = "linux")]
+    fn mode_change(&self) -> Option<u32> {
+        let loaded = self.security.as_ref()?.as_ref().ok()?.mode & 0o7777;
+        self.mode_edit.filter(|m| *m != loaded)
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    fn mode_change(&self) -> Option<u32> {
+        None
     }
 
     /// Applies the edits on a helper thread; `close` closes the window when it worked.
@@ -1074,6 +1090,7 @@ impl PropsView {
             _ => None,
         };
         let label = self.label_now(cx);
+        let mode = self.mode_change();
         // a mapped network drive's share: its name is changed as Explorer's Rename does, not on the server (issue 729)
         let network_share =
             self.drive.as_ref().filter(|d| d.kind == rf_win::drives::DriveKind::Network).and_then(|d| rf_win::drives::share_of(d.letter));
@@ -1166,6 +1183,13 @@ impl PropsView {
             if let Some((_, tags)) = &folder_tags_edit {
                 rf_win::folder_custom::set_folder_tags(&paths[0], tags).map_err(|e| named(&paths[0], &format!("{e:#}")))?;
             }
+            // (before the rename: the bits go to the item under the name it still has)
+            #[cfg(target_os = "linux")]
+            if let Some(mode) = mode {
+                rf_win::security::set_mode(&paths[0], mode).map_err(|e| named(&paths[0], &format!("{e:#}")))?;
+            }
+            #[cfg(not(target_os = "linux"))]
+            let _ = mode;
             let mut renamed = None;
             if let Some(n) = new_name {
                 let from = paths[0].clone();
@@ -1199,6 +1223,11 @@ impl PropsView {
                         }
                         v.paths = paths;
                         v.attrs.commit();
+                        // (the Security page shows what the item has now, read again)
+                        if v.mode_edit.take().is_some() {
+                            v.security = None;
+                            v.load_security(cx);
+                        }
                         v.recurse = false;
                         if v.unblock {
                             (v.blocked, v.unblock) = (false, false);
@@ -1974,7 +2003,7 @@ impl PropsView {
         };
         // (Linux files have no permission list to tick through: their security is who owns them and the nine permission bits)
         if cfg!(target_os = "linux") {
-            return posix_security(p, &self.paths[0], s);
+            return posix_security(p, &self.paths[0], s, self.mode_edit, self.paths.len() == 1, cx);
         }
         let is_dir = self.is_dir();
         let mut out = vec![card(
@@ -2501,23 +2530,55 @@ fn walk(dir: &Path, cancel: &AtomicBool) -> Vec<PathBuf> {
     out
 }
 
-/// The Security page of a file on Linux: its owner, its group and its permission bits as `ls -l` writes them. Windows' page of
-/// permission lists has nothing to show there (a Linux file has no such list), so the page was the owner and an empty list.
+/// Linux's Security page: who owns the item and its nine permission bits, which its owner (or root) can change here.
+///
+/// WHY the boxes: the page only showed "rw-r--r--", and a file manager on Linux is where people make a script runnable or take
+/// a file away from others. `chosen` are the bits ticked and not yet applied; several items at once are shown, not changed.
 #[cfg(target_os = "linux")]
-fn posix_security(p: &Palette, path: &std::path::Path, s: &rf_win::security::Security) -> Vec<AnyElement> {
-    vec![card(
+fn posix_security(p: &Palette, path: &std::path::Path, s: &rf_win::security::Security, chosen: Option<u32>, single: bool, cx: &mut Context<PropsView>) -> Vec<AnyElement> {
+    let loaded = s.mode & 0o7777;
+    let mode = chosen.unwrap_or(loaded);
+    let mut out = vec![card(
         p,
         vec![
             row(p, t!("Nesne adı"), breakable(&path.to_string_lossy())),
             row(p, t!("Sahip"), s.owner.clone().unwrap_or_else(|| "—".into())),
             row(p, t!("Grup"), s.group.clone().unwrap_or_else(|| "—".into())),
-            row(p, t!("İzinler"), rf_win::security::format_mode(s.mode)),
+            row(p, t!("İzinler"), rf_win::security::format_mode((s.mode & !0o7777) | mode)),
         ],
-    )]
+    )];
+    if !single || !rf_win::security::may_change(s) {
+        return out;
+    }
+    // (an id for each box: who, and what they may do)
+    const BOXES: [(&str, u32, [&str; 3]); 3] =
+        [("Sahip", 6, ["perm-owner-r", "perm-owner-w", "perm-owner-x"]), ("Grup", 3, ["perm-group-r", "perm-group-w", "perm-group-x"]), ("Diğerleri", 0, ["perm-others-r", "perm-others-w", "perm-others-x"])];
+    let rows = BOXES
+        .iter()
+        .map(|(who, shift, ids)| {
+            let who = match *who {
+                "Sahip" => t!("Sahip"),
+                "Grup" => t!("Grup"),
+                _ => t!("Diğerleri"),
+            };
+            let boxes = [(4u32, t!("Okuma"), ids[0]), (2, t!("Yazma"), ids[1]), (1, t!("Yürütme"), ids[2])].map(|(bit, what, id)| {
+                let flag = bit << shift;
+                let tick = check_row(p, id, what, Some(mode & flag != 0), cx.listener(move |v, _: &ClickEvent, _, cx| {
+                    let Some(Ok(s)) = &v.security else { return };
+                    v.mode_edit = Some(v.mode_edit.unwrap_or(s.mode & 0o7777) ^ flag);
+                    cx.notify();
+                }));
+                div().w(px(120.)).flex_shrink_0().child(tick).into_any_element()
+            });
+            h_flex().w_full().gap_3().items_center().text_sm().child(div().w(px(130.)).flex_shrink_0().text_color(p.text_secondary).child(who)).children(boxes).into_any_element()
+        })
+        .collect();
+    out.push(card(p, rows));
+    out
 }
 
 #[cfg(not(target_os = "linux"))]
-fn posix_security(_p: &Palette, _path: &std::path::Path, _s: &rf_win::security::Security) -> Vec<AnyElement> {
+fn posix_security(_p: &Palette, _path: &std::path::Path, _s: &rf_win::security::Security, _chosen: Option<u32>, _single: bool, _cx: &mut Context<PropsView>) -> Vec<AnyElement> {
     Vec::new()
 }
 

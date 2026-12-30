@@ -2204,6 +2204,8 @@ pub const EN: &[(&str, &str)] = &[
     ("Klasör içeriğini listeleme", "List folder contents"),
     ("Okuma", "Read"),
     ("Yazma", "Write"),
+    ("Yürütme", "Execute"),
+    ("Diğerleri", "Others"),
     ("Özel izinler", "Special permissions"),
     ("Bu öğe izinlerini üst klasörden devralmıyor.", "This item does not inherit permissions from its parent folder."),
     ("İzinleri değiştirmek için Windows'un Güvenlik penceresini kullanın (yönetici izni isteyebilir).", "To change permissions, use Windows' Security window (it may ask for administrator permission)."),

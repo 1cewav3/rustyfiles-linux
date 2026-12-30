@@ -1139,6 +1139,13 @@ pub mod security {
         })
     }
 
+    /// Whether this user may change the item's permission bits: its owner may, and root.
+    pub fn may_change(s: &Security) -> bool {
+        // SAFETY: geteuid reads the process's own id and cannot fail
+        let me = unsafe { libc::geteuid() };
+        me == 0 || me == s.uid
+    }
+
     pub fn set_mode(path: &Path, mode: u32) -> anyhow::Result<()> {
         let perms = std::fs::Permissions::from_mode(mode & 0o7777);
         std::fs::set_permissions(path, perms)?;
