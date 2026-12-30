@@ -25,6 +25,7 @@ mkdir -p "$STAGE/DEBIAN" \
          "$STAGE/usr/share/xdg-desktop-portal/portals" \
          "$STAGE/usr/share/icons/hicolor/256x256/apps" \
          "$STAGE/usr/share/icons/hicolor/scalable/apps" \
+         "$STAGE/usr/share/polkit-1/actions" \
          "$STAGE/usr/share/doc/rustyfiles"
 
 install -m 755 target/release/rustyfiles "$STAGE/usr/bin/rustyfiles"
@@ -34,6 +35,7 @@ install -m 644 packaging/linux/rustyfiles.portal "$STAGE/usr/share/xdg-desktop-p
 install -m 644 packaging/linux/org.freedesktop.impl.portal.desktop.rustyfiles.service "$STAGE/usr/share/dbus-1/services/org.freedesktop.impl.portal.desktop.rustyfiles.service"
 install -m 644 crates/rf-app/assets/rustyfiles.png "$STAGE/usr/share/icons/hicolor/256x256/apps/rustyfiles.png"
 install -m 644 crates/rf-app/assets/rustyfiles.svg "$STAGE/usr/share/icons/hicolor/scalable/apps/rustyfiles.svg"
+install -m 644 packaging/linux/com.rustyfiles.linux.policy "$STAGE/usr/share/polkit-1/actions/com.rustyfiles.linux.policy"
 install -m 644 packaging/linux/copyright "$STAGE/usr/share/doc/rustyfiles/copyright"
 
 SIZE="$(du -sk "$STAGE/usr" | cut -f1)"
@@ -44,7 +46,7 @@ Architecture: ${DEBARCH}
 Maintainer: Moses Olabhele Esangbedo <mesangbedo@gmail.com>
 Installed-Size: ${SIZE}
 Depends: libc6, libgcc-s1, libxcb1, libxau6, libxdmcp6, libxcb-xkb1, libxkbcommon0, libxkbcommon-x11-0, libbsd0, libmd0, libvulkan1, mesa-vulkan-drivers | vulkan-icd, libwayland-client0, libwayland-egl1, libegl1, fontconfig, fonts-dejavu-core | fonts-noto-core | fonts-liberation2 | fonts-liberation
-Recommends: libglib2.0-bin, xdg-utils, gvfs-backends
+Recommends: libglib2.0-bin, xdg-utils, gvfs-backends, pkexec | policykit-1
 Section: utils
 Priority: optional
 Homepage: https://github.com/gelenmedya/rustyfiles
