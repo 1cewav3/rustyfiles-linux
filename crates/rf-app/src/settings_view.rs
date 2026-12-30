@@ -887,9 +887,16 @@ pub fn page_from_arg(name: &str) -> Page {
     }
 }
 
+/// What the `#id` of an address starts with when it names an add-on of the store: `addons#addon:hypersnip`.
+pub const ADDON_ID: &str = "addon:";
+
 /// Opens what a `--settings=<address>#<id>` argument names (design 4.13): the row's own page when the id names a known row (its
 /// title is marked at the next draw), else the address's page; `--settings=` alone leaves Settings where it was last (4.2).
 pub fn open_link(arg: &str, cx: &mut App) {
+    // an add-on's card (a link on rustyfiles.com)
+    if let Some(id) = nav::place_from_arg(arg).id.as_deref().and_then(|id| id.strip_prefix(ADDON_ID)) {
+        crate::addons_page::show_card(id, cx);
+    }
     let (place, title) = link_place(arg);
     if let Some(place) = place {
         open_place(place, cx);

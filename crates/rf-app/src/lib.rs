@@ -1831,6 +1831,15 @@ pub fn main() {
     // tray menu, `dock/dock` from the Dock, `system/diagnostics#action:speed_test` for the speed test; the old names
     // (`directlook`, `dock`, `speed`, `shell/dockright`...) still open what they opened
     let settings_arg = std::env::args().nth(1).and_then(|a| a.strip_prefix("--settings=").map(str::to_string));
+    // `--link rustyfiles://addon/<id>`: a link on a web page, by the scheme `after_install_or_update` registers. It opens the add-on's
+    // card; a link that names none opens the store
+    #[cfg(windows)]
+    let settings_arg = settings_arg.or_else(|| {
+        (std::env::args().nth(1).as_deref() == Some(rf_win::link_scheme::ARG)).then(|| {
+            let link = std::env::args().nth(2).unwrap_or_default();
+            rf_win::link_scheme::addon_of(&link).map_or_else(|| "addons".to_string(), |id| format!("addons#{}{id}", settings_view::ADDON_ID))
+        })
+    });
     let open_look_settings = settings_arg.is_some();
     // `--pick <pipe>`: an app's Open/Save dialog (rustyfiles_dialog.dll) asks for a file
     let pick = (std::env::args().nth(1).as_deref() == Some("--pick")).then(|| std::env::args().nth(2)).flatten();
