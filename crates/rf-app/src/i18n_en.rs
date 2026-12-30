@@ -3266,6 +3266,7 @@ pub const EN: &[(&str, &str)] = &[
     ("Her sürücünün adının altında ne kadarının dolu olduğunu gösteren ince çubuk", "The thin bar under each drive's name that shows how full it is"),
     ("Uzun işlemler bitince ses çal", "Play a sound when long operations finish"),
     ("10 saniyeden uzun süren bir kopyalama, taşıma ya da sıkıştırma bitince Windows'un sesi çalar; başarısız olduysa hata sesi", "When a copy, move or compression that took longer than 10 seconds finishes, Windows' sound plays; the error sound if it failed"),
+    ("10 saniyeden uzun süren bir kopyalama, taşıma ya da sıkıştırma bitince masaüstünün ses temasından bir ses çalar; başarısız olduysa hata sesi. Ses teması kurulu değilse ses çıkmaz.", "Plays a sound from your desktop's sound theme when a copy, move or compression that took longer than 10 seconds finishes; the error sound if it failed. Without a sound theme installed, nothing is heard."),
     ("Köşede, küçük", "Small, in a corner"),
     ("Silinenleri Geri Dönüşüm Kutusu'na taşı", "Move deleted items to the Recycle Bin"),
     ("Kapalıyken Delete de kalıcı olarak siler, Shift+Delete gibi", "When off, Delete also deletes permanently, like Shift+Delete"),

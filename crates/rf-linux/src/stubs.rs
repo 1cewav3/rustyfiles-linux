@@ -1348,11 +1348,6 @@ pub mod smart_app_control {
     }
 }
 
-pub mod sound {
-    pub fn notify() {}
-    pub fn error() {}
-}
-
 pub mod startup {}
 
 pub mod statepipe {

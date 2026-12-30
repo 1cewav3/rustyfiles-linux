@@ -9905,7 +9905,11 @@ fn advanced(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
             p,
             L::Volume2,
             t!("Uzun işlemler bitince ses çal"),
-            Some(t!("10 saniyeden uzun süren bir kopyalama, taşıma ya da sıkıştırma bitince Windows'un sesi çalar; başarısız olduysa hata sesi")),
+            Some(if cfg!(target_os = "linux") {
+                t!("10 saniyeden uzun süren bir kopyalama, taşıma ya da sıkıştırma bitince masaüstünün ses temasından bir ses çalar; başarısız olduysa hata sesi. Ses teması kurulu değilse ses çıkmaz.")
+            } else {
+                t!("10 saniyeden uzun süren bir kopyalama, taşıma ya da sıkıştırma bitince Windows'un sesi çalar; başarısız olduysa hata sesi")
+            }),
             sw("sound-ops", p, s.sound_long_ops, |s, v| s.sound_long_ops = v),
         ),
     ]);
