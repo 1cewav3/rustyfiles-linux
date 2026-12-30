@@ -551,6 +551,8 @@ impl MiddleIsland {
     }
 
     fn apply(&mut self, groups: Vec<(String, Vec<Task>)>, foreground: isize, cx: &mut Context<Self>) {
+        // (a window that only changed its title leaves the items as they are, and the title on its button is read from this list)
+        let titles_changed = super::thin::window_titles() && !same_titles(&self.last_groups, &groups);
         // (kept so that a drop can rebuild the island at once, see `commit_drop`)
         self.last_groups.clone_from(&groups);
         let prev_foreground = self.last_foreground;
@@ -628,10 +630,16 @@ impl MiddleIsland {
             // Most task-list events change nothing the island shows (a window that only moved, was shown again, took the focus within
             // the same app: 26 of 28 refreshes in a minute of ordinary use). Every `notify` asks for a frame, and a frame keeps the
             // vsync thread following the display for a second, so repainting for nothing means dozens of wake-ups a second in a
-            // process that should be idle. `DockItem` holds everything the island draws (windows, which one is in front), so equal
-            // items are an equal picture. Only a new display scale still needs the icons asked for again.
+            // process that should be idle. `DockItem` holds what the island draws (windows, which one is in front), so equal
+            // items are an equal picture, but for two things: a new display scale needs the icons asked for again, and the
+            // title on a task button is read from the task list.
             if self.scale_changed(cx) {
                 self.load_icons(cx);
+                cx.notify();
+            }
+            // (a browser that went to another tab, a document saved under another name kept the old title on its button until
+            // something else repainted the island)
+            if titles_changed {
                 cx.notify();
             }
             return;
@@ -2075,6 +2083,23 @@ fn item_name(item: &DockItem) -> String {
     }
 }
 
+/// Whether two task lists give every window the same title, in whatever order the windows come (the list is in Z order). Pure.
+fn same_titles(before: &[(String, Vec<Task>)], now: &[(String, Vec<Task>)]) -> bool {
+    fn titles(groups: &[(String, Vec<Task>)]) -> impl Iterator<Item = (isize, &str)> {
+        groups.iter().flat_map(|(_, tasks)| tasks).map(|t| (t.hwnd, t.title.as_str()))
+    }
+    // (most often the order is the same too, and nothing is copied or sorted)
+    if titles(before).eq(titles(now)) {
+        return true;
+    }
+    let sorted = |groups| {
+        let mut all: Vec<(isize, &str)> = titles(groups).collect();
+        all.sort_unstable();
+        all
+    };
+    sorted(before) == sorted(now)
+}
+
 /// The title on a task button of the One bar with window titles: the foreground (or most recently used)
 /// window's own title (e.g. `"notes.rs - Visual Studio Code"`), appending `" - <App>"` when the window title does not
 /// already include the app name, and falling back to the app name when no window title is available.
@@ -3223,6 +3248,21 @@ mod tests {
         // an icon as high as the glass, standing on its edge: nothing across, the plate is the icon's own height
         let (along, toward_edge, away) = super::highlight_pads(40.0, 0.0, 40.0);
         assert!(along > 0.0 && toward_edge == 0.0 && away == 0.0);
+    }
+
+    #[test]
+    fn a_window_with_another_title_is_another_picture_and_another_order_is_not() {
+        use rf_win::tasklist::Task;
+        let task = |hwnd: isize, title: &str| Task { hwnd, title: title.into(), pid: 1, exe: None, app_id: None, minimized: false, relaunch: None };
+        let before = vec![("a".to_string(), vec![task(1, "one"), task(2, "two")]), ("b".to_string(), vec![task(3, "three")])];
+        // the same windows in another order (another one came to the front): nothing to paint again
+        let reordered = vec![("b".to_string(), vec![task(3, "three")]), ("a".to_string(), vec![task(2, "two"), task(1, "one")])];
+        assert!(super::same_titles(&before, &reordered));
+        // one window has another title
+        let renamed = vec![("a".to_string(), vec![task(1, "one"), task(2, "2")]), ("b".to_string(), vec![task(3, "three")])];
+        assert!(!super::same_titles(&before, &renamed));
+        // a window more or less is another list
+        assert!(!super::same_titles(&before, &before[..1]));
     }
 
     #[test]
