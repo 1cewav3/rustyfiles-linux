@@ -7485,13 +7485,16 @@ fn files(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         sw("delete-to-bin", p, s.delete_to_bin, |s, v| s.delete_to_bin = v),
     ));
     v.push(card(p, L::TriangleAlert, t!("Uzantı değişince uyar"), None, sw("ext-warn", p, s.warn_extension_change, |s, v| s.warn_extension_change = v)));
-    v.push(card(
-        p,
-        L::Wand,
-        t!("Windows'un adlarda izin vermediği karakterleri düzelt"),
-        Some(t!("Windows'un kabul etmediği karakterler Enter'da düzeltilir: iki nokta \" - \" olur; / \\ | tire, \" tek tırnak olur; * ? < > çıkarılır.")),
-        sw("fix-names", p, s.fix_name_characters, |s, v| s.fix_name_characters = v),
-    ));
+    // (a Windows row: Linux takes these characters in a name, and only a slash is ever changed there)
+    if !cfg!(target_os = "linux") {
+        v.push(card(
+            p,
+            L::Wand,
+            t!("Windows'un adlarda izin vermediği karakterleri düzelt"),
+            Some(t!("Windows'un kabul etmediği karakterler Enter'da düzeltilir: iki nokta \" - \" olur; / \\ | tire, \" tek tırnak olur; * ? < > çıkarılır.")),
+            sw("fix-names", p, s.fix_name_characters, |s, v| s.fix_name_characters = v),
+        ));
+    }
     v.push(key_card(
         p,
         s,

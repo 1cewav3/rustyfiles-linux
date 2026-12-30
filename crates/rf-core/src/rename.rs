@@ -82,6 +82,8 @@ impl std::fmt::Display for RenameError {
         use crate::tr::tr;
         match self {
             RenameError::Empty => f.write_str(tr("Ad boş olamaz")),
+            // (on Linux the only names refused for their characters are the ones [`validate_local`] refuses)
+            RenameError::InvalidChars if cfg!(target_os = "linux") => f.write_str(tr("A name cannot contain / and cannot be . or ..")),
             RenameError::InvalidChars => f.write_str(tr("Geçersiz karakter: < > : \" / \\ | ? * veya denetim karakteri")),
             RenameError::TrailingDotSpace => f.write_str(tr("Ad nokta veya boşlukla bitemez")),
             RenameError::Reserved => f.write_str(tr("Ayrılmış Windows adı")),
@@ -280,6 +282,44 @@ pub fn validate(name: &str) -> Result<(), RenameError> {
     Ok(())
 }
 
+/// [`validate`] by the rules of the system this build runs on, for a name about to be given to an item on this computer.
+///
+/// WHY: [`validate`] is Windows' rule, and it was applied on Linux too: "shot 13:00.png" or "what now?.txt", ordinary names
+/// there, could not be typed, and names such as "con" or "notes." were refused although nothing reserves them. Linux's file
+/// systems take every name of up to 255 bytes that has no `/` and no NUL in it, but `.` and `..`. (A FAT, exFAT or NTFS disk
+/// mounted there has rules of its own: its driver refuses the name, and the rename says so.)
+#[cfg(target_os = "linux")]
+pub fn validate_local(name: &str) -> Result<(), RenameError> {
+    if name.trim().is_empty() {
+        return Err(RenameError::Empty);
+    }
+    if name == "." || name == ".." || name.contains(['/', '\0']) {
+        return Err(RenameError::InvalidChars);
+    }
+    if name.len() > 255 {
+        return Err(RenameError::TooLong);
+    }
+    Ok(())
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn validate_local(name: &str) -> Result<(), RenameError> {
+    validate(name)
+}
+
+/// [`tidy_name`] by the rules of the system this build runs on: on Linux only what [`validate_local`] refuses is changed, a slash
+/// into "-", and the control characters go (a line break in a name is allowed there, and nobody means one). The rest is the
+/// name as it was typed: colons, question marks, and the dot or the space at its end.
+#[cfg(target_os = "linux")]
+pub fn tidy_local(name: &str) -> String {
+    name.chars().filter(|c| (*c as u32) >= 0x20 && *c != '\u{7f}').map(|c| if c == '/' { '-' } else { c }).collect()
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn tidy_local(name: &str) -> String {
+    tidy_name(name)
+}
+
 /// The Find/Replace pattern, built once for all the items (not per item: with thousands of
 /// files selected that was a regex build per file per keystroke).
 fn find_regex(spec: &RenameSpec) -> Option<Result<regex::Regex, RenameError>> {
@@ -387,7 +427,7 @@ pub fn compute(items: &[RenameItem], spec: &RenameSpec) -> Vec<Result<String, Re
             // (a name that stays needs no permission: "2026-12-27 12:30.png" is an ordinary one on Linux, and one such file among the
             // selected ones stopped the whole rename)
             if n != it.name {
-                validate(&n)?;
+                validate_local(&n)?;
             }
             Ok(n)
         })
@@ -593,6 +633,38 @@ pub fn fill_tokens(text: &str, n: i64, modified_ms: i64, created_ms: i64) -> Str
 
 #[cfg(test)]
 mod tests {
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_takes_the_names_its_file_systems_take() {
+        for ok in ["shot 13:00.png", "what now?.txt", "a*b", "<tag>", "\"quoted\"", "back\\slash", "pipe|", "con", "NUL.txt", "notes.", "ends in space ", "...", "🙂".repeat(63).as_str()] {
+            assert_eq!(validate_local(ok), Ok(()), "{ok:?}");
+            assert_eq!(tidy_local(ok), ok, "an allowed name stays as it was typed");
+        }
+        for (bad, why) in [("", RenameError::Empty), ("   ", RenameError::Empty), ("a/b", RenameError::InvalidChars), (".", RenameError::InvalidChars), ("..", RenameError::InvalidChars), ("a\0b", RenameError::InvalidChars)] {
+            assert_eq!(validate_local(bad), Err(why), "{bad:?}");
+        }
+        // 255 bytes, not characters: 64 emoji are 256 bytes
+        assert_eq!(validate_local(&"a".repeat(255)), Ok(()));
+        assert_eq!(validate_local(&"a".repeat(256)), Err(RenameError::TooLong));
+        assert_eq!(validate_local(&"🙂".repeat(64)), Err(RenameError::TooLong));
+        // what is tidied: the slash, and the characters nobody types into a name
+        assert_eq!(tidy_local("1/2 cup"), "1-2 cup");
+        assert_eq!(tidy_local("two\nlines\tand a tab"), "twolinesand a tab");
+        assert_eq!(validate_local(&tidy_local("Episode 1: a/b?")), Ok(()));
+        assert_eq!(tidy_local("Episode 1: a/b?"), "Episode 1: a-b?");
+        // the bulk rename follows the same rule
+        let items = [RenameItem::new("a.txt", false, 0)];
+        let spec = RenameSpec::new(Mode::FindReplace { find: "a".into(), replace: "12:30?".into(), case_insensitive: false, regex: false });
+        assert_eq!(compute(&items, &spec), vec![Ok("12:30?.txt".to_string())]);
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    #[test]
+    fn off_linux_the_local_rules_are_the_shared_ones() {
+        assert_eq!(validate_local("a:b"), validate("a:b"));
+        assert_eq!(tidy_local("a:b"), tidy_name("a:b"));
+    }
+
     /// A folder's name has no extension: its number goes after the whole name (#6858).
     /// Issue 7318: names typed one by one keep the extension unless it is renamed too, and go through the same checks as the others.
     #[test]
@@ -698,8 +770,11 @@ mod tests {
         let find = |find: &str| RenameSpec::new(Mode::FindReplace { find: find.into(), replace: "Photo ".into(), case_insensitive: false, regex: false });
         let names = |spec: &RenameSpec| compute(&items, spec);
         assert_eq!(names(&find("IMG_")), [Ok("shot 12:30.png".into()), Ok("Photo 1.png".into()), Ok("NUL".into())]);
-        // one that does change has to be right
+        // one that does change has to be right (by the rules of the system: a colon is an ordinary character on Linux)
+        #[cfg(not(target_os = "linux"))]
         assert_eq!(names(&find("shot "))[0], Err(RenameError::InvalidChars));
+        #[cfg(target_os = "linux")]
+        assert_eq!(names(&find("shot "))[0], Ok("Photo 12:30.png".into()));
     }
 
     #[test]
@@ -903,8 +978,14 @@ mod tests {
         // case-insensitive duplicate: "a" -> "B" collides with existing batch target "b"
         let r = compute(&items(&["a", "b"]), &fr("a", "B", false, false));
         assert_eq!(r[0], Err(RenameError::Duplicate));
-        assert_eq!(compute(&items(&["a.txt"]), &pat("x:y", 1, 1))[0], Err(RenameError::InvalidChars));
-        assert_eq!(compute(&items(&["a"]), &pat("con", 1, 1))[0], Err(RenameError::Reserved));
+        // (Windows' rules for a name; Linux's are in linux_takes_the_names_its_file_systems_take)
+        #[cfg(not(target_os = "linux"))]
+        {
+            assert_eq!(compute(&items(&["a.txt"]), &pat("x:y", 1, 1))[0], Err(RenameError::InvalidChars));
+            assert_eq!(compute(&items(&["a"]), &pat("con", 1, 1))[0], Err(RenameError::Reserved));
+        }
+        #[cfg(target_os = "linux")]
+        assert_eq!(compute(&items(&["a.txt"]), &pat("x/y", 1, 1))[0], Err(RenameError::InvalidChars));
         assert_eq!(validate("NUL.txt"), Err(RenameError::Reserved));
         assert_eq!(validate("console"), Ok(()));
         assert_eq!(compute(&items(&["a"]), &pat("", 1, 1))[0], Err(RenameError::Empty));

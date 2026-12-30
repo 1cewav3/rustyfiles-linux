@@ -227,13 +227,13 @@ impl FolderView {
             let shown = m.shown(it.ei, e.modified_ms, e.created_ms).unwrap_or_default();
             let mut text = shown.trim().to_string();
             if fix {
-                text = rename::tidy_name(&text);
+                text = rename::tidy_local(&text);
             }
             let new = match &it.hidden_ext {
                 Some(ext) if !text.is_empty() => format!("{text}{ext}"),
                 _ => text,
             };
-            if let Err(err) = rename::validate(&new) {
+            if let Err(err) = rename::validate_local(&new) {
                 problems.push(format!("{old} → {new}: {}", crate::i18n::td(&err.to_string())));
             }
             pairs.push((old, new));
@@ -256,7 +256,7 @@ impl FolderView {
             problems.clear();
             for ((old, new), n) in pairs.iter_mut().zip(numbered) {
                 *new = n;
-                if let Err(err) = rename::validate(new) {
+                if let Err(err) = rename::validate_local(new) {
                     problems.push(format!("{old} → {new}: {}", crate::i18n::td(&err.to_string())));
                 }
             }

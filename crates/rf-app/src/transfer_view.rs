@@ -345,7 +345,7 @@ fn ask_name_for(ops: &Entity<Ops>, id: u64, window: &mut Window, cx: &mut App) {
         vec![
             crate::prompt::Button::new(t!("Tamam"), crate::prompt::Kind::Primary, move |typed, _, cx| {
                 let typed = typed.unwrap_or_default().trim().to_string();
-                rf_core::rename::validate(&typed).map_err(|e| e.to_string())?;
+                rf_core::rename::validate_local(&typed).map_err(|e| e.to_string())?;
                 if std::fs::symlink_metadata(dir.join(&typed)).is_ok() {
                     return Err(t!("Bu adda bir öğe zaten var. Başka bir ad deneyin.").to_string());
                 }

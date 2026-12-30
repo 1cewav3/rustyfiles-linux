@@ -32,7 +32,7 @@ pub(crate) fn names_from_text(text: &str) -> Result<Vec<String>, ListError> {
         if name.is_empty() {
             continue;
         }
-        rf_core::rename::validate(name).map_err(|e| ListError::Bad(name.to_string(), e))?;
+        rf_core::rename::validate_local(name).map_err(|e| ListError::Bad(name.to_string(), e))?;
         let key = name.to_lowercase();
         if !names.iter().any(|n| n.to_lowercase() == key) {
             names.push(name.to_string());
@@ -136,8 +136,14 @@ mod tests {
     #[test]
     fn a_list_with_a_bad_name_makes_nothing() {
         assert_eq!(names_from_text("fine\na/b\nalso fine"), Err(ListError::Bad("a/b".into(), RenameError::InvalidChars)));
-        assert_eq!(names_from_text("CON"), Err(ListError::Bad("CON".into(), RenameError::Reserved)));
-        assert_eq!(names_from_text("dots..."), Err(ListError::Bad("dots...".into(), RenameError::TrailingDotSpace)));
+        // (names Windows keeps for itself, and ordinary ones on Linux)
+        #[cfg(not(target_os = "linux"))]
+        {
+            assert_eq!(names_from_text("CON"), Err(ListError::Bad("CON".into(), RenameError::Reserved)));
+            assert_eq!(names_from_text("dots..."), Err(ListError::Bad("dots...".into(), RenameError::TrailingDotSpace)));
+        }
+        #[cfg(target_os = "linux")]
+        assert_eq!(names_from_text("CON\ndots...\n12:30"), Ok(vec!["CON".into(), "dots...".into(), "12:30".into()]));
     }
 
     #[test]

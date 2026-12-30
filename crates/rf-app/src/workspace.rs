@@ -9611,8 +9611,12 @@ impl Workspace {
                 crate::prompt::Button::new(t!("Yeniden adlandır"), crate::prompt::Kind::Primary, move |text, window, cx| {
                     let name = text.unwrap_or_default().trim().to_string();
                     // (as in the list's own rename: tidied when the setting is on, issue 370)
-                    let name = if cx.global::<crate::settings::Settings>().fix_name_characters { rf_core::rename::tidy_name(&name) } else { name };
+                    let name = if cx.global::<crate::settings::Settings>().fix_name_characters { rf_core::rename::tidy_local(&name) } else { name };
+                    // (Linux's own rule: a colon or a question mark is an ordinary character in a name there)
+                    #[cfg(target_os = "linux")]
+                    rf_core::rename::validate_local(&name).map_err(|e| crate::i18n::td(&e.to_string()).to_string())?;
                     const INVALID: &[char] = &['\\', '/', ':', '*', '?', '"', '<', '>', '|'];
+                    #[cfg(not(target_os = "linux"))]
                     if name.is_empty() || name.contains(INVALID) || name.ends_with('.') {
                         return Err(t!("Dosya adı şu karakterleri içeremez: \\ / : * ? \" < > | ve nokta ile bitemez.").to_string());
                     }

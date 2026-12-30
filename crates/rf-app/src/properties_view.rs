@@ -991,7 +991,7 @@ impl PropsView {
         }
         let new_name = self.renamed_to(cx);
         if let Some(n) = &new_name {
-            if let Err(e) = rf_core::rename::validate(n) {
+            if let Err(e) = rf_core::rename::validate_local(n) {
                 self.error = Some(crate::i18n::td(&e.to_string()).into());
                 cx.notify();
                 return;

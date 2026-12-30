@@ -466,6 +466,8 @@ pub const EN: &[(&str, &str)] = &[
     ("Geçersiz karakter: < > : \" / \\ | ? * veya denetim karakteri", "Invalid character: < > : \" / \\ | ? * or a control character"),
     ("Ad nokta veya boşlukla bitemez", "The name cannot end with a dot or a space"),
     ("Ayrılmış Windows adı", "Reserved Windows name"),
+    // Linux's rule for a name: English in both places, the Turkish is for the maintainer
+    ("A name cannot contain / and cannot be . or ..", "A name cannot contain / and cannot be . or .."),
     ("Ad çok uzun", "The name is too long"),
     ("Aynı ada çıkan başka bir öğe var", "Another item would get the same name"),
     ("Klasörde bu ada sahip başka bir öğe var", "An item with this name already exists in the folder"),

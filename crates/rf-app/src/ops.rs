@@ -1424,7 +1424,7 @@ impl FolderView {
             vec![
                 crate::prompt::Button::new(t!("Oluştur"), crate::prompt::Kind::Primary, move |typed, _, cx| {
                     let name = typed.unwrap_or_default().trim().to_string();
-                    rf_core::rename::validate(&name).map_err(|e| e.to_string())?;
+                    rf_core::rename::validate_local(&name).map_err(|e| e.to_string())?;
                     if taken.contains(&name.to_lowercase()) {
                         return Err(t!("Bu adda bir öğe zaten var. Başka bir ad deneyin.").to_string());
                     }
@@ -1813,7 +1813,7 @@ impl FolderView {
         let Some((ei, input)) = self.renaming.take() else { return false };
         let typed = crate::rtl::strip_edit_marks(&crate::folder_view::strip_rename_newlines(&input.value(cx))).trim().to_string();
         // characters Windows does not allow: tidied rather than refused, so that what was typed is not lost (issue 370)
-        let typed = if cx.global::<crate::settings::Settings>().fix_name_characters { rf_core::rename::tidy_name(&typed) } else { typed };
+        let typed = if cx.global::<crate::settings::Settings>().fix_name_characters { rf_core::rename::tidy_local(&typed) } else { typed };
         let new_name = match self.hidden_extension(ei, cx) {
             Some(ext) if !typed.is_empty() => format!("{typed}{ext}"),
             _ => typed,
@@ -1822,8 +1822,17 @@ impl FolderView {
         self.set_renaming(None, None);
         // the list has the keyboard again from here on: a dialog opened below gives it back to the list when it closes
         window.focus(&self.focus, cx);
+        // (Linux's own rule, which is much shorter: a colon or a question mark is an ordinary character in a name there)
+        #[cfg(target_os = "linux")]
+        if let Some(e) = rf_core::rename::validate_local(&new_name).err().filter(|_| !new_name.is_empty()) {
+            let title = crate::t!("Yeniden adlandır").to_string();
+            crate::prompt::notice(title, format!("{}\n\n{}", new_name, crate::i18n::td(&e.to_string())), window, cx);
+            cx.notify();
+            return false;
+        }
         // Explorer's rule, said up front instead of a shell error after the fact
         const INVALID: &[char] = &['\\', '/', ':', '*', '?', '"', '<', '>', '|'];
+        #[cfg(not(target_os = "linux"))]
         if new_name.contains(INVALID) || new_name.ends_with('.') {
             let title = crate::t!("Yeniden adlandır").to_string();
             let msg = format!("{}\n\n{}", new_name, crate::t!("Dosya adı şu karakterleri içeremez: \\ / : * ? \" < > | ve nokta ile bitemez."));
