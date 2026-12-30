@@ -1,3 +1,56 @@
+> [!IMPORTANT]
+> **This is an unofficial Linux port of rustyfiles.** It is a personal fork, not made or endorsed by the original project.
+> The original is [gelenmedya/rustyfiles](https://github.com/gelenmedya/rustyfiles), which has its own Linux beta and
+> official downloads. Nothing is published from this fork: to use it, build it from source (see below).
+
+## Unofficial Linux port: what this fork adds
+
+This fork starts from the original's `main` and fills in parts of the Linux build that were placeholders there. Each change is
+one commit on the [`linux-port`](https://github.com/1cewav3/rustyfiles-linux/commits/linux-port) branch, and each commit says
+what was tried and what was not.
+
+**Tried in a real window** (one laptop, Wayland with the niri compositor):
+
+- **FTP servers**: browse, download, upload, rename, delete, sign in.
+- **Copy and paste with other programs**: files both ways, a cut moves, and copied text pastes as a file.
+- **Quick search** stays open on Wayland, opens over the windows as launchers do, and Settings gives the command to bind to a key.
+- **Search everywhere finds files** without KDE's index.
+- **Video thumbnails** wherever ffmpeg is installed, and **folders show the icon they were given**.
+- **Tray icon**, and a start at sign-in that opens no window.
+- **Merging folders asks** before it replaces files inside. "Verify copies" checks the copies, and a copy that does not fit is asked about first.
+- **Properties**: a drive shows its size and file system, launchers and shortcuts can be edited, and permissions can be changed.
+- **Open and Save window for other programs**, through the desktop portal ([how to turn it on](docs/linux-open-save.md)).
+- **Linux's own rules for file names**, "Trash" instead of "Recycle Bin", a Network menu that connects to a server, and Settings
+  and menus without the entries that only work on Windows.
+
+**In, with automated tests only**: a trash on each drive (not tried with a real USB stick), sounds when a long operation ends
+(not tried with an installed sound theme), and the "always copy" setting for a plain drag.
+
+**Not in yet**
+
+- Changing files in protected folders as administrator is on the branch
+  [`linux-port-elevate`](https://github.com/1cewav3/rustyfiles-linux/commits/linux-port-elevate). Its question appears and Skip
+  is safe, but the part that runs as root has never been run.
+- The file organizer is hidden on Linux: its rules cannot run there yet.
+- The Dock, the desktop and the window switcher are Windows only, as in the original. Sound in previews, dragging out of the
+  Shelf and the details shown on hover are still missing.
+
+**Build it**
+
+```
+# Debian/Ubuntu names; other systems have the same libraries under their own names
+sudo apt-get install build-essential pkg-config libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev libfreetype-dev libfontconfig1-dev
+cargo build --release -p rf-app --bin rustyfiles
+target/release/rustyfiles
+```
+
+The download links further down this page are the original project's official builds. They do not contain this fork's changes.
+Found a problem with something listed above? It is this fork's, not the original project's: please do not report it there.
+
+---
+
+*From here on, this is the original project's README.*
+
 <p align="center">
   <b>English</b> ·
   <a href="docs/readme/README.zh-CN.md">简体中文</a> ·
