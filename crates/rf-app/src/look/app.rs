@@ -92,8 +92,9 @@ fn open_settings() {
         if rf_win::single_instance::send_to(&rf_win::single_instance::instance_name(), &ToApp::OpenSettings.encode()) {
             return;
         }
-        if let Ok(me) = std::env::current_exe() {
-            let _ = std::process::Command::new(me.with_file_name("rustyfiles.exe")).arg("--settings=preview/directlook").spawn();
+        // (`exe`: the program is not called "rustyfiles.exe" on Linux)
+        if let Some(rustyfiles) = super::ipc::exe() {
+            let _ = std::process::Command::new(rustyfiles).arg("--settings=preview/directlook").spawn();
         }
     });
 }

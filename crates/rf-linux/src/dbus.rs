@@ -14,10 +14,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::Duration;
 
-const MSG_METHOD_CALL: u8 = 1;
-const MSG_METHOD_RETURN: u8 = 2;
-const MSG_ERROR: u8 = 3;
-const MSG_SIGNAL: u8 = 4;
+pub(crate) const MSG_METHOD_CALL: u8 = 1;
+pub(crate) const MSG_METHOD_RETURN: u8 = 2;
+pub(crate) const MSG_ERROR: u8 = 3;
+pub(crate) const MSG_SIGNAL: u8 = 4;
 
 const HDR_PATH: u8 = 1;
 const HDR_INTERFACE: u8 = 2;
@@ -28,7 +28,7 @@ const HDR_DESTINATION: u8 = 6;
 const HDR_SENDER: u8 = 7;
 const HDR_SIGNATURE: u8 = 8;
 
-const FLAG_NO_REPLY_EXPECTED: u8 = 0x01;
+pub(crate) const FLAG_NO_REPLY_EXPECTED: u8 = 0x01;
 
 const MAX_HEADER_BYTES: usize = 1 << 20;
 const MAX_BODY_BYTES: usize = 16 << 20;
@@ -139,6 +139,14 @@ impl Writer {
         self.buf.extend_from_slice(&v.to_le_bytes());
     }
 
+    pub(crate) fn i32(&mut self, v: i32) {
+        self.u32(v as u32);
+    }
+
+    pub(crate) fn bool(&mut self, v: bool) {
+        self.u32(u32::from(v));
+    }
+
     pub(crate) fn f64(&mut self, v: f64) {
         self.pad(8);
         self.buf.extend_from_slice(&v.to_le_bytes());
@@ -168,6 +176,18 @@ impl Writer {
         self.buf[len_pos..len_pos + 4].copy_from_slice(&byte_len.to_le_bytes());
     }
 
+    /// Writes a byte array (`ay`).
+    pub(crate) fn bytes(&mut self, v: &[u8]) {
+        self.u32(v.len() as u32);
+        self.buf.extend_from_slice(v);
+    }
+
+    /// Writes a variant: the signature of what is in it, then what `f` writes.
+    pub(crate) fn variant(&mut self, sig: &str, f: impl FnOnce(&mut Self)) {
+        self.signature(sig);
+        f(self);
+    }
+
     pub(crate) fn into_bytes(self) -> Vec<u8> {
         self.buf
     }
@@ -180,6 +200,9 @@ pub(crate) enum HeaderField<'a> {
     ErrorName(&'a str),
     ReplySerial(u32),
     Destination(&'a str),
+    /// (the bus itself writes it, so only a test that stands in for the bus does)
+    #[cfg(test)]
+    Sender(&'a str),
     Signature(&'a str),
 }
 
@@ -222,6 +245,12 @@ pub(crate) fn encode_message(msg_type: u8, flags: u8, serial: u32, fields: &[Hea
                 }
                 HeaderField::Destination(s) => {
                     w.u8(HDR_DESTINATION);
+                    w.signature("s");
+                    w.string(s);
+                }
+                #[cfg(test)]
+                HeaderField::Sender(s) => {
+                    w.u8(HDR_SENDER);
                     w.signature("s");
                     w.string(s);
                 }
@@ -279,6 +308,10 @@ impl<'a> Reader<'a> {
         Some(if self.le { u32::from_le_bytes(bytes) } else { u32::from_be_bytes(bytes) })
     }
 
+    pub(crate) fn i32(&mut self) -> Option<i32> {
+        self.u32().map(|v| v as i32)
+    }
+
     pub(crate) fn string(&mut self) -> Option<&'a str> {
         let len = self.u32()? as usize;
         let end = self.pos.checked_add(len)?;
@@ -314,6 +347,98 @@ impl<'a> Reader<'a> {
             out.push(self.string()?.to_string());
         }
         (self.pos == end).then_some(out)
+    }
+
+    /// Reads an array whose element alignment is `elem_align`, one element for each call of `f`.
+    pub(crate) fn array<T>(&mut self, elem_align: usize, mut f: impl FnMut(&mut Self) -> Option<T>) -> Option<Vec<T>> {
+        let byte_len = self.u32()? as usize;
+        self.pad(elem_align)?;
+        let end = self.pos.checked_add(byte_len).filter(|end| *end <= self.buf.len())?;
+        let mut out = Vec::new();
+        while self.pos < end {
+            out.push(f(self)?);
+        }
+        (self.pos == end).then_some(out)
+    }
+
+    /// Steps over a variant, whatever is in it.
+    pub(crate) fn skip_variant(&mut self) -> Option<()> {
+        self.skip("v", MAX_VARIANT_DEPTH)
+    }
+
+    /// Steps over values of the types in `sig`. `depth`: how many variants may still be inside one another.
+    fn skip(&mut self, sig: &str, depth: u8) -> Option<()> {
+        let mut rest = sig;
+        while let Some(kind) = rest.bytes().next() {
+            let len = complete_type(rest)?;
+            match kind {
+                b'y' => {
+                    self.u8()?;
+                }
+                b'n' | b'q' => self.skip_bytes(2, 2)?,
+                b'b' | b'i' | b'u' | b'h' => self.skip_bytes(4, 4)?,
+                b'x' | b't' | b'd' => self.skip_bytes(8, 8)?,
+                b's' | b'o' => {
+                    self.string()?;
+                }
+                b'g' => {
+                    self.signature()?;
+                }
+                b'v' => {
+                    let inner = self.signature()?;
+                    self.skip(inner, depth.checked_sub(1)?)?;
+                }
+                b'a' => {
+                    let byte_len = self.u32()? as usize;
+                    self.skip_bytes(alignment(*rest.as_bytes().get(1)?), byte_len)?;
+                }
+                // (a struct or a dict entry: what is between the brackets, one after another)
+                _ => {
+                    self.pad(8)?;
+                    self.skip(rest.get(1..len - 1)?, depth)?;
+                }
+            }
+            rest = rest.get(len..)?;
+        }
+        Some(())
+    }
+
+    fn skip_bytes(&mut self, align: usize, len: usize) -> Option<()> {
+        self.pad(align)?;
+        self.pos = self.pos.checked_add(len).filter(|end| *end <= self.buf.len())?;
+        Some(())
+    }
+}
+
+/// How many variants may be inside one another (the D-Bus limit for a whole message): a message must not end the thread's stack.
+const MAX_VARIANT_DEPTH: u8 = 64;
+
+/// The length of the first complete type of a signature: `a{sv}` for `a{sv}as`.
+fn complete_type(sig: &str) -> Option<usize> {
+    let mut open = 0usize;
+    for (i, b) in sig.bytes().enumerate() {
+        match b {
+            b'(' | b'{' => open += 1,
+            b')' | b'}' => open = open.checked_sub(1)?,
+            // (an array goes on with the type of its elements)
+            b'a' => continue,
+            b'y' | b'b' | b'n' | b'q' | b'i' | b'u' | b'x' | b't' | b'd' | b'h' | b's' | b'o' | b'g' | b'v' => {}
+            _ => return None,
+        }
+        if open == 0 {
+            return Some(i + 1);
+        }
+    }
+    None
+}
+
+/// The alignment of a type, by the first letter of its signature.
+fn alignment(kind: u8) -> usize {
+    match kind {
+        b'y' | b'g' | b'v' => 1,
+        b'n' | b'q' => 2,
+        b'x' | b't' | b'd' | b'(' | b'{' => 8,
+        _ => 4,
     }
 }
 
@@ -434,6 +559,8 @@ pub(crate) struct SessionBus {
     pub(crate) stream: UnixStream,
     next_serial: u32,
     pub(crate) pending: VecDeque<Message>,
+    /// The name the bus gave this connection (`:1.42`).
+    pub(crate) unique_name: String,
 }
 
 impl SessionBus {
@@ -459,9 +586,10 @@ impl SessionBus {
         stream.write_all(b"BEGIN\r\n")?;
         stream.flush()?;
 
-        let mut bus = Self { stream, next_serial: 1, pending: VecDeque::new() };
+        let mut bus = Self { stream, next_serial: 1, pending: VecDeque::new(), unique_name: String::new() };
         let hello_serial = bus.send_call("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "Hello", None, &[])?;
-        bus.wait_reply(hello_serial)?;
+        let hello = bus.wait_reply(hello_serial)?;
+        bus.unique_name = Reader::new(&hello.body, hello.le).string().unwrap_or_default().to_string();
         Ok(bus)
     }
 
@@ -1217,6 +1345,66 @@ mod tests {
     }
 
     #[test]
+    fn values_of_every_type_are_stepped_over_and_the_next_one_is_read() {
+        let mut w = Writer::new();
+        w.u8(7);
+        w.variant("(ya{sv}aax)", |w| {
+            w.pad(8);
+            w.u8(1);
+            w.array(8, |w| {
+                w.pad(8);
+                w.string("key");
+                w.variant("v", |w| w.variant("ay", |w| w.bytes(&[1, 2, 3])));
+            });
+            w.array(4, |w| w.array(8, |w| w.f64(1.0)));
+        });
+        w.i32(-5);
+        w.bool(true);
+        let bytes = w.into_bytes();
+        let mut r = Reader::new(&bytes, true);
+        assert_eq!(r.u8(), Some(7));
+        r.skip_variant().unwrap();
+        assert_eq!((r.i32(), r.u32()), (Some(-5), Some(1)));
+        assert_eq!(r.pos, bytes.len());
+        // cut short anywhere it is refused, and never read past its end
+        for len in 1..bytes.len() - 8 {
+            assert!(Reader { buf: &bytes[..len], pos: 1, le: true }.skip_variant().is_none(), "{len} bytes");
+        }
+    }
+
+    #[test]
+    fn a_broken_signature_or_too_many_variants_in_one_another_are_refused() {
+        for sig in ["(", "a", "(i", "i)", "{sv", "z", "a)"] {
+            assert_eq!(complete_type(sig), if sig == "i)" { Some(1) } else { None }, "{sig}");
+        }
+        assert_eq!(complete_type("a{s(iv)}as"), Some(8));
+        assert!(Reader::new(&[1, b'(', 0, 0, 0, 0], true).skip_variant().is_none());
+        // variants all the way down
+        let deep: Vec<u8> = [1, b'v', 0].repeat(100_000);
+        assert!(Reader::new(&deep, true).skip_variant().is_none());
+    }
+
+    #[test]
+    fn an_array_is_read_element_by_element_and_not_past_its_end() {
+        let mut w = Writer::new();
+        w.array(8, |w| {
+            for n in [3, -4] {
+                w.pad(8);
+                w.i32(n);
+                w.string("x");
+            }
+        });
+        let mut bytes = w.into_bytes();
+        let pair = |r: &mut Reader<'_>| {
+            r.pad(8)?;
+            Some((r.i32()?, r.string()?.to_string()))
+        };
+        assert_eq!(Reader::new(&bytes, true).array(8, pair).unwrap(), [(3, "x".to_string()), (-4, "x".to_string())]);
+        bytes[0] += 1;
+        assert!(Reader::new(&bytes, true).array(8, pair).is_none(), "longer than the message");
+    }
+
+    #[test]
     fn filemanager1_dispatches_show_items_folders_and_properties() {
         let (client, mut server) = UnixStream::pair().unwrap();
         let server_thread = std::thread::spawn(move || {
@@ -1496,6 +1684,7 @@ mod tests {
             assert_eq!(sig.member.as_deref(), Some("Update"));
         });
         let mut bus = SessionBus::handshake(client).unwrap();
+        assert_eq!(bus.unique_name, ":1.99");
         let body = taskbar_progress::encode_unity_update(
             "application://rustyfiles.desktop",
             taskbar_progress::State::Normal(0.25),

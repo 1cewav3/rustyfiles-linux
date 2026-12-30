@@ -6735,13 +6735,37 @@ pub mod single_instance {
         /// Whether this process holds the single-instance slot (rf-win's fallback beside a copy that does not answer is not made here).
         pub fn is_owner(&self) -> bool { true }
     }
-    pub struct Presence;
+    /// A sign other processes of the program can see: held until it is dropped or the process ends, whichever way it ends.
+    pub struct Presence { _held: std::fs::File }
 
     pub fn session_id() -> u32 { 0 }
     pub fn instance_name() -> String { "rustyfiles".into() }
-    pub fn announce(_what: &str) -> Option<Presence> { Some(Presence) }
-    pub fn is_announced(_what: &str) -> bool { false }
-    pub fn wait_until_gone(_what: &str) -> bool { true }
+    // A sign is a file in $XDG_RUNTIME_DIR that its owner keeps locked; the file itself stays. The kernel takes the lock back when the
+    // process ends. As stubs, DirectLook never saw that rustyfiles has its icon in the tray and would show its own beside it.
+    fn presence_file(what: &str) -> std::path::PathBuf {
+        let dir = std::env::var_os("XDG_RUNTIME_DIR").map(std::path::PathBuf::from).unwrap_or_else(std::env::temp_dir);
+        dir.join(format!("{what}-{}.here", unsafe { libc::getuid() }))
+    }
+    /// Says "`what` is there" until the guard is dropped. `None` when another process says so already.
+    pub fn announce(what: &str) -> Option<Presence> {
+        let file = std::fs::File::options().create(true).truncate(false).write(true).open(presence_file(what)).ok()?;
+        // (one that looks holds the lock for a moment; this may be the interface thread, so the wait is short)
+        for _ in 0..20 {
+            if file.try_lock().is_ok() {
+                return Some(Presence { _held: file });
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        None
+    }
+    /// Is `what` announced (see [`announce`]) at this moment?
+    pub fn is_announced(what: &str) -> bool {
+        std::fs::File::open(presence_file(what)).is_ok_and(|f| matches!(f.try_lock_shared(), Err(std::fs::TryLockError::WouldBlock)))
+    }
+    /// Blocks until the announcement of `what` is taken back or its owner is gone. `false` at once when nothing is announced.
+    pub fn wait_until_gone(what: &str) -> bool {
+        is_announced(what) && std::fs::File::open(presence_file(what)).is_ok_and(|f| f.lock_shared().is_ok())
+    }
     pub fn acquire(_message: &str) -> Role { Role::Primary(InstanceGuard) }
     // The other programs (DirectLook, the dock's search) talk over the same kind of socket as the file manager's own launches
     // (`handover`): one per program and user in $XDG_RUNTIME_DIR, a line over and "ok" back. Issue 2: as stubs, Space in rustyfiles
@@ -6789,6 +6813,27 @@ pub mod single_instance {
             assert!(matches!(acquire_app(&app, "second"), Role::Forwarded));
             assert_eq!(rx.recv_timeout(Duration::from_secs(2)).unwrap(), "second");
             crate::handover::unbind(&app);
+        }
+
+        #[test]
+        fn a_sign_is_seen_and_its_end_is_waited_for() {
+            let what = format!("rf-test-here-{}", std::process::id());
+            assert!(!is_announced(&what));
+            assert!(!wait_until_gone(&what), "nothing announced: no wait");
+            let here = announce(&what).expect("announced");
+            assert!(is_announced(&what));
+            assert!(announce(&what).is_none(), "it has one owner");
+            let waiter = {
+                let what = what.clone();
+                std::thread::spawn(move || wait_until_gone(&what))
+            };
+            std::thread::sleep(Duration::from_millis(100));
+            assert!(!waiter.is_finished(), "it waits while the owner keeps the sign");
+            drop(here);
+            assert!(waiter.join().unwrap());
+            assert!(!is_announced(&what));
+            assert!(announce(&what).is_some(), "and it can be given again");
+            let _ = std::fs::remove_file(presence_file(&what));
         }
 
         #[test]

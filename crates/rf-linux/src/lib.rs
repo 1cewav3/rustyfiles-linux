@@ -45,6 +45,7 @@ pub mod recent;
 pub mod search;
 mod stubs;
 pub mod thumbnails;
+pub mod tray;
 
 pub use platform::*;
 pub use stubs::*;

@@ -14,7 +14,7 @@ use crate::thumbs::Bgra;
 /// The largest `.desktop` file read (the ones with every translation in them are some tens of KB).
 const MAX_ENTRY: u64 = 1024 * 1024;
 /// The largest icon file read.
-const MAX_ICON: u64 = 16 * 1024 * 1024;
+pub(crate) const MAX_ICON: u64 = 16 * 1024 * 1024;
 /// The largest side of an icon that is decoded.
 const MAX_SIDE: u32 = 4096;
 /// The sizes a program may install its icon in, in the hicolor theme.
@@ -78,7 +78,7 @@ fn candidates(name: &str, size: u32, data: &[PathBuf]) -> Vec<PathBuf> {
         .collect()
 }
 
-fn picture(path: &Path, size: u32) -> Option<Bgra> {
+pub(crate) fn picture(path: &Path, size: u32) -> Option<Bgra> {
     if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("svg")) {
         // drawn by the system's thumbnailer for SVG, when it has one, as an SVG in a folder is
         let m = std::fs::metadata(path).ok()?;
@@ -100,7 +100,7 @@ fn picture(path: &Path, size: u32) -> Option<Bgra> {
 
 /// The bytes of a regular file of at most `max` bytes. Opened without waiting and checked once open, so a pipe or a device
 /// behind the name neither holds the worker nor is read.
-fn read_capped(path: &Path, max: u64) -> Option<Vec<u8>> {
+pub(crate) fn read_capped(path: &Path, max: u64) -> Option<Vec<u8>> {
     let file = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK).open(path).ok()?;
     if !file.metadata().ok()?.is_file() {
         return None;

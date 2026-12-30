@@ -1453,28 +1453,6 @@ pub use crate::dbus::taskbar_progress;
 pub mod tasklist {}
 pub mod toasts {}
 
-pub mod tray {
-    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-    pub enum TrayEvent { Open, NewWindow, Settings, Quit }
-    #[derive(Debug, Clone, Default)]
-    pub struct Labels {
-        pub tooltip: String,
-        pub open: String,
-        pub new_window: String,
-        pub settings: String,
-        pub quit: String,
-    }
-    pub fn set_handler(_f: impl Fn(TrayEvent) + Send + 'static) {}
-    pub fn show(_labels: Labels) {}
-    pub fn hide() {}
-    pub fn leave() {}
-    pub fn set_icon_file(_file: Option<&str>) {}
-    pub fn set_icon_resource(_id: u16) {}
-    pub fn notify(title: &str, body: &str) {
-        let _ = std::process::Command::new("notify-send").args(["--app-name=RustyFiles", title, body]).spawn();
-    }
-}
-
 pub mod tray_wire {}
 pub mod trayhost {}
 
