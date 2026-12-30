@@ -10870,7 +10870,7 @@ impl FolderView {
         Some([-1isize, 1].map(|delta| {
             let index = *self.visible.get(row.checked_add_signed(delta)?)?;
             let e = self.entries.get(index as usize)?;
-            if !prefetchable_jpeg(e)
+            if !prefetchable_picture(e)
                 || self.path_of(index)? != selected.parent()?.join(&*e.name) { return None; }
             Some(e.clone())
         }))
@@ -20860,23 +20860,31 @@ mod selection_summary_cache_tests {
 mod group_cache_tests;
 
 #[cfg(windows)]
-fn prefetchable_jpeg(e: &Entry) -> bool {
-    !e.is_dir() && !e.is_symlink() && !e.is_cloud_placeholder()
-        && (1..=32 << 20).contains(&e.size)
-        && (e.ext.eq_ignore_ascii_case("jpg") || e.ext.eq_ignore_ascii_case("jpeg"))
+fn prefetchable_picture(e: &Entry) -> bool {
+    // (a PNG holds the same picture in several times as many bytes as a JPEG, a 16-bit one in 4K about 40 MB)
+    let most = if e.ext.eq_ignore_ascii_case("png") { 64 << 20 } else { 32 << 20 };
+    !e.is_dir() && !e.is_symlink() && !e.is_cloud_placeholder() && (1..=most).contains(&e.size) && is_photo(&e.ext)
+}
+
+/// The pictures the pane can make ready before they are selected.
+#[cfg(windows)]
+pub(crate) fn is_photo(ext: &str) -> bool {
+    ["jpg", "jpeg", "png"].iter().any(|e| ext.eq_ignore_ascii_case(e))
 }
 
 #[cfg(all(test, windows))]
 mod adjacent_tests {
-    use super::prefetchable_jpeg;
+    use super::prefetchable_picture;
     #[test]
-    fn jpeg_prefetch_skips_placeholders_and_large_files() {
+    fn prefetch_skips_placeholders_and_large_files() {
         use rf_core::{Entry, EntryKind};
         let file = |name: &str, size, attrs| Entry::new(name, EntryKind::File, size, 0, 0, attrs);
-        assert!(prefetchable_jpeg(&file("a.JpEg", 32 << 20, 0)));
-        assert!(!prefetchable_jpeg(&file("a.jpg", (32 << 20) + 1, 0)));
-        assert!(!prefetchable_jpeg(&file("a.jpg", 1, 0x0040_0000)));
-        assert!(!prefetchable_jpeg(&file("a.png", 1, 0)));
-        assert!(!prefetchable_jpeg(&file("a.jpg", 0, 0)));
+        assert!(prefetchable_picture(&file("a.JpEg", 32 << 20, 0)));
+        assert!(!prefetchable_picture(&file("a.jpg", (32 << 20) + 1, 0)));
+        assert!(!prefetchable_picture(&file("a.jpg", 1, 0x0040_0000)));
+        assert!(prefetchable_picture(&file("a.PNG", 64 << 20, 0)));
+        assert!(!prefetchable_picture(&file("a.png", (64 << 20) + 1, 0)));
+        assert!(!prefetchable_picture(&file("a.psd", 1, 0)));
+        assert!(!prefetchable_picture(&file("a.jpg", 0, 0)));
     }
 }
