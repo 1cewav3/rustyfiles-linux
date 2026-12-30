@@ -4651,6 +4651,14 @@ pub const EN: &[(&str, &str)] = &[
     // Undo of a copy or a move whose item was replaced by something else meanwhile (undo.rs)
     ("Aynı adla artık başka bir öğe var. Ona dokunulmadı: {items}", "Something else is there now under the same name. It was left alone: {items}"),
     // Click empty wallpaper to toggle Show Desktop (desktop_page.rs)
+    // Shortcuts on Linux: symbolic links and launchers (rf-linux's shortcut.rs and internet_shortcut.rs)
+    ("Hedef boş olamaz", "The target can't be empty"),
+    ("Bağımsız değişkenlerde kapatılmamış bir tırnak var", "The arguments have a quote that is never closed"),
+    ("Bağımsız değişkenlerde bilinmeyen bir kod var: {code}. Yüzde işareti için %% yazın.", "The arguments have an unknown code: {code}. Write %% for a percent sign."),
+    ("Bu sürücünün dosya sistemi kısayolları (sembolik bağlantıları) desteklemiyor", "This drive's file system doesn't support shortcuts (symbolic links)"),
+    ("“{folder}” klasörüne yazma izniniz yok", "You don't have permission to write to “{folder}”"),
+    ("Bu dosyada bir adres yok", "There is no address in this file"),
+    ("Kısayol bu arada değişti. Özellikler'i kapatıp yeniden açın.", "The shortcut changed in the meantime. Close Properties and open it again."),
     ("Boş masaüstüne tıklayınca masaüstünü göster", "Click wallpaper to reveal desktop"),
     ("Masaüstünün boş bir yerine tek tıklamak açık pencereleri gizler; tekrar tıklamak pencereleri geri getirir.", "Clicking empty space on the desktop hides open windows; clicking again restores them."),
 ];

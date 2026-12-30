@@ -791,43 +791,6 @@ pub mod inputlang {
     pub fn settings_helper_main(_args: &[String]) -> i32 { 0 }
 }
 
-pub mod internet_shortcut {
-    use std::path::Path;
-    #[derive(Debug, Clone, Default)]
-    pub struct InternetShortcut {
-        pub url: String,
-        pub icon: Option<(String, i32)>,
-    }
-    pub fn read(path: &Path) -> Result<InternetShortcut, String> {
-        let txt = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
-        let mut url = String::new();
-        let mut icon_file = None;
-        let mut icon_index = 0;
-        for line in txt.lines() {
-            let trimmed = line.trim();
-            if let Some(u) = trimmed.strip_prefix("URL=") {
-                url = u.trim().to_string();
-            } else if let Some(f) = trimmed.strip_prefix("IconFile=") {
-                let f = f.trim();
-                if !f.is_empty() {
-                    icon_file = Some(f.to_string());
-                }
-            } else if let Some(i) = trimmed.strip_prefix("IconIndex=") {
-                icon_index = i.trim().parse::<i32>().unwrap_or(0);
-            }
-        }
-        Ok(InternetShortcut { url, icon: icon_file.map(|f| (f, icon_index)) })
-    }
-    pub fn save(path: &Path, _shortcut: &InternetShortcut, url: &str, icon: Option<(&str, i32)>) -> Result<InternetShortcut, String> {
-        let mut body = format!("[InternetShortcut]\nURL={url}\n");
-        if let Some((file, index)) = icon {
-            body.push_str(&format!("IconFile={file}\nIconIndex={index}\n"));
-        }
-        std::fs::write(path, body).map_err(|e| e.to_string())?;
-        Ok(InternetShortcut { url: url.to_string(), icon: icon.map(|(f, i)| (f.to_string(), i)) })
-    }
-}
-
 pub mod journal {}
 
 pub mod jumplist {
@@ -1354,43 +1317,6 @@ pub mod shellhost {
     pub mod ready {
         pub const VAR: &str = "RUSTYFILES_SHELL_READY_EVENT";
     }
-}
-
-pub mod shortcut {
-    use std::path::{Path, PathBuf};
-    #[derive(Debug, Clone, Default, PartialEq, Eq)]
-    pub struct ShortcutInfo {
-        pub target: PathBuf,
-        pub args: String,
-        pub working_dir: PathBuf,
-        pub icon: String,
-        pub icon_index: i32,
-    }
-    #[derive(Debug, Clone, Default, PartialEq, Eq)]
-    pub struct Details {
-        pub target: String,
-        pub args: String,
-        pub working_dir: String,
-        pub comment: String,
-        pub show: i32,
-        pub hotkey: u16,
-        pub icon: String,
-        pub icon_index: i32,
-        pub run_as_admin: bool,
-    }
-    pub fn resolve(path: &Path) -> anyhow::Result<ShortcutInfo> {
-        let target = std::fs::read_link(path)?;
-        Ok(ShortcutInfo { target, ..Default::default() })
-    }
-    pub fn create(link_path: &Path, target: &Path) -> anyhow::Result<()> {
-        std::os::unix::fs::symlink(target, link_path)?;
-        Ok(())
-    }
-    pub fn details(_path: &Path) -> anyhow::Result<Details> { Ok(Details::default()) }
-    pub fn save(_path: &Path, _d: &Details) -> anyhow::Result<()> { Ok(()) }
-    pub fn hotkey_text(_hotkey: u16) -> String { String::new() }
-    pub fn is_access_denied(_err: &anyhow::Error) -> bool { false }
-    pub fn create_asking(_refused: &[(PathBuf, PathBuf)]) -> (Vec<PathBuf>, Option<anyhow::Error>) { (Vec::new(), None) }
 }
 
 pub mod signature {

@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use crate::thumbs::Bgra;
 
 /// The largest `.desktop` file read (the ones with every translation in them are some tens of KB).
-const MAX_ENTRY: u64 = 1024 * 1024;
+pub(crate) const MAX_ENTRY: u64 = 1024 * 1024;
 /// The largest icon file read.
 pub(crate) const MAX_ICON: u64 = 16 * 1024 * 1024;
 /// The largest side of an icon that is decoded.

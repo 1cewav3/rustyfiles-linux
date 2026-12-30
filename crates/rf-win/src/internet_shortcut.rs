@@ -1,13 +1,15 @@
-//! Lossless URL editing for Windows Internet shortcut files.
+//! Lossless URL editing for Windows Internet shortcut files. Shared with rf-linux, where such a file is opened and edited as well.
 
 use std::path::Path;
 
+#[cfg(windows)]
 use windows::Win32::Globalization::{CP_UTF7, WideCharToMultiByte};
+#[cfg(windows)]
 use windows::core::PCSTR;
 
 #[derive(Clone)]
 pub struct InternetShortcut {
-    original: Vec<u8>,
+    pub(crate) original: Vec<u8>,
     pub url: String,
     pub icon: Option<(String, i32)>,
 }
@@ -50,7 +52,10 @@ fn decode(data: &[u8]) -> Result<(String, Encoding), String> {
             return Ok((s.to_owned(), Encoding::Utf8(false)));
         }
     }
+    #[cfg(windows)]
     let cp = unsafe { windows::Win32::Globalization::GetACP() };
+    #[cfg(not(windows))]
+    let cp = crate::internet_shortcut::ansi_code_page();
     let label = match cp {
         932 => "shift_jis".to_string(),
         936 => "gbk".into(),
@@ -149,11 +154,18 @@ fn wide_url(s: &str) -> Option<[std::ops::Range<usize>; 3]> {
 /// The address Windows opens.
 fn url_of(s: &str) -> Result<String, String> {
     match wide_url(s) {
+        #[cfg(not(windows))]
+        Some([_, _, wide]) => crate::internet_shortcut::from_utf7(s[wide].trim()).ok_or_else(|| "Invalid UTF-7 shortcut".into()),
+        #[cfg(windows)]
         Some([_, _, wide]) => crate::encoding::decode(s[wide].trim().as_bytes(), CP_UTF7).ok_or_else(|| "Invalid UTF-7 shortcut".into()),
         None => Ok(s[url_range(s)?].to_owned()),
     }
 }
 
+#[cfg(not(windows))]
+use crate::internet_shortcut::utf7;
+
+#[cfg(windows)]
 fn utf7(s: &str) -> String {
     let units: Vec<u16> = s.encode_utf16().collect();
     if units.is_empty() {
@@ -322,7 +334,9 @@ pub fn save(
     // The shell caches Internet shortcuts independently of file contents. Saving through
     // IUniformResourceLocator tells Windows to invalidate that cache; restore the exact edited
     // text afterwards because the shell may add or rewrite unrelated INI entries.
+    #[cfg(windows)]
     crate::shell::ensure_com();
+    #[cfg(windows)]
     unsafe {
         use windows::Win32::System::Com::{
             CLSCTX_INPROC_SERVER, CoCreateInstance, IPersistFile, STGM_READWRITE,
@@ -343,6 +357,9 @@ pub fn save(
         file.Save(PCWSTR(name.as_ptr()), true)
             .map_err(|e| e.to_string())?;
     }
+    #[cfg(not(windows))]
+    crate::desktop_entry::write_over(path, &bytes).map_err(|e| e.to_string())?;
+    #[cfg(windows)]
     std::fs::write(path, &bytes).map_err(|e| {
         format!("Windows may already have saved the URL, but restoring the shortcut's other data failed: {e}. Reopen Properties and check the file.")
     })?;
@@ -414,6 +431,7 @@ mod tests {
         assert_eq!(std::fs::read(&file).unwrap(), b"changed externally");
         std::fs::remove_dir_all(dir).unwrap();
     }
+    #[cfg(windows)]
     fn shell_url(path: &Path) -> String {
         use windows::Win32::System::Com::{
             CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemFree, IPersistFile, STGM_READ,
@@ -433,6 +451,7 @@ mod tests {
             url
         }
     }
+    #[cfg(windows)]
     #[test]
     fn windows_reloads_new_url_after_save() {
         let dir = std::env::temp_dir().join(format!(
@@ -454,6 +473,7 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    #[cfg(windows)]
     #[test]
     fn shell_cache_reader_child() {
         let Some(dir) = std::env::var_os("RUSTYFILES_URL_TEST_READER") else {
@@ -471,6 +491,7 @@ mod tests {
         assert_eq!(shell_url(&path), "https://example.com/after");
     }
 
+    #[cfg(windows)]
     #[test]
     fn saving_refreshes_windows_reader_in_another_process() {
         let dir = std::env::temp_dir().join(format!(
@@ -508,6 +529,7 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    #[cfg(windows)]
     fn shell_write(path: &Path, url: &str) {
         use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, IPersistFile};
         use windows::Win32::UI::Shell::{CLSID_InternetShortcut, IUniformResourceLocatorW};
@@ -526,6 +548,7 @@ mod tests {
 
     /// Windows keeps an address with letters outside the PC's code page as `?????` under `[InternetShortcut]`, and the real one
     /// under `[InternetShortcut.W]`. Greek, Cyrillic and Han together: no one ANSI code page holds all three.
+    #[cfg(windows)]
     #[test]
     fn reads_and_edits_the_address_windows_keeps_for_other_letters() {
         let dir = std::env::temp_dir().join(format!(
@@ -555,6 +578,7 @@ mod tests {
 
     /// Windows uses `[InternetShortcut.W]` only while `[InternetShortcut.A]` says what `[InternetShortcut]` says: an address
     /// another program changed under `[InternetShortcut]` alone is the one that counts.
+    #[cfg(windows)]
     #[test]
     fn a_left_over_wide_address_is_not_read() {
         let dir = std::env::temp_dir().join(format!(
@@ -574,6 +598,7 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    #[cfg(windows)]
     #[test]
     fn saving_utf16_preserves_original_encoding_and_metadata() {
         let dir = std::env::temp_dir().join(format!(

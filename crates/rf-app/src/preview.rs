@@ -2153,9 +2153,16 @@ impl Preview {
                     v.truncate(LISTED);
                     Some(Extra::Archive(v, total))
                 }))
-            } else if &*e.ext == "lnk" {
+            } else if &*e.ext == "lnk" || cfg!(target_os = "linux") && (&*e.ext == "desktop" || &*e.ext == "url") {
                 Some(cx.background_spawn(async move {
                     let s = rf_win::shortcut::resolve(&p).ok()?;
+                    // (a web shortcut has no place on this computer: its address is where it leads)
+                    #[cfg(target_os = "linux")]
+                    if s.target.as_os_str().is_empty()
+                        && let Ok(web) = rf_win::internet_shortcut::read(&p)
+                    {
+                        return Some(Extra::Shortcut { target: web.url, args: String::new(), dir: String::new() });
+                    }
                     Some(Extra::Shortcut {
                         target: s.target.to_string_lossy().into_owned(),
                         args: s.args,

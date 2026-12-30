@@ -746,7 +746,7 @@ pub(crate) fn split_exec(exec: &str) -> Vec<String> {
 }
 
 /// A string value of a desktop file with its escapes resolved: `\s`, `\n`, `\t`, `\r` and `\\`. Another one stays as it is written.
-fn unescaped(value: &str) -> String {
+pub(crate) fn unescaped(value: &str) -> String {
     let mut out = String::with_capacity(value.len());
     let mut chars = value.chars().peekable();
     while let Some(c) = chars.next() {

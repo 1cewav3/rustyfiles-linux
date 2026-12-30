@@ -5095,6 +5095,11 @@ impl FolderView {
         self.selected.len() == 1 && self.selected.iter().all(|&i| self.entries.get(i as usize).is_some_and(|e| e.is_dir()))
     }
 
+    /// Whether the one selected item is a symbolic link, told by its row (no disk is asked).
+    pub(crate) fn selected_is_single_link(&self) -> bool {
+        self.home_target().is_none() && self.selected.len() == 1 && self.selected.iter().all(|&i| self.entries.get(i as usize).is_some_and(|e| e.link))
+    }
+
     /// Whether everything selected is a folder, told by the rows (no disk is asked).
     pub(crate) fn selected_are_dirs(&self) -> bool {
         self.selected_is_single_dir()
@@ -9729,7 +9734,7 @@ impl FolderView {
             self.clear_reselect();
             self.col_carry = None;
             self.navigate(Location::Path(pick.target), cx);
-        } else if !is_lnk(&pick.target) && Location::from_saved_search_file(&pick.target).is_none() {
+        } else if !may_lead_to_folder(&pick.target) && Location::from_saved_search_file(&pick.target).is_none() {
             // The first click made this column current. Photos needs its order just as in the main list (issue 2098).
             open_in_background_sorted(pick.target, self.sort.key, self.sort.dir == SortDir::Asc, cx);
         } else {
@@ -11801,12 +11806,12 @@ impl FolderView {
             } else {
                 self.navigate(at, cx);
             }
-        } else if self.picking && is_lnk(&path) {
+        } else if self.picking && may_lead_to_folder(&path) {
             // a shortcut to a folder opens the folder in the dialog, one to a file is picked as before (issue 1298)
             self.open_shortcut(path, cx);
         } else if self.picking {
             cx.emit(FolderEvent::Picked(vec![path]));
-        } else if is_lnk(&path) {
+        } else if may_lead_to_folder(&path) {
             self.open_shortcut(path, cx);
         } else if crate::workspace::opens_in_look(&path, cx) {
             // Settings → DirectLook → "Open pictures in DirectLook": the picture shows in the preview window instead of going to
@@ -17043,6 +17048,12 @@ fn is_lnk(path: &std::path::Path) -> bool {
     path.extension().is_some_and(|e| e.eq_ignore_ascii_case("lnk"))
 }
 
+/// Whether opening `path` may open a folder, by its name only: a `.lnk` shortcut, and on Linux a launcher or a `.url` file, whose
+/// address can be a folder's (`file:///home/ada/Music`).
+fn may_lead_to_folder(path: &std::path::Path) -> bool {
+    is_lnk(path) || cfg!(target_os = "linux") && path.extension().is_some_and(|e| e.eq_ignore_ascii_case("desktop") || e.eq_ignore_ascii_case("url"))
+}
+
 /// The folder a `.lnk` file points at, if it points at one (reads the link and asks the disk: call it off the UI thread).
 pub(crate) fn shortcut_folder(link: &std::path::Path) -> Option<PathBuf> {
     rf_win::shortcut::resolve(link).ok().map(|i| i.target).filter(|t| !t.as_os_str().is_empty() && t.is_dir())
@@ -17117,7 +17128,7 @@ pub(crate) fn open_file_or_link(path: PathBuf, cx: &mut App, folder: impl FnOnce
     if let Some(loc) = Location::from_saved_search_file(&path) {
         return folder(loc, cx);
     }
-    if !is_lnk(&path) {
+    if !may_lead_to_folder(&path) {
         return open_in_background(path, cx);
     }
     cx.spawn(async move |cx| {

@@ -485,7 +485,7 @@ pub mod admin_helper {
         None
     }
     pub fn save_shortcut(_path: &Path, _d: &rf_win::shortcut::Details) -> Result<(), String> {
-        Err("elevated shortcut saving is Windows-only".into())
+        Err(crate::t!("Bu kısayolu değiştirmek yönetici izni ister").to_string())
     }
     pub fn toggle(_on: bool, _cx: &mut App) {}
     pub(crate) fn eject_fake() -> bool { false }

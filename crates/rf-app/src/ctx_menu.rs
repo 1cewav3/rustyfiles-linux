@@ -717,7 +717,9 @@ impl FolderView {
             v.push(Item::action(t!("Aç"), open_icon, act(me, |v, _, cx| v.open_from_menu(cx))).hint(crate::keymap_editor::menu_keys("Enter", cx)));
         }
         // a shortcut's "Open file location" right under Open, as in Explorer (issue 317): its target's folder, with the target selected
-        if items.len() == 1 && !in_archive && items[0].extension().is_some_and(|e| e.eq_ignore_ascii_case("lnk")) {
+        // (on Linux a shortcut is a symbolic link, which its row knows, or a launcher)
+        let ends_in = |ext: &str| items[0].extension().is_some_and(|e| e.eq_ignore_ascii_case(ext));
+        if items.len() == 1 && !in_archive && (ends_in("lnk") || cfg!(target_os = "linux") && (ends_in("desktop") || self.selected_is_single_link())) {
             let link = items[0].clone();
             v.push(Item::action(t!("Dosya konumunu aç"), icon(L::FolderOpen), act(me, move |_, _, cx| {
                 let link = link.clone();

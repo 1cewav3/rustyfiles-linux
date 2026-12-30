@@ -213,6 +213,8 @@ fn default_start_page(paths: &[PathBuf], start: Page) -> Page {
     match ext_of(&paths[0]).as_str() {
         "lnk" => Page::Shortcut,
         "url" | "website" => Page::WebShortcut,
+        // (a launcher with an address has the other page: `load` turns to it)
+        "desktop" if cfg!(target_os = "linux") => Page::Shortcut,
         _ => Page::General,
     }
 }
@@ -428,6 +430,9 @@ struct LinkInputs {
     args: Entity<InputState>,
     dir: Entity<InputState>,
     comment: Entity<InputState>,
+    /// A launcher's icon is a name of the icon theme or a file: it is typed (Linux has no "Change Icon" dialog).
+    #[cfg(target_os = "linux")]
+    icon: Entity<InputState>,
 }
 
 #[derive(Clone, Copy)]
@@ -473,6 +478,8 @@ pub struct PropsView {
     url_input: Option<Entity<InputState>>,
     web_icon: Option<(String, i32)>,
     web_icon_loaded: Option<(String, i32)>,
+    #[cfg(target_os = "linux")]
+    web_icon_input: Option<Entity<InputState>>,
     /// The Shortcut tab's "Shortcut key" field (see hotkey_field.rs).
     hotkey: crate::hotkey_field::HotkeyState,
     /// The Details tab's writable fields as loaded, and their text boxes (title, subject, tags,
@@ -633,6 +640,8 @@ impl PropsView {
             url_input: None,
             web_icon: None,
             web_icon_loaded: None,
+            #[cfg(target_os = "linux")]
+            web_icon_input: None,
             hotkey: crate::hotkey_field::HotkeyState::new(window, cx),
             desc_loaded: None,
             desc_inputs: None,
@@ -721,12 +730,28 @@ impl PropsView {
                         }));
                     }
                     if let Some(result) = l.web_shortcut {
+                        #[cfg(target_os = "linux")]
+                        if v.start_page == Some(Page::Shortcut) {
+                            v.start_page = Some(Page::WebShortcut);
+                        }
                         if let Ok(shortcut) = &result {
                             let input = mk_input(&shortcut.url, window, cx);
                             cx.observe(&input, |_, _, cx| cx.notify()).detach();
                             v.url_input = Some(input);
                             v.web_icon = shortcut.icon.clone();
                             v.web_icon_loaded = shortcut.icon.clone();
+                            #[cfg(target_os = "linux")]
+                            {
+                                let (icon, index) = shortcut.icon.clone().unwrap_or_default();
+                                let input = mk_input(&icon, window, cx);
+                                cx.observe(&input, move |v, input, cx| {
+                                    let icon = input.read(cx).value().trim().to_string();
+                                    v.web_icon = (!icon.is_empty()).then_some((icon, index));
+                                    cx.notify();
+                                })
+                                .detach();
+                                v.web_icon_input = Some(input);
+                            }
                         }
                         v.web_shortcut = Some(result);
                     }
@@ -744,6 +769,8 @@ impl PropsView {
                             args: mk(&d.args, window, cx),
                             dir: mk(&d.working_dir, window, cx),
                             comment: mk(&d.comment, window, cx),
+                            #[cfg(target_os = "linux")]
+                            icon: mk(&d.icon, window, cx),
                         });
                         v.link_loaded = Some(d.clone());
                         v.link = Some(d);
@@ -925,6 +952,10 @@ impl PropsView {
             d.args = i.args.read(cx).value().to_string();
             d.working_dir = i.dir.read(cx).value().trim().to_string();
             d.comment = i.comment.read(cx).value().to_string();
+            #[cfg(target_os = "linux")]
+            {
+                d.icon = i.icon.read(cx).value().trim().to_string();
+            }
         }
         Some(d)
     }
@@ -1388,7 +1419,8 @@ impl PropsView {
                         card1.push(row(p, t!("Tür"), label));
                     }
                     // a program or shortcut runs itself: Windows shows its description there
-                    let runs = matches!(ext_of(path).as_str(), "exe" | "com" | "scr" | "lnk" | "bat" | "cmd" | "msi" | "url");
+                    let runs = matches!(ext_of(path).as_str(), "exe" | "com" | "scr" | "lnk" | "bat" | "cmd" | "msi" | "url")
+                        || cfg!(target_os = "linux") && ext_of(path) == "desktop";
                     if let Some(d) = self.pe.as_ref().and_then(|pe| pe.description.clone()).filter(|_| runs) {
                         card1.push(row(p, t!("Açıklama"), d));
                     }
@@ -1650,7 +1682,7 @@ impl PropsView {
                 };
                 let start = self.web_icon.clone().unwrap_or_else(|| (r"%SystemRoot%\System32\shell32.dll".to_string(), 13));
                 let custom = self.web_icon.is_some();
-                vec![
+                let cards = vec![
                     card(p, vec![
                         h_flex().w_full().gap_3().items_center().py(px(4.)).text_sm()
                             .child(div().w(px(130.)).flex_shrink_0().text_color(p.text_secondary).child("URL"))
@@ -1670,7 +1702,17 @@ impl PropsView {
                             })
                             .into_any_element(),
                     ]),
-                ]
+                ];
+                // (typed, as a launcher's icon is: Linux has no "Change Icon" dialog, and an empty box means the default icon)
+                #[cfg(target_os = "linux")]
+                let cards = cards.into_iter().take(1).chain(self.web_icon_input.as_ref().map(|icon| {
+                    card(p, vec![
+                        h_flex().w_full().gap_3().items_center().py(px(4.)).text_sm()
+                            .child(div().w(px(130.)).flex_shrink_0().text_color(p.text_secondary).child(t!("Simge")))
+                            .child(text_field(p, icon)).into_any_element()
+                    ])
+                })).collect();
+                cards
             }
             (Some(Err(e)), _) => vec![card(p, vec![row(p, t!("Hata"), e.clone())])],
             _ => vec![],
@@ -1679,11 +1721,21 @@ impl PropsView {
 
     fn render_shortcut(&self, p: &Palette, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let (Some(d), Some(inp)) = (&self.link, &self.link_inputs) else { return vec![] };
+        #[cfg(not(target_os = "linux"))]
         let target = PathBuf::from(rf_win::localized::expand_env(&d.target));
+        // (a symbolic link's target may be relative, and a launcher's program a bare name of the PATH)
+        #[cfg(target_os = "linux")]
+        let target = self.single().map_or_else(PathBuf::new, |path| rf_win::shortcut::target_path(path, d));
+        #[cfg(target_os = "linux")]
+        let launcher = !d.symlink;
+        #[cfg(not(target_os = "linux"))]
+        let launcher = false;
         let target_type = if d.target.is_empty() {
             t!("Kabuk öğesi").to_string()
         } else if target.is_dir() {
             t!("Dosya klasörü").to_string()
+        } else if launcher {
+            t!("Uygulama").to_string()
         } else {
             match ext_of(&target).as_str() {
                 "exe" | "com" | "bat" | "cmd" => t!("Uygulama").to_string(),
@@ -1767,6 +1819,15 @@ impl PropsView {
             // the all-users compatibility setting still runs it as administrator; RustyFiles writes this user's settings only
             link_card.push(note(p, t!("Bu program tüm kullanıcılar için yönetici olarak çalıştırılıyor; Windows özelliklerinden kapatabilirsiniz.")));
         }
+        // (no hot key, window state or administrator box on Linux: neither a launcher nor a symbolic link holds them, and a link has
+        // only its target)
+        #[cfg(target_os = "linux")]
+        link_card.truncate(if d.symlink { 1 } else { 4 });
+        let icon_row = row(p, t!("Simge"), icon_text);
+        #[cfg(target_os = "linux")]
+        let icon_row = if d.symlink { row(p, t!("Hedef"), target.to_string_lossy().into_owned()) } else { field(t!("Simge"), &inp.icon) };
+        // (a launcher whose program is not installed has no place to show)
+        let nowhere = cfg!(target_os = "linux") && !target.is_absolute();
         let t2 = target.clone();
         vec![
             card(
@@ -1780,15 +1841,15 @@ impl PropsView {
             card(
                 p,
                 vec![
-                    row(p, t!("Simge"), icon_text),
+                    icon_row,
                     h_flex()
                         .gap_4()
                         .py_1()
-                        .child(link_button(p, "lnk-icon", L::Palette, t!("Simge değiştir…")).on_click(cx.listener(move |v, _, window, cx| v.pick_icon(icon_start.clone(), IconTarget::Link, window, cx))))
+                        .child(link_button(p, "lnk-icon", L::Palette, t!("Simge değiştir…")).on_click(cx.listener(move |v, _, window, cx| v.pick_icon(icon_start.clone(), IconTarget::Link, window, cx))).when(cfg!(target_os = "linux"), |d| d.hidden()))
                         .child(link_button(p, "lnk-open", L::FolderOpen, t!("Dosya konumunu aç")).on_click(move |_, _, cx| {
                             let dir = t2.parent().map(Path::to_path_buf).unwrap_or_else(|| t2.clone());
                             crate::workspace::route_ipc(dir.to_string_lossy().into_owned(), cx);
-                        }))
+                        }).when(nowhere, |d| d.hidden()))
                         .into_any_element(),
                 ],
             ),
@@ -2271,6 +2332,14 @@ fn load_one(p: &Path) -> Loaded {
             l.folder_tags = rf_win::folder_custom::folder_tags(p);
         }
     }
+    // On Linux the item itself says whether it is a shortcut: a symbolic link (to a folder too, and the page is about the link, not
+    // the file behind it), or a launcher of a program or of an address
+    #[cfg(target_os = "linux")]
+    match rf_win::shortcut::kind(p) {
+        Some(rf_win::shortcut::Kind::Shortcut) => l.link = rf_win::shortcut::details(p).ok(),
+        Some(rf_win::shortcut::Kind::Web) => l.web_shortcut = Some(rf_win::internet_shortcut::read(p)),
+        None => {}
+    }
     if is_file {
         if is_pe(p) {
             l.pe = rf_win::pe::info(p);
@@ -2278,7 +2347,7 @@ fn load_one(p: &Path) -> Loaded {
         if signable(p) {
             l.signatures = rf_win::signature::read(p);
         }
-        if ext_of(p) == "url" {
+        if ext_of(p) == "url" && l.link.is_none() {
             l.web_shortcut = Some(rf_win::internet_shortcut::read(p));
         }
         if ext_of(p) == "lnk" {
@@ -2286,6 +2355,8 @@ fn load_one(p: &Path) -> Loaded {
         }
         // the program the Compatibility tab is about
         let exe = match &l.link {
+            #[cfg(target_os = "linux")]
+            Some(d) if d.symlink => Some(p.to_path_buf()),
             Some(d) => Some(PathBuf::from(rf_win::localized::expand_env(&d.target))),
             None => Some(p.to_path_buf()),
         };
@@ -2297,6 +2368,45 @@ fn load_one(p: &Path) -> Loaded {
     }
     l.info = Some(info);
     l
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod linux_shortcut_tests {
+    use super::{Page, PathBuf, default_start_page, load_one};
+
+    #[test]
+    fn links_launchers_and_web_shortcuts_each_get_one_page() {
+        let base = std::env::temp_dir().join(format!("rf-props-shortcuts-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(base.join("dir")).unwrap();
+        let file = |name: &str, text: &str| {
+            std::fs::write(base.join(name), text).unwrap();
+            base.join(name)
+        };
+        let app = file("app.desktop", "[Desktop Entry]\nType=Application\nName=A\nExec=tool %U\nIcon=a\n");
+        let web = file("web.desktop", "[Desktop Entry]\nType=Link\nName=A\nURL=https://example.com/\n");
+        let url = file("site.url", "[InternetShortcut]\r\nURL=https://example.com/\r\n");
+        let plain = file("notes.txt", "x");
+        let link = |name: &str, to: &str| {
+            std::os::unix::fs::symlink(to, base.join(name)).unwrap();
+            base.join(name)
+        };
+        let links = [link("to-dir", "dir"), link("to-file.txt", "notes.txt"), link("to.url", "site.url"), link("to.desktop", "app.desktop"), link("broken", "gone")];
+        let seen = |p: &PathBuf| {
+            let l = load_one(p);
+            (l.link.map(|d| (d.target, d.symlink)), l.web_shortcut.map(|w| w.map(|w| w.url)))
+        };
+        let app = (seen(&app), default_start_page(&[app.clone()], Page::General));
+        let (web, url, plain, dir) = (seen(&web), seen(&url), seen(&plain), seen(&base.join("dir")));
+        let links: Vec<_> = links.iter().map(seen).collect();
+        let _ = std::fs::remove_dir_all(&base);
+
+        assert_eq!(app, ((Some(("tool".to_string(), false)), None), Page::Shortcut));
+        assert_eq!(web, (None, Some(Ok("https://example.com/".to_string()))));
+        assert_eq!((&url, &plain, &dir), (&web, &(None, None), &(None, None)));
+        let targets = ["dir", "notes.txt", "site.url", "app.desktop", "gone"];
+        assert_eq!(links, targets.map(|t| (Some((t.to_string(), true)), None)), "the page is about the link itself");
+    }
 }
 
 /// The Properties of `inner` in `archive`, from the archive's own listing of the folder that holds it.

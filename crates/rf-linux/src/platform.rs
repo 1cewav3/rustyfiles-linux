@@ -5165,6 +5165,8 @@ pub mod openrules {
     }
     /// Opens a file as a double click does: with the user's program for its type when there is one, else with the desktop's
     /// default. An AppImage or ELF program is started directly; if it cannot be started, the desktop's default is used instead.
+    /// A launcher (`.desktop`) starts its program and a web shortcut opens its address (`shortcut::open` says which ones): xdg-open
+    /// shows most desktops' users the text of the file.
     pub fn open(path: &Path) -> anyhow::Result<Opened> {
         let Some(program) = default_for(path, &rules(), |p| p.is_dir()) else {
             if starts_directly(path) {
@@ -5172,6 +5174,9 @@ pub mod openrules {
                     Ok(()) => return Ok(Opened::Default),
                     Err(e) => log::warn!("open {path:?} directly: {e:#}. The desktop's default is used instead"),
                 }
+            }
+            if let Some(opened) = crate::shortcut::open(path) {
+                return opened.map(|()| Opened::Default);
             }
             crate::shell::open(path)?;
             return Ok(Opened::Default);
