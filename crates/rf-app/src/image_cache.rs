@@ -422,6 +422,9 @@ impl ImageCache {
         let workers = std::thread::available_parallelism().map(|n| (n.get() / 4).clamp(2, 4)).unwrap_or(2);
         // video thumbnails from our own engine (rf-win does not know it; see video_thumb.rs)
         crate::video_thumb::register();
+        // the icons of Linux' icon themes are SVG, which rf-linux cannot draw itself
+        #[cfg(target_os = "linux")]
+        rf_win::desktop_icon::set_svg_renderer(crate::icon_theme::raster_svg_pixels);
         let sharp: Arc<Mutex<HashMap<u64, u32>>> = Arc::default();
         let boxes = sharp.clone();
         let pool = ThumbPool::with_priority(workers, foreground, move |mut r| {
@@ -1509,7 +1512,11 @@ fn onedrive_folder_colour(index: i32) -> bool {
 
 /// Whether `info` from `desktop.ini` represents a real, present user-chosen folder icon rather than
 /// a built-in Windows folder type (`Music`, `Pictures`, ...) or OneDrive's automatic sync stamp.
+#[cfg_attr(target_os = "linux", allow(unreachable_code))]
 fn folder_icon_is_real(info: &rf_win::folder_custom::FolderIcon, folder: &Path) -> bool {
+    // (a picture's path or an icon theme's name there, and none of Windows' own icons: rf-linux finds the file. Any size will do.)
+    #[cfg(target_os = "linux")]
+    return rf_win::folder_custom::picture_file(folder, info, 48).is_some();
     let expanded = rf_win::folder_custom::expand_env(info.file.trim());
     if expanded.is_empty() {
         return false;
@@ -1573,8 +1580,9 @@ fn folder_has_custom_icon_on_disk(path: &Path) -> bool {
         use std::os::windows::fs::MetadataExt;
         folder_has_own_icon(m.file_attributes())
     });
+    // (no such mark on Linux: the folder itself is looked at)
     #[cfg(not(target_os = "windows"))]
-    let marked = false;
+    let marked = cfg!(target_os = "linux");
     marked && rf_win::folder_custom::folder_icon_info(path).is_some_and(|info| folder_icon_shows_on_pin(&info, path))
 }
 
@@ -2029,7 +2037,8 @@ mod tests {
     fn a_theme_folder_icon_gives_way_to_a_custom_desktop_ini_icon() {
         let plain = 0x10; // FILE_ATTRIBUTE_DIRECTORY
         let marked = 0x10 | 0x1; // READONLY, as Windows marks a customised folder
-        assert!(super::theme_folder_icon_may_replace(plain, true), "an unmarked folder takes the theme icon");
+        // (Linux has no such mark: every folder is looked at)
+        assert!(cfg!(target_os = "linux") || super::theme_folder_icon_may_replace(plain, true), "an unmarked folder takes the theme icon");
         assert!(super::theme_folder_icon_may_replace(marked, false), "until desktop.ini is read, the theme icon shows");
         #[cfg(windows)]
         {

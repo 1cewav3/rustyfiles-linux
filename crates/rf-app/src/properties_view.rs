@@ -2250,6 +2250,8 @@ impl PropsView {
 
     fn render_customize(&self, p: &Palette, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let current = match &self.folder_icon {
+            // (a picture or an icon's name on Linux: there is no number to it)
+            Some((f, _)) if cfg!(target_os = "linux") => file_name(Path::new(f)),
             Some((f, i)) => format!("{}, {i}", file_name(Path::new(f))),
             None => t!("Varsayılan").to_string(),
         };
@@ -2274,7 +2276,11 @@ impl PropsView {
                         .into_any_element(),
                 ],
             ),
-            note(p, t!("Simge, klasöre bir desktop.ini dosyası yazılarak ayarlanır; Dosya Gezgini de aynı simgeyi gösterir.")),
+            note(p, if cfg!(target_os = "linux") {
+                t!("Simge, masaüstünün klasör simgelerini tuttuğu yere kaydedilir; onun dosya yöneticisi de aynı simgeyi gösterir.")
+            } else {
+                t!("Simge, klasöre bir desktop.ini dosyası yazılarak ayarlanır; Dosya Gezgini de aynı simgeyi gösterir.")
+            }),
         ];
         if let Some(tags_input) = &self.folder_tags_input {
             cards.push(card(
@@ -2291,7 +2297,11 @@ impl PropsView {
                         .into_any_element(),
                 ],
             ));
-            cards.push(note(p, t!("Etiketler, noktalı virgülle ayrılarak desktop.ini dosyasına yazılır; Dosya Gezgini de aynı etiketleri gösterir.")));
+            cards.push(note(p, if cfg!(target_os = "linux") {
+                t!("Etiketler noktalı virgülle ayrılır ve klasörün kendisine yazılır; Dolphin de aynı etiketleri gösterir.")
+            } else {
+                t!("Etiketler, noktalı virgülle ayrılarak desktop.ini dosyasına yazılır; Dosya Gezgini de aynı etiketleri gösterir.")
+            }));
         }
         cards
     }

@@ -2239,6 +2239,7 @@ pub const EN: &[(&str, &str)] = &[
     ("Klasör simgesi", "Folder icon"),
     ("Varsayılana geri yükle", "Restore default"),
     ("Simge, klasöre bir desktop.ini dosyası yazılarak ayarlanır; Dosya Gezgini de aynı simgeyi gösterir.", "The icon is set by writing a desktop.ini file into the folder; File Explorer shows the same icon."),
+    ("Simge, masaüstünün klasör simgelerini tuttuğu yere kaydedilir; onun dosya yöneticisi de aynı simgeyi gösterir.", "The icon is saved where your desktop keeps folder icons, so its file manager shows the same icon."),
     ("imza dosyayla uyuşmuyor", "the signature does not match the file"),
     ("sertifikaya güvenilmiyor", "the certificate is not trusted"),
     ("sertifikanın süresi dolmuş", "the certificate has expired"),
@@ -4627,6 +4628,7 @@ pub const EN: &[(&str, &str)] = &[
     ("Bu dosya adı komut satırı programına verilmedi: program onu komut olarak okurdu.", "The file wasn't passed to the command line program: it would read the name as a command."),
     ("Etiket1; Etiket2", "Tag1; Tag2"),
     ("Etiketler, noktalı virgülle ayrılarak desktop.ini dosyasına yazılır; Dosya Gezgini de aynı etiketleri gösterir.", "Tags are saved in desktop.ini, separated by semicolons; File Explorer shows the same tags."),
+    ("Etiketler noktalı virgülle ayrılır ve klasörün kendisine yazılır; Dolphin de aynı etiketleri gösterir.", "Tags are separated by semicolons and saved on the folder itself; Dolphin shows the same tags."),
     // Colored weather icons and temperature in the Dock left island (Settings > Dock > Start and search)
     ("Renkli hava durumu", "Colored weather"),
     ("Sol adadaki hava durumu simgesini (güneş, ay, yağmur, kar) ve sıcaklık yazısını duruma ve sıcaklığa göre renklendirir.", "Colorize the left island's weather icon (sun, moon, rain, snow) and temperature readout by condition and temperature."),

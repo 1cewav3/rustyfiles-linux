@@ -30,6 +30,7 @@ pub mod indexer;
 pub mod internet_shortcut;
 pub mod lockers;
 pub mod gvfs;
+mod gvfs_metadata;
 pub mod kio;
 // SFTP (issue 1379), camera embedded thumbnails, and the translator of the shared crates' texts (issue 1225):
 // the Windows build's own pure-Rust code, shared directly on Linux.
@@ -39,6 +40,7 @@ pub mod embedded_thumb;
 pub mod sftp;
 // FTP is this crate's own (WinINet speaks it on Windows); what sends a server's items to FTP or SFTP is the Windows build's.
 pub mod ftp;
+pub mod folder_custom;
 #[path = "../../rf-win/src/remote.rs"]
 pub mod remote;
 #[path = "../../rf-win/src/tr.rs"]
@@ -53,6 +55,7 @@ pub mod search;
 pub mod shortcut;
 pub mod sound;
 mod stubs;
+mod theme_icons;
 pub mod thumbnails;
 pub mod tray;
 

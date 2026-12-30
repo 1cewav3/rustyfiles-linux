@@ -446,6 +446,14 @@ pub(crate) fn raster_svg_bytes(svg: &[u8], px: u32) -> Option<Arc<RenderImage>> 
     Some(Arc::new(RenderImage::new(vec![image::Frame::new(buf)])))
 }
 
+/// [`raster_svg_bytes`] as the pixels a thumbnail worker hands over, for the SVG icons rf-linux finds.
+#[cfg(target_os = "linux")]
+pub(crate) fn raster_svg_pixels(svg: &[u8], px: u32) -> Option<rf_win::thumbs::Bgra> {
+    let im = raster_svg_bytes(svg, px)?;
+    let size = im.size(0);
+    Some(rf_win::thumbs::Bgra { width: size.width.0 as u32, height: size.height.0 as u32, data: im.as_bytes(0)?.to_vec() })
+}
+
 fn decode(path: &Path, px: u32) -> Option<Arc<RenderImage>> {
     let cache = DECODE_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
     let key = format!("{}:{px}", path.to_string_lossy());
@@ -733,6 +741,24 @@ mod tests {
 
     fn unhex(s: &str) -> Vec<u8> {
         (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap()).collect()
+    }
+
+    /// The icons of KDE's themes are SVG: one named in a folder's `.directory` is drawn at the size asked, by the renderer here.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_folder_given_an_svg_icon_shows_it() {
+        rf_win::desktop_icon::set_svg_renderer(raster_svg_pixels);
+        let dir = std::env::temp_dir().join(format!("rf-folder-svg-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("red.svg"), r##"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10" fill="#ff0000"/></svg>"##).unwrap();
+        std::fs::write(dir.join(".directory"), "[Desktop Entry]\nIcon=./red.svg\n").unwrap();
+        let icon = rf_win::thumbs::get_image(&dir, 48, rf_win::thumbs::Kind::Icon);
+        let plain = rf_win::thumbs::get_image(&std::env::temp_dir(), 48, rf_win::thumbs::Kind::Icon);
+        let _ = std::fs::remove_dir_all(&dir);
+        let icon = icon.unwrap();
+        assert_eq!((icon.width, icon.height), (48, 48));
+        assert_eq!(icon.data[24 * 48 * 4 + 24 * 4..][..4], [0, 0, 255, 255], "red, as BGRA");
+        assert!(plain.is_err(), "a folder without one keeps the app's own picture");
     }
 
     /// 4x4, two frames: red for 100 ms, then blue for 250 ms.

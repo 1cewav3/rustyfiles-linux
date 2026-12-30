@@ -6979,11 +6979,18 @@ pub mod thumbs {
         generation
     }
     pub fn has_own_picture(_name: &str) -> bool { false }
-    pub fn folder_has_own_icon(_attrs: u32) -> bool { false }
+    /// Whether a folder with these attributes may have an icon of its own, and so is asked for it: every one. Windows marks such a
+    /// folder in the attributes a listing has anyway; here only a look at the folder tells (`folder_custom`), which a worker takes
+    /// for the folders on the screen.
+    pub fn folder_has_own_icon(_attrs: u32) -> bool { true }
     /// A `.desktop` file names its own icon (issue 6335); every other type has one icon for all its files, the app's own.
     pub fn has_unique_icon(ext: &str) -> bool { crate::desktop_icon::is_desktop_file(ext) }
     pub fn picture_only(path: &Path, size: u32) -> Option<Bgra> { crate::thumbnails::thumbnail(path, size) }
     pub fn get_image(path: &Path, size: u32, kind: Kind) -> anyhow::Result<Bgra> {
+        // (a folder's thumbnail is asked for by the sidebar's pins, which show the icon it was given)
+        if kind != Kind::ThumbnailOnly && path.is_dir() {
+            return crate::folder_custom::picture(path, size).ok_or_else(|| anyhow::anyhow!("no icon of its own"));
+        }
         // (a file type's icon is the app's own on Linux, from its icon set: only a file's own picture is made here)
         if kind == Kind::Icon {
             if path.extension().and_then(|e| e.to_str()).is_some_and(crate::desktop_icon::is_desktop_file) {

@@ -78,8 +78,25 @@ fn candidates(name: &str, size: u32, data: &[PathBuf]) -> Vec<PathBuf> {
         .collect()
 }
 
+type SvgRenderer = fn(&[u8], u32) -> Option<Bgra>;
+static SVG: std::sync::OnceLock<SvgRenderer> = std::sync::OnceLock::new();
+
+/// Sets once what draws an SVG with its longer side at the size asked. The app has a renderer and this crate has none; without it
+/// an SVG icon needs a thumbnailer of the system, which a KDE desktop, whose icons are all SVG, does not install.
+pub fn set_svg_renderer(f: SvgRenderer) {
+    let _ = SVG.set(f);
+}
+
+pub(crate) fn is_svg(path: &Path) -> bool {
+    path.extension().is_some_and(|e| e.eq_ignore_ascii_case("svg") || e.eq_ignore_ascii_case("svgz"))
+}
+
+/// The picture in the icon file `path`, at most `size` px.
 pub(crate) fn picture(path: &Path, size: u32) -> Option<Bgra> {
-    if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("svg")) {
+    if is_svg(path) {
+        if let Some(b) = SVG.get().and_then(|draw| draw(&read_capped(path, MAX_ICON)?, size)) {
+            return Some(b);
+        }
         // drawn by the system's thumbnailer for SVG, when it has one, as an SVG in a folder is
         let m = std::fs::metadata(path).ok()?;
         return (m.is_file() && m.len() <= MAX_ICON).then(|| crate::thumbnails::thumbnail(path, size))?;

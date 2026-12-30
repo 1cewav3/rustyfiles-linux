@@ -215,7 +215,7 @@ fn read(p: impl AsRef<Path>) -> String {
 }
 
 /// mountinfo escapes space, tab, newline and backslash as `\040` and so on.
-fn unescape(s: &str) -> String {
+pub(crate) fn unescape(s: &str) -> String {
     let b = s.as_bytes();
     let mut out = Vec::with_capacity(b.len());
     let mut i = 0;
