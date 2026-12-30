@@ -224,14 +224,7 @@ fn load_stats(list: &[AddonInfo], cx: &mut App) {
         }
         let got = cx
             .background_spawn(async move {
-                let mut all = kept;
-                let mut any = false;
-                for (id, source) in wanted {
-                    if let Ok(s) = addons::fetch_stats(&source) {
-                        all.insert(id, s);
-                        any = true;
-                    }
-                }
+                let (all, any) = addons::fetch_stats(&wanted, kept);
                 if any {
                     addons::keep_stats(&all);
                 }
