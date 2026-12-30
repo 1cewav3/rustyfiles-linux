@@ -7,7 +7,8 @@
 //!    that cache;
 //! 3. the picture a design program saves inside its file (`design`: CorelDRAW, Krita, Sketch...);
 //! 4. the system's thumbnailers (`<data dir>/thumbnailers/*.thumbnailer`: videos, PDF, office files, fonts, HEIF, whatever is
-//!    installed), also written back.
+//!    installed), also written back;
+//! 5. for a video no thumbnailer drew, `ffmpeg` when it is installed: many PCs have it and no video thumbnailer.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -287,6 +288,23 @@ fn fill_codes(word: &str, path: &str, uri: &str, out: &str, px: &str) -> String 
     filled + rest
 }
 
+/// The file a thumbnailer writes to. Its own for each call: the list and the preview may ask for one file at the same time.
+fn output_file() -> Option<PathBuf> {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    Some(private_dir()?.join(format!("{}-v{}.png", std::process::id(), NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed))))
+}
+
+/// Whether ffmpeg can be asked for a video's picture (looked up once, as the thumbnailers are: this is asked for every row).
+fn has_ffmpeg() -> bool {
+    static HAS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *HAS.get_or_init(crate::ffmpeg_video::available)
+}
+
+/// A video ffmpeg can be asked about. Reads the head of a `.ts` or `.mts` file, so only from a worker.
+fn is_video_file(path: &Path) -> bool {
+    ext_of(path).is_some_and(|e| crate::ffmpeg_video::is_video_ext(&e)) && (!crate::mpegts::has_shared_extension(path) || crate::mpegts::is_transport_stream_file(path))
+}
+
 fn run_thumbnailer(path: &Path, px: u32) -> Option<image::RgbaImage> {
     let t = thumbnailer_for(thumbnail_mime(path)?)?;
     let out = private_dir()?.join(format!("{}-{:x}.png", std::process::id(), {
@@ -393,10 +411,13 @@ fn thumbnail_in(root: &Path, path: &Path, size: u32) -> Option<Bgra> {
         open_oriented(path).ok().map(|i| fit(i, px))
     } else if let Some(img) = crate::design::preview(path) {
         Some(fit(img, px))
-    } else if has_system_thumbnailer(path) {
-        run_thumbnailer(path, px).map(|i| fit(i, px)).filter(|i| i.width() > 0)
     } else {
-        None
+        let mut img = if has_system_thumbnailer(path) { run_thumbnailer(path, px).map(|i| fit(i, px)).filter(|i| i.width() > 0) } else { None };
+        // (also when the thumbnailer drew nothing: one is often installed without the codecs ffmpeg has)
+        if img.is_none() && has_ffmpeg() && is_video_file(path) {
+            img = crate::ffmpeg_video::thumbnail(path, px, &output_file()?).map(|i| fit(i, px));
+        }
+        img
     }?;
     write_cached(root, path, size, &made);
     Some(to_bgra(&fit(made, size)))
@@ -407,9 +428,9 @@ pub fn has_provider(ext: &str) -> bool {
     let p = Path::new("x").with_extension(ext);
     // (asked on the interface thread, with no file behind the name: the file itself is read when its picture is made)
     if crate::mpegts::has_shared_extension(&p) {
-        return thumbnailer_for("video/mp2t").is_some();
+        return thumbnailer_for("video/mp2t").is_some() || has_ffmpeg();
     }
-    decodable(&p) || crate::design::is_design_ext(&ext.to_ascii_lowercase()) || has_system_thumbnailer(&p)
+    (has_ffmpeg() && crate::ffmpeg_video::is_video_ext(ext)) || decodable(&p) || crate::design::is_design_ext(&ext.to_ascii_lowercase()) || has_system_thumbnailer(&p)
 }
 
 #[cfg(test)]
@@ -460,6 +481,32 @@ mod tests {
         assert_eq!((t.width, t.height), (96, 48));
         let whole = crate::look::decode::decode_full(&p, 4096).unwrap();
         assert_eq!((whole.width, whole.height), (300, 150));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// Skipped on a PC without ffmpeg.
+    #[test]
+    fn a_video_has_a_thumbnail_and_it_is_made_once() {
+        if !has_ffmpeg() {
+            return;
+        }
+        let d = scratch("video");
+        let cache = d.join("cache");
+        let p = d.join("50%off clip.mp4");
+        let ok = Command::new("ffmpeg")
+            .args(["-v", "error", "-f", "lavfi", "-i", "testsrc=duration=2:size=320x240:rate=10", "-pix_fmt", "yuv420p", "-y"])
+            .arg(&p)
+            .status()
+            .is_ok_and(|s| s.success());
+        assert!(ok, "the sample video could not be made");
+        assert!(has_provider("mp4") && has_provider("OGV") && !has_provider("no-such-type"));
+        let t = thumbnail_in(&cache, &p, 96).unwrap();
+        assert_eq!((t.width, t.height), (96, 72));
+        assert_eq!(read_cached(&cache, &p, 96).unwrap().dimensions(), (128, 96));
+        // a source file named .ts is no video
+        let code = d.join("app.ts");
+        std::fs::write(&code, "export const a = 1;\n").unwrap();
+        assert!(!is_video_file(&code) && thumbnail_in(&cache, &code, 96).is_none());
         let _ = std::fs::remove_dir_all(&d);
     }
 

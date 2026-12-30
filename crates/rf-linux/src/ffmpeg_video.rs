@@ -14,6 +14,7 @@ use std::io::{BufRead, BufReader, Read};
 use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail, ensure};
 use rf_convert::{VideoJob, VideoOptions, VideoQuality, VideoTarget};
@@ -157,14 +158,18 @@ fn is_block_end(line: &str) -> bool {
 
 /// How long the video is, by `ffprobe`; `None` when it cannot tell.
 fn duration_of(source: &Path) -> Option<f64> {
-    let out = Command::new("ffprobe")
-        .args(["-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1"])
-        .arg(source)
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output()
-        .ok()?;
-    let secs: f64 = String::from_utf8_lossy(&out.stdout).trim().parse().ok()?;
+    let out = duration_command(source).stdin(Stdio::null()).stderr(Stdio::null()).output().ok()?;
+    parse_duration(&out.stdout)
+}
+
+fn duration_command(source: &Path) -> Command {
+    let mut cmd = Command::new("ffprobe");
+    cmd.args(["-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", "-i"]).arg(source);
+    cmd
+}
+
+fn parse_duration(said: &[u8]) -> Option<f64> {
+    let secs: f64 = String::from_utf8_lossy(said).trim().parse().ok()?;
     (secs.is_finite() && secs > 0.0).then_some(secs)
 }
 
@@ -247,6 +252,107 @@ fn run_once(job: &VideoJob, duration: Option<f64>, rep: &mut dyn Reporter) -> Re
         return Err(Stopped.into());
     }
     Ok(())
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// A video's thumbnail
+// ---------------------------------------------------------------------------------------------------------------------
+
+/// The files a thumbnail is asked of ffmpeg for, by extension (`.ts` and `.mts` only when they start like a transport stream, which
+/// the caller checks). A list of our own: a PC without shared-mime-info has ffmpeg just the same.
+const VIDEOS: &[&str] = &[
+    "mp4", "m4v", "mov", "qt", "mkv", "mk3d", "webm", "avi", "divx", "wmv", "asf", "flv", "f4v", "mpg", "mpeg", "mpe", "m2v", "vob", "ts", "mts", "m2ts", "m2t",
+    "3gp", "3gpp", "3g2", "ogv", "ogm", "mxf", "dv",
+];
+
+pub(crate) fn is_video_ext(ext: &str) -> bool {
+    VIDEOS.iter().any(|v| v.eq_ignore_ascii_case(ext))
+}
+
+/// How long all of a video's thumbnail may take (the same as an installed thumbnailer's): a broken file or a slow share must not
+/// hold a thumbnail worker for longer.
+const THUMB_LIMIT: Duration = Duration::from_secs(10);
+
+/// The seconds of the video its thumbnail is looked for at, best first. Many videos start with black or a logo, so a tenth in;
+/// further in when that one is black too; the very start last, which a video of unknown length or with a wrong one always has.
+fn thumb_times(duration: Option<f64>) -> Vec<f64> {
+    match duration {
+        Some(d) => vec![d * 0.1, d * 0.25, d * 0.5, 0.0],
+        None => vec![3.0, 0.0],
+    }
+}
+
+/// The command line of ffmpeg for one picture that fits in `px` by `px`.
+///
+/// `-copyts -noaccurate_seek` gives the picture the seek lands on (a key picture at or before the time) instead of decoding all
+/// that follow it up to the exact time: 0.1 s against 4 s for a 4K video with a key picture every 10 seconds. It also finds
+/// one near the very end. One thread is enough for one picture, and several thumbnails may be made at once.
+fn thumb_args(source: &Path, at: f64, px: u32, out: &Path) -> Vec<OsString> {
+    let at = format!("{at:.3}");
+    let filter = format!("{SQUARE},scale=w='min(iw,{px})':h='min(ih,{px})':force_original_aspect_ratio=decrease");
+    let mut a: Vec<OsString> = Vec::new();
+    // (only files: a playlist called .mp4 must not reach the network because its folder was looked at)
+    a.extend(["-nostdin", "-hide_banner", "-loglevel", "error", "-y", "-protocol_whitelist", "file,crypto,data"].map(OsString::from));
+    a.extend(["-threads", "1", "-copyts", "-noaccurate_seek", "-ss", &at, "-i"].map(OsString::from));
+    a.push(source.into());
+    a.extend(["-an", "-sn", "-dn", "-vf", &filter, "-frames:v", "1", "-update", "1", "-c:v", "png", "-f", "image2"].map(OsString::from));
+    a.push(out.into());
+    a
+}
+
+/// Runs a program that ends by itself and says little, killed at `until`. What it wrote to stdout, or `None` when it failed.
+fn run_until(cmd: &mut Command, until: Instant) -> Option<Vec<u8>> {
+    // SAFETY: only async-signal-safe calls (prctl) run between fork and exec.
+    unsafe {
+        cmd.pre_exec(|| {
+            libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL);
+            Ok(())
+        });
+    }
+    let mut child = cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if Instant::now() < until => std::thread::sleep(Duration::from_millis(10)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
+    };
+    let mut said = Vec::new();
+    child.stdout.take()?.take(4096).read_to_end(&mut said).ok()?;
+    status.success().then_some(said)
+}
+
+/// Whether nearly all of the picture is black.
+fn is_black(img: &image::RgbaImage) -> bool {
+    let lit = img.pixels().filter(|p| p.0[..3].iter().any(|&c| c > 40)).count();
+    lit * 50 < img.pixels().len()
+}
+
+/// One picture of the video, at most `px` on its longest side. `out` is a file name only we use, in a folder only we can write to;
+/// nothing is left there.
+pub(crate) fn thumbnail(source: &Path, px: u32, out: &Path) -> Option<image::RgbaImage> {
+    // (a pipe with a video's name would be waited on for the whole limit)
+    if !source.is_file() {
+        return None;
+    }
+    let until = Instant::now() + THUMB_LIMIT;
+    let duration = run_until(duration_command(source).args(["-protocol_whitelist", "file,crypto,data"]), until).and_then(|said| parse_duration(&said));
+    let mut black = None;
+    for at in thumb_times(duration) {
+        let made = run_until(Command::new("ffmpeg").args(thumb_args(source, at, px, out)), until).and_then(|_| image::open(out).ok());
+        let _ = std::fs::remove_file(out);
+        match made.map(|i| i.into_rgba8()) {
+            Some(img) if !is_black(&img) => return Some(img),
+            Some(img) => black = black.or(Some(img)),
+            None => {}
+        }
+    }
+    // (a video that is black all along looks like that)
+    black
 }
 
 #[cfg(test)]
@@ -503,5 +609,81 @@ mod tests {
         let (r, _, _) = convert(&s.0, &bad, VideoTarget::Mp4H264, VideoOptions::default());
         let why = format!("{:#}", r.unwrap_err());
         assert!(!why.is_empty() && !why.contains("Stopped"), "{why}");
+    }
+
+    // ---- thumbnails ----
+
+    fn make(dest: &Path, args: &[&str]) {
+        assert!(Command::new("ffmpeg").args(["-v", "error"]).args(args).arg("-y").arg(dest).status().is_ok_and(|s| s.success()), "{args:?}");
+    }
+
+    #[test]
+    fn a_thumbnail_is_looked_for_inside_the_video() {
+        assert_eq!(thumb_times(Some(100.0)), [10.0, 25.0, 50.0, 0.0]);
+        assert!(thumb_times(Some(0.04)).iter().all(|t| *t < 0.04), "never past the end of a very short one");
+        assert_eq!(thumb_times(None).last(), Some(&0.0), "an unknown length ends at the start");
+        let args = text(&thumb_args(Path::new("/v/a b.mp4"), 2.0, 256, Path::new("/t/1.png")));
+        assert!(has(&args, ["-ss", "2.000"]) && has(&args, ["-i", "/v/a b.mp4"]) && has(&args, ["-protocol_whitelist", "file,crypto,data"]));
+        assert_eq!(parse_duration(b"20.5\n"), Some(20.5));
+        assert_eq!(parse_duration(b"N/A\n"), None);
+        assert!(is_video_ext("MKV") && is_video_ext("webm") && !is_video_ext("mp3") && !is_video_ext("txt"));
+    }
+
+    #[test]
+    fn a_program_that_hangs_is_ended_at_the_limit() {
+        let began = Instant::now();
+        assert!(run_until(Command::new("sleep").arg("20"), began + Duration::from_millis(100)).is_none());
+        assert!(began.elapsed() < Duration::from_secs(5));
+        assert_eq!(run_until(Command::new("echo").arg("hi"), Instant::now() + Duration::from_secs(5)).as_deref(), Some(&b"hi\n"[..]));
+        assert!(run_until(&mut Command::new("false"), Instant::now() + Duration::from_secs(5)).is_none());
+    }
+
+    #[test]
+    fn every_kind_of_video_gets_a_thumbnail_that_fits() {
+        if !tools() {
+            return;
+        }
+        let s = Scratch::new("thumbs");
+        let out = s.0.join("out.png");
+        let src = ["-f", "lavfi", "-i", "testsrc=size=320x240:rate=10:duration=2"];
+        for (name, codec) in [("a.mp4", "libx264"), ("b.mkv", "libx264"), ("c.ts", "libx264"), ("d.avi", "mpeg4"), ("e.mpg", "mpeg2video"), ("f.mov", "mjpeg"), ("g.flv", "flv")] {
+            let file = s.0.join(name);
+            let rate = if codec == "mpeg2video" { "25" } else { "10" };
+            make(&file, &[&src[..], &["-r", rate, "-c:v", codec, "-pix_fmt", if codec == "mjpeg" { "yuvj420p" } else { "yuv420p" }]].concat());
+            let img = thumbnail(&file, 128, &out).unwrap_or_else(|| panic!("{name} has no thumbnail"));
+            assert_eq!(img.dimensions(), (128, 96), "{name}");
+            assert!(!is_black(&img), "{name}");
+            assert!(!out.exists(), "nothing is left behind");
+        }
+        // smaller than asked: left at its size
+        assert_eq!(thumbnail(&s.0.join("a.mp4"), 1024, &out).unwrap().dimensions(), (320, 240));
+        // one single picture, and a widescreen DVD in the shape it is shown in
+        make(&s.0.join("one.mp4"), &[&src[..], &["-frames:v", "1", "-c:v", "libx264", "-pix_fmt", "yuv420p"]].concat());
+        assert!(thumbnail(&s.0.join("one.mp4"), 128, &out).is_some());
+        make(&s.0.join("dvd.mpg"), &["-f", "lavfi", "-i", "testsrc=size=720x576:rate=25:duration=1", "-vf", "setsar=64/45", "-c:v", "mpeg2video"]);
+        assert_eq!(thumbnail(&s.0.join("dvd.mpg"), 256, &out).unwrap().dimensions(), (256, 144));
+    }
+
+    #[test]
+    fn a_black_start_is_passed_over_and_a_broken_file_has_no_thumbnail() {
+        if !tools() {
+            return;
+        }
+        let s = Scratch::new("thumbblack");
+        let out = s.0.join("out.png");
+        // black for the first 3 of 10 seconds, so a tenth and a quarter in are black, and half is not
+        let film = s.0.join("film.mkv");
+        make(&film, &["-f", "lavfi", "-i", "color=black:size=320x240:rate=10:duration=3", "-f", "lavfi", "-i", "testsrc=size=320x240:rate=10:duration=7", "-filter_complex", "[0][1]concat", "-g", "10", "-c:v", "libx264", "-pix_fmt", "yuv420p"]);
+        assert!(!is_black(&thumbnail(&film, 128, &out).unwrap()));
+        let night = s.0.join("night.mkv");
+        make(&night, &["-f", "lavfi", "-i", "color=black:size=320x240:rate=10:duration=2", "-c:v", "libx264", "-pix_fmt", "yuv420p"]);
+        assert!(is_black(&thumbnail(&night, 128, &out).unwrap()), "black all along is shown black");
+        let bad = s.0.join("bad.mp4");
+        std::fs::write(&bad, b"this is not a video").unwrap();
+        assert!(thumbnail(&bad, 128, &out).is_none());
+        std::fs::write(&bad, b"").unwrap();
+        assert!(thumbnail(&bad, 128, &out).is_none());
+        assert!(thumbnail(&s.0, 128, &out).is_none(), "a folder is no video");
+        assert!(!out.exists());
     }
 }
