@@ -1261,6 +1261,37 @@
         "https://raw.githubusercontent.com/zaremohammadtaha-hub/rustytouchpad/v0.5.0/assets/launcher-appearance.png",
         "https://raw.githubusercontent.com/zaremohammadtaha-hub/rustytouchpad/v0.5.0/assets/hud-volume.png"
       ]
+    },
+    {
+      "id": "rustyfences",
+      "name": "RustyFences",
+      "version": "0.1.0",
+      "by": "community",
+      "author": "MakotoPD",
+      "license": "AGPL-3.0-only",
+      "experimental": true,
+      "source": "https://github.com/MakotoPD/RustyFences",
+      "files": {
+        "x64": {
+          "url": "https://github.com/MakotoPD/RustyFences/releases/download/v0.1.0/rustyfences-0.1.0-x64.zip",
+          "sha256": "dd0b99fc179b220dce83d852ef09b23b76e2c81cd02d6b73e164ddea851e0015",
+          "size": 6513759
+        },
+        "arm64": {
+          "url": "https://github.com/MakotoPD/RustyFences/releases/download/v0.1.0/rustyfences-0.1.0-arm64.zip",
+          "sha256": "431ce99e01bc18653c6d4c1a1297cebfb46b2c31a8763683d664661a525c8965",
+          "size": 6154093
+        }
+      },
+      "uninstall": "--uninstall",
+      "icon": "https://github.com/MakotoPD/RustyFences/releases/download/v0.1.0/rustyfences.png",
+      "screenshots": [
+        "https://raw.githubusercontent.com/MakotoPD/RustyFences/8fd1df4bd74b645166a5d439eaf665cef587fb26/assets/showcase/liquid-glass-dark.png",
+        "https://raw.githubusercontent.com/MakotoPD/RustyFences/8fd1df4bd74b645166a5d439eaf665cef587fb26/assets/showcase/liquid-glass-light.png"
+      ],
+      "summary": "Organize your Windows desktop with tabbed fences and live folder views.",
+      "description": "Group file references, browse folders and search loaded items. RustyFences can hide grouped files on your personal desktop using the Windows Hidden attribute. Folder portals can change files when file operations are enabled. Settings and layouts stay on your computer. RustyFiles handles catalog updates. RustyFences sends no telemetry. Opening a network folder or running a user-selected script can access the network.",
+      "usage": "Use the tray icon to create a fence, open Settings or enable Windows startup. Drop files onto a group to add references. Desktop settings control whether grouping hides desktop files. Removing the add-on clears its startup shortcut and restores the file visibility it changed. Your saved layouts stay in your profile."
     }
   ]
 }
