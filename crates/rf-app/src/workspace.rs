@@ -9268,6 +9268,8 @@ impl Workspace {
             const PIN: u32 = 3;
             const DISK_USAGE: u32 = 4;
             let row = |id: u32, label: &str| rf_win::ctxmenu::ExtraItem { id, label: label.to_string(), enabled: true };
+            let mp = &cx.global::<crate::settings::Settings>().menu;
+            let hidden = crate::ctx_menu::native_hidden_filter(mp, std::slice::from_ref(&path), path.parent().unwrap_or(&path));
             let mut extra = if crate::ctx_menu::can_open_terminal(&path) {
                 let (open, admin) = crate::ctx_menu::terminal_labels();
                 vec![row(TERMINAL, open), row(TERMINAL_ADMIN, admin)]
@@ -9309,7 +9311,7 @@ impl Workspace {
                 if let Some(item) = usage.filter(|_| !rf_win::localized::is_network(&p2)) {
                     extra.push(item);
                 }
-                match rf_win::ctxmenu::show_for_one(owner, &p2, pos, true, &extra) {
+                match rf_win::ctxmenu::show_for_one(owner, &p2, pos, true, &extra, hidden.as_deref()) {
                     Ok(rf_win::ctxmenu::MenuOutcome::Custom(TERMINAL)) => crate::ctx_menu::open_terminal(p2.clone()),
                     Ok(rf_win::ctxmenu::MenuOutcome::Custom(TERMINAL_ADMIN)) => crate::ctx_menu::open_terminal_admin(p2.clone()),
                     Ok(rf_win::ctxmenu::MenuOutcome::Custom(id)) => {
