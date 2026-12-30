@@ -123,6 +123,26 @@ fn vol_hud_look(level: Option<rf_win::appvolume::Level>) -> (L, String, f32) {
     }
 }
 
+/// The level over an app's picture, `w` px wide: the symbol, the number and a thin bar, light on a dark plate in either theme.
+fn level_square((glyph, text, fill): (L, String, f32), w: f32) -> Div {
+    let (plate, ink, track) = (gpui::hsla(0., 0., 0., 0.82), gpui::hsla(0., 0., 1., 1.), gpui::hsla(0., 0., 1., 0.28));
+    let bar = w * 0.56;
+    div()
+        .absolute()
+        .left_0()
+        .top_0()
+        .size(px(w))
+        .rounded(px(w * 0.24))
+        .bg(plate)
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .child(Icon::new(glyph).size(px(w * 0.34)).text_color(ink))
+        .child(div().text_size(px(w * 0.25)).line_height(px(w * 0.30)).font_weight(gpui::FontWeight::SEMIBOLD).text_color(ink).child(text))
+        .child(div().mt(px(w * 0.03)).w(px(bar)).h(px(w * 0.05)).rounded_full().bg(track).child(div().h_full().w(px(bar * fill)).rounded_full().bg(ink)))
+}
+
 /// What the wheel over a dock app's icon turns (issue 3604).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum WheelTarget {
@@ -1296,6 +1316,13 @@ impl MiddleIsland {
             return;
         }
         let Some(DockItem::App(a)) = self.items.get(ix) else { return };
+        let a = a.clone();
+        self.app_scrolled(&a, ev, cx);
+    }
+
+    /// The wheel over an app's icon, here or on the left island: its launchers are drawn from this island's list, and a level turned
+    /// over one is kept here too ([`MiddleIsland::level_of`]).
+    pub(super) fn app_scrolled(&mut self, a: &DockApp, ev: &ScrollEvent, cx: &mut Context<Self>) {
         let target = wheel_target(cx.try_global::<Settings>(), a.running());
         if target == WheelTarget::None {
             return;
@@ -1324,7 +1351,7 @@ impl MiddleIsland {
             }
             return;
         }
-        let (key, mine) = (key, a.windows.clone());
+        let mine = a.windows.clone();
         // every window that has an icon on a dock (all monitors'): a sound belongs to the NEAREST process with a window
         let mut all: Vec<isize> = self.last_groups.iter().flat_map(|(_, tasks)| tasks.iter().map(|t| t.hwnd)).collect();
         all.extend(self.items.iter().filter_map(|i| if let DockItem::App(a) = i { Some(a.windows.iter().copied()) } else { None }).flatten());
@@ -1341,17 +1368,30 @@ impl MiddleIsland {
         self.vol_serial += 1;
         let serial = self.vol_serial;
         self.vol_hud = Some(VolHud { key, level, serial });
-        cx.notify();
+        self.level_changed(cx);
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(VOL_HUD_FOR).await;
             let _ = this.update(cx, |me, cx| {
                 if me.vol_hud.as_ref().is_some_and(|h| h.serial == serial) {
                     me.vol_hud = None;
-                    cx.notify();
+                    me.level_changed(cx);
                 }
             });
         })
         .detach();
+    }
+
+    /// The level shown on an icon changed: this island is drawn again, and the left one, whose launchers show theirs as well.
+    fn level_changed(&self, cx: &mut Context<Self>) {
+        cx.notify();
+        if let Some(left) = host::left_island_on(self.mon, cx) {
+            App::notify(cx, left.entity_id());
+        }
+    }
+
+    /// The square with the level the wheel just turned `key`'s app to, `w` px wide; `None` when no level of it is shown.
+    pub(super) fn level_of(&self, key: &str, w: f32) -> Option<Div> {
+        self.vol_hud.as_ref().filter(|h| h.key == key).map(|h| level_square(vol_hud_look(h.level), w))
     }
 
     /// The pointer came onto item `ix` (`on`) or left it: a running app's icon is what a preview belongs to.
@@ -2727,27 +2767,7 @@ impl Render for MiddleIsland {
                         .child(picture)
                         // The sound level over the picture, inside the icon's own box (the window's shape is cut around the icons: nothing
                         // may be drawn outside them): the symbol, the number and a thin bar, light on a dark plate in either theme.
-                        .when_some(hud, |d, (glyph, text, fill)| {
-                            let (plate, ink, track) = (gpui::hsla(0., 0., 0., 0.82), gpui::hsla(0., 0., 1., 1.), gpui::hsla(0., 0., 1., 0.28));
-                            let bar = w * 0.56;
-                            d.child(
-                                div()
-                                    .absolute()
-                                    .left(u(0.0))
-                                    .top(u(0.0))
-                                    .w(u(w))
-                                    .h(u(w))
-                                    .rounded(u(w * 0.24))
-                                    .bg(plate)
-                                    .flex()
-                                    .flex_col()
-                                    .items_center()
-                                    .justify_center()
-                                    .child(Icon::new(glyph).size(u(w * 0.34)).text_color(ink))
-                                    .child(div().text_size(u(w * 0.25)).line_height(u(w * 0.30)).font_weight(gpui::FontWeight::SEMIBOLD).text_color(ink).child(text))
-                                    .child(div().mt(u(w * 0.03)).w(u(bar)).h(u(w * 0.05)).rounded_full().bg(track).child(div().h_full().w(u(bar * fill)).rounded_full().bg(ink))),
-                            )
-                        })
+                        .when_some(hud, |d, look| d.child(level_square(look, w * k)))
                         // the app's name under it, at the icon's resting size (the name does not grow with the icon)
                         .when(labels && !held, |d| {
                             // (as wide as an icon and a little of the gap: two names never touch)
