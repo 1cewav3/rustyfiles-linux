@@ -100,6 +100,7 @@
 > مال من نیستند، و فایلی که rustyfiles.org برای دانلود می‌گذاشت فایل ما نبود. هیچ‌کس از طرف rustyfiles از شما نمی‌خواهد برای نصب یا
 > تعمیر آن دستوری را در PowerShell یا پنجره‌ی Run بچسبانید: هر نظر یا پیامی که چنین بخواهد بدافزار است. GitHub کنار هر فایل
 > مقدار SHA-256 آن را نشان می‌دهد و یادداشت‌های هر نسخه با نتیجه‌ی اسکن VirusTotal تمام می‌شود.
+> rustyfiles هیچ گروه یا کانالی در Telegram ندارد: گروهی که آنجا نسخه‌ی «بتا» پیشنهاد می‌دهد از ما نیست. بیرون از GitHub ما را در [Discord](https://discord.gg/rustyfiles), [X](https://x.com/rustyfilesapp), [Reddit](https://www.reddit.com/r/rustyfilesapp/) و [YouTube](https://www.youtube.com/@rustyfilesapp) پیدا می‌کنید.
 >
 > </div>
 

@@ -92,6 +92,7 @@
 > ليست لي، والملف الذي كان يعرضه rustyfiles.org لم يكن ملفنا. لن يطلب منك أحد من rustyfiles أن تلصق أمرًا في
 > PowerShell أو في مربع التشغيل (Run) لتثبيته أو إصلاحه: أي تعليق أو رسالة تطلب ذلك هو برمجية خبيثة. يعرض GitHub قيمة SHA-256
 > لكل ملف إصدار بجانبه، وتنتهي ملاحظات كل إصدار بنتائج فحصه على VirusTotal.
+> لا توجد لـ rustyfiles أي مجموعة أو قناة على Telegram: وأي مجموعة تعرض هناك نسخة "beta" ليست لنا. خارج GitHub تجدوننا على [Discord](https://discord.gg/rustyfiles), [X](https://x.com/rustyfilesapp), [Reddit](https://www.reddit.com/r/rustyfilesapp/) و[YouTube](https://www.youtube.com/@rustyfilesapp).
 
 <p align="center">
   <a href="https://trendshift.io/repositories/346358?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-346358"><img alt="rustyfiles على Trendshift: مستودع اليوم" src="https://trendshift.io/api/badge/trendshift/repositories/346358/daily" width="250" height="55"></a>
