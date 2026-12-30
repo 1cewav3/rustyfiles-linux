@@ -237,6 +237,11 @@ pub fn number_same_names(names: &[String], is_dir: impl Fn(usize) -> bool, numbe
         // A taken number advances the counter, but the same item still needs a name.
         let (stem, ext) = split_ext(&names[0], is_dir(out.len()));
         let tail = format!("{}{ext}", number(n));
+        // The number and extension alone can pass the limit, as in free_name; no stem
+        // shortening can save that, so there is no numbered name to give.
+        if tail.encode_utf16().count() > 255 {
+            return None;
+        }
         // A long name is shortened so that the number fits, as in free_name: a name at the
         // 255-unit limit otherwise gained a number it could not keep and the rename was refused.
         let mut room = 255usize.saturating_sub(tail.encode_utf16().count());
@@ -643,6 +648,9 @@ mod tests {
             assert!(numbered.iter().all(|n| super::validate(n).is_ok()), "{numbered:?}");
             assert!(numbered[0].contains(" (1)") && numbered[1].contains(" (2)"), "{numbered:?}");
         }
+        // an extension that leaves no room for the number has no numbered name
+        let long_ext = format!("a.{}", "b".repeat(252));
+        assert_eq!(super::number_same_names(&vec![long_ext; 2], |_| false, explorer, |_| false), None);
     }
 
     /// Issue 370's own examples, and the rest of the characters.
