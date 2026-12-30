@@ -1654,6 +1654,63 @@ fn search_background(backdrop: BackdropPref, glassy: bool, opaque: bool) -> Wind
     }
 }
 
+/// The screen the search opens on, as [left, top, width, height]: the one of the window in use, else the first.
+#[cfg(target_os = "linux")]
+fn linux_work_area(cx: &mut App) -> Option<[f32; 4]> {
+    let of_window = cx.active_window().and_then(|w| w.update(cx, |_, window, cx| window.display(cx)).ok().flatten());
+    let display = of_window.or_else(|| cx.primary_display()).or_else(|| cx.displays().into_iter().next())?;
+    let b = display.visible_bounds();
+    let (w, h) = (f32::from(b.size.width), f32::from(b.size.height));
+    (w > 0. && h > 0.).then(|| [f32::from(b.origin.x), f32::from(b.origin.y), w, h])
+}
+
+/// How the search's window is opened on a Wayland compositor that has the layer shell (wlroots compositors, niri, Hyprland, KDE):
+/// as a surface over the windows, `top` below the screen's upper edge and centered, with the keyboard, as launchers are there.
+///
+/// WHY: a Wayland program cannot place its own windows, so the search opened wherever the compositor put a new window: tiled
+/// beside the others as a column of its own on niri, Hyprland and sway (issue 5125). None on X11, where the window is placed as
+/// on Windows, and on a compositor without the layer shell (GNOME), where the window stays an ordinary one.
+#[cfg(target_os = "linux")]
+fn linux_overlay(top: f32, cx: &mut App) -> Option<WindowKind> {
+    use gpui::layer_shell::{Anchor, KeyboardInteractivity, Layer, LayerShellOptions};
+    let options = |namespace: &str, keyboard| LayerShellOptions {
+        namespace: namespace.to_string(),
+        layer: Layer::Overlay,
+        anchor: Anchor::TOP,
+        margin: Some((px(top.max(0.)), px(0.), px(0.), px(0.))),
+        keyboard_interactivity: keyboard,
+        ..Default::default()
+    };
+    // Whether the compositor has the layer shell is known only by asking for a surface: one that is never shown, once.
+    static HAS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let has = *HAS.get_or_init(|| {
+        if cx.compositor_name() != "Wayland" {
+            return false;
+        }
+        let probe = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(Bounds::new(point(px(0.), px(0.)), size(px(1.), px(1.))))),
+            titlebar: None,
+            focus: false,
+            show: false,
+            kind: WindowKind::LayerShell(options("rustyfiles-probe", KeyboardInteractivity::None)),
+            ..Default::default()
+        };
+        match cx.open_window_sync(probe, |_, cx| cx.new(|_| Empty)) {
+            Ok(w) => {
+                let _ = w.update(cx, |_, window, _| window.remove_window());
+                true
+            }
+            Err(e) => {
+                log::info!("quick search: no layer shell here, the window is an ordinary one: {e}");
+                false
+            }
+        }
+    });
+    // (the keyboard is the search's alone while it is open: a surface that only may be focused is not given the keyboard when it
+    // opens by every compositor, and a search nobody can type into is no use)
+    has.then(|| WindowKind::LayerShell(options("rustyfiles-quick-search", KeyboardInteractivity::Exclusive)))
+}
+
 fn blocked_by_fullscreen(allow_over_fullscreen: bool, foreground_is_fullscreen: bool) -> bool {
     !allow_over_fullscreen && foreground_is_fullscreen
 }
@@ -1689,6 +1746,10 @@ pub fn toggle(cx: &mut App) {
     };
     // centered on the screen under the pointer, in its upper part (where the eyes are)
     let work = rf_win::look::win::work_area_at_cursor();
+    // (Linux: a program is not told where the pointer is outside its windows, and the platform layer answers with a screen of
+    // 1920 × 1080 whatever the screen is: on a smaller one the list grew taller than the screen)
+    #[cfg(target_os = "linux")]
+    let work = linux_work_area(cx).unwrap_or(work);
     let bar = cx.try_global::<Settings>().is_some_and(|s| s.quick_search_bar);
     let (origin, max_h) = if bar {
         let moved = cx.global::<Settings>().quick_search_bar_moved.unwrap_or_default();
@@ -1724,13 +1785,17 @@ pub fn toggle(cx: &mut App) {
     let opaque = (black || theme::cleartype_solid()) && !bar;
     // (the glass needs a window on the screen to start behind, and the bar is transparent until its card is drawn)
     let drawn_first = cfg!(windows) && !bar && !glassy && !test;
+    #[cfg(target_os = "linux")]
+    let overlay = if test { None } else { linux_overlay(f32::from(origin.y) - work[1], cx) };
+    #[cfg(not(target_os = "linux"))]
+    let overlay: Option<WindowKind> = None;
     let opts = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::new(origin, first))),
         display_id,
         titlebar: None,
         focus: !test,
         show: !drawn_first,
-        kind: WindowKind::PopUp,
+        kind: overlay.unwrap_or(WindowKind::PopUp),
         is_movable: bar,
         is_resizable: false,
         is_minimizable: false,
