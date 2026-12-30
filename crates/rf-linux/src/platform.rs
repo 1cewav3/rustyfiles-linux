@@ -2251,7 +2251,8 @@ pub mod fileops {
                     return Err(e.into());
                 }
             }
-            Err(e) => return Err(e.into()),
+            // (the user may not write there: asked, and done as administrator)
+            Err(e) => crate::elevate::rename(path, &to, e)?,
         }
         Ok(true)
     }
@@ -2301,7 +2302,7 @@ pub mod fileops {
     }
     pub fn new_folder(dir: &Path, name: &str) -> anyhow::Result<PathBuf> {
         let p = unique_name(dir, name, "");
-        std::fs::create_dir(&p)?;
+        std::fs::create_dir(&p).or_else(|e| crate::elevate::make(&p, true, e))?;
         Ok(p)
     }
     pub fn new_folder_in_shell(_parsing: &str, _name: &str) -> anyhow::Result<bool> {
@@ -2309,7 +2310,7 @@ pub mod fileops {
     }
     pub fn new_file(dir: &Path, name: &str) -> anyhow::Result<PathBuf> {
         let p = dir.join(name);
-        std::fs::File::create_new(&p)?;
+        std::fs::File::create_new(&p).map(drop).or_else(|e| crate::elevate::make(&p, false, e))?;
         Ok(p)
     }
     pub fn new_text_file(dir: &Path, name: &str) -> anyhow::Result<PathBuf> {
@@ -2318,7 +2319,7 @@ pub mod fileops {
         let (stem, ext) = name.split_at(name.rfind('.').filter(|&i| i > 0).unwrap_or(name.len()));
         let p = unique_name(dir, stem, ext);
         // (never an existing file, whatever took the name meanwhile)
-        std::fs::File::create_new(&p)?;
+        std::fs::File::create_new(&p).map(drop).or_else(|e| crate::elevate::make(&p, false, e))?;
         Ok(p)
     }
 

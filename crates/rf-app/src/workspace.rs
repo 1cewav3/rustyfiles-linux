@@ -9703,6 +9703,8 @@ impl Workspace {
                         let renamed = matches!(done, Ok(true));
                         if let Err(e) = done {
                             log::warn!("rename: {e:#}");
+                            #[cfg(target_os = "linux")]
+                            crate::admin_helper::tell_not_possible(&e, handle, cx);
                         }
                         let _ = cx.update(|cx| {
                             if renamed {
