@@ -449,12 +449,27 @@ pub mod dialog_reg {
 pub mod dnd {
     use std::path::{Path, PathBuf};
     use crate::fileops::Transfer;
+    /// What a drag without Ctrl or Shift does (Settings › Files and folders, issue 466), as rf-win's dnd.rs keeps it. 0: a move
+    /// on the same file system, else a copy; 1: always a move; 2: always a copy. Ctrl and Shift still decide.
+    static PLAIN_DRAG: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
     pub fn default_transfer(sources: &[PathBuf], dest_dir: &Path, ctrl: bool, shift: bool) -> Transfer {
+        transfer_with(sources, dest_dir, ctrl, shift, PLAIN_DRAG.load(std::sync::atomic::Ordering::Relaxed))
+    }
+
+    /// [`default_transfer`] with the plain-drag setting given.
+    fn transfer_with(sources: &[PathBuf], dest_dir: &Path, ctrl: bool, shift: bool, plain: u8) -> Transfer {
         if ctrl && !shift {
             return Transfer::Copy;
         }
         if shift && !ctrl {
             return Transfer::Move;
+        }
+        // (the setting was kept nowhere on Linux: "Always copy" still moved a file dropped into a folder of the same disk)
+        match plain {
+            1 => return Transfer::Move,
+            2 => return Transfer::Copy,
+            _ => {}
         }
         use std::os::unix::fs::MetadataExt;
         let same_dev = sources.first().and_then(|s| std::fs::metadata(s).ok()).zip(std::fs::metadata(dest_dir).ok())
@@ -494,8 +509,30 @@ pub mod dnd {
         }
         kind == Transfer::Move && sources.iter().all(|s| s.parent() == Some(dest))
     }
-    pub fn set_plain_drag(_mode: u8) {}
+    pub fn set_plain_drag(mode: u8) {
+        PLAIN_DRAG.store(mode.min(2), std::sync::atomic::Ordering::Relaxed);
+    }
     pub fn sweep_drag_images() {}
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn a_plain_drag_does_what_settings_say_and_the_keys_still_decide() {
+            let dir = std::env::temp_dir().join(format!("rf-plain-drag-{}", std::process::id()));
+            std::fs::create_dir_all(dir.join("to")).unwrap();
+            std::fs::write(dir.join("a.txt"), b"x").unwrap();
+            let (from, to) = ([dir.join("a.txt")], dir.join("to"));
+            // as Windows does: a move inside one file system
+            assert_eq!(transfer_with(&from, &to, false, false, 0), Transfer::Move);
+            assert_eq!(transfer_with(&from, &to, false, false, 1), Transfer::Move);
+            assert_eq!(transfer_with(&from, &to, false, false, 2), Transfer::Copy, "Always copy");
+            // Ctrl copies and Shift moves whatever the setting is
+            assert_eq!(transfer_with(&from, &to, true, false, 1), Transfer::Copy);
+            assert_eq!(transfer_with(&from, &to, false, true, 2), Transfer::Move);
+            std::fs::remove_dir_all(&dir).unwrap();
+        }
+    }
 }
 
 pub mod dock {
