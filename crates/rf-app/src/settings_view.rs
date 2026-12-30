@@ -6048,8 +6048,8 @@ fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
     v.push((ag(AppearanceGroup::Preview), card(
         p,
         L::Images,
-        t!("Sonraki JPEG fotoğrafı önceden yükle"),
-        Some(t!("Önizleme panelinde fotoğraflara göz atarken ilerlediğiniz yöndeki komşu JPEG'i önceden hazırlar")),
+        t!("Sonraki JPEG veya PNG resmini önceden yükle"),
+        Some(t!("Önizleme panelinde fotoğraflara göz atarken ilerlediğiniz yöndeki komşu JPEG'i veya PNG'yi önceden hazırlar")),
         sw("preview-prefetch-jpeg", p, s.preview_prefetch_jpeg, |s, v| s.preview_prefetch_jpeg = v),
     )));
     v.push((ag(AppearanceGroup::Preview), card(
