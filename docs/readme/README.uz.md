@@ -508,6 +508,7 @@ rustyfiles hali yangi dastur, muallifi uni har kuni Explorer oʻrnida ishlatadi.
 ## Kataloglarda
 
 - [AlternativeTo](https://alternativeto.net/software/rustyfiles/about/), File Explorerga muqobil sifatida
+- [TechSpot Downloads](https://www.techspot.com/downloads/7958-rustyfiles.html)
 - [Awesome GPUI](https://github.com/zed-industries/awesome-gpui#productivity), Productivity boʻlimida
 - [Awesome Rust](https://github.com/rust-unofficial/awesome-rust#file-manager), File manager boʻlimida
 - [Scoop](https://scoop.sh), oʻz bucketidan ([Oʻrnatish](#install) boʻlimiga qarang)

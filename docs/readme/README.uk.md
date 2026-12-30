@@ -687,6 +687,7 @@ rustyfiles молодий, і його автор щодня користуєт�
 ## Де згадано
 
 - [AlternativeTo](https://alternativeto.net/software/rustyfiles/about/), як альтернатива Провіднику
+- [TechSpot Downloads](https://www.techspot.com/downloads/7958-rustyfiles.html)
 - [Awesome GPUI](https://github.com/zed-industries/awesome-gpui#productivity), у розділі Productivity
 - [Awesome Rust](https://github.com/rust-unofficial/awesome-rust#file-manager), у розділі File manager
 - [Scoop](https://scoop.sh), із власного бакета (див. [Встановлення](#install))

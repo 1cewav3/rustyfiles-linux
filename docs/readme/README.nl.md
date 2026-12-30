@@ -685,6 +685,7 @@ bèta op dezelfde kern, en op main groeit een Linux-port. Bugmeldingen en pull r
 ## Vermeld op
 
 - [AlternativeTo](https://alternativeto.net/software/rustyfiles/about/), als alternatief voor Verkenner
+- [TechSpot Downloads](https://www.techspot.com/downloads/7958-rustyfiles.html)
 - [Awesome GPUI](https://github.com/zed-industries/awesome-gpui#productivity), in het onderdeel Productivity
 - [Awesome Rust](https://github.com/rust-unofficial/awesome-rust#file-manager), in het onderdeel File manager
 - [Scoop](https://scoop.sh), vanuit de eigen bucket (zie [Installeren](#install))

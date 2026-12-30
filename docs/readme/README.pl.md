@@ -684,6 +684,7 @@ beta na tym samym rdzeniu, a port na Linuksa rozwija się w gałęzi main. Zgło
 ## Gdzie jest na listach
 
 - [AlternativeTo](https://alternativeto.net/software/rustyfiles/about/), jako alternatywa dla Eksploratora plików
+- [TechSpot Downloads](https://www.techspot.com/downloads/7958-rustyfiles.html)
 - [Awesome GPUI](https://github.com/zed-industries/awesome-gpui#productivity), w sekcji Productivity
 - [Awesome Rust](https://github.com/rust-unofficial/awesome-rust#file-manager), w sekcji File manager
 - [Scoop](https://scoop.sh), z własnego bucketa (zobacz [Instalacja](#instalacja))

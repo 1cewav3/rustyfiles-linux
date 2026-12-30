@@ -694,6 +694,7 @@ rustyfiles جوان است و سازنده‌اش هر روز به جای Explor
 ## فهرست‌شده در
 
 - [AlternativeTo](https://alternativeto.net/software/rustyfiles/about/)، به‌عنوان جایگزین File Explorer
+- [TechSpot Downloads](https://www.techspot.com/downloads/7958-rustyfiles.html)
 - [Awesome GPUI](https://github.com/zed-industries/awesome-gpui#productivity)، در بخش Productivity
 - [Awesome Rust](https://github.com/rust-unofficial/awesome-rust#file-manager)، در بخش File manager
 - [Scoop](https://scoop.sh)، از مخزن خودش (بخش [نصب](#نصب) را ببینید)

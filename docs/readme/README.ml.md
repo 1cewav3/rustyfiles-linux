@@ -574,6 +574,7 @@ rustyfiles പുതിയതാണ്, ഇതിന്റെ രചയിതാ
 ## ലിസ്റ്റ് ചെയ്തിരിക്കുന്ന ഇടങ്ങൾ
 
 - [AlternativeTo](https://alternativeto.net/software/rustyfiles/about/), ഫയൽ എക്സ്പ്ലോററിന് പകരമുള്ള ഒരു ആപ്പായി
+- [TechSpot Downloads](https://www.techspot.com/downloads/7958-rustyfiles.html)
 - [Awesome GPUI](https://github.com/zed-industries/awesome-gpui#productivity), Productivity വിഭാഗത്തിൽ
 - [Awesome Rust](https://github.com/rust-unofficial/awesome-rust#file-manager), ഫയൽ മാനേജർ വിഭാഗത്തിൽ
 - [Scoop](https://scoop.sh), സ്വന്തം ബക്കറ്റിൽ നിന്ന് ([ഇൻസ്റ്റാളേഷൻ](#ഇൻസ്റ്റാളേഷൻ) കാണുക)
