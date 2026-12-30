@@ -3424,6 +3424,16 @@ mod pane_card_tests {
     }
 }
 
+#[cfg(all(test, windows))]
+mod editor_start_tests {
+    /// Issue 8031: only a batch starter's console is hidden.
+    #[test]
+    fn a_batch_starter_is_told_from_a_program() {
+        assert!(super::is_script(r"C:\x\code.cmd") && super::is_script(r"C:\x\Subl.BAT"));
+        assert!(!super::is_script(r"C:\x\nvim.exe") && !super::is_script(r"C:\a.cmd\x.exe"));
+    }
+}
+
 #[cfg(test)]
 mod duplicate_tab_tests {
     use super::duplicate_tabs;
@@ -14777,6 +14787,14 @@ mod code_on_path_tests {
     }
 }
 
+/// Whether the chosen editor is a batch starter (`code.cmd`): Windows shows a console for it, which is hidden (issue 8031). A program is
+/// left as it is: an editor that lives in a terminal needs its console.
+#[cfg(windows)]
+fn is_script(program: &str) -> bool {
+    let name = program.trim().to_ascii_lowercase();
+    name.ends_with(".cmd") || name.ends_with(".bat")
+}
+
 /// Drop onto a sidebar entry / breadcrumb segment: Explorer rules (same volume = move).
 /// Opens `dir` in the user's editor (`ide` path, else VS Code's `code` launcher).
 pub fn open_in_ide(dir: PathBuf, ide: String, window: &Window, cx: &mut App) {
@@ -14816,7 +14834,13 @@ pub fn open_in_ide(dir: PathBuf, ide: String, window: &Window, cx: &mut App) {
                 },
             }
         } else {
-            std::process::Command::new(&ide).args(folder_args(std::path::Path::new(&ide), &dir)).spawn()
+            let mut command = std::process::Command::new(&ide);
+            command.args(folder_args(std::path::Path::new(&ide), &dir));
+            #[cfg(windows)]
+            if is_script(&ide) {
+                command.creation_flags(CREATE_NO_WINDOW);
+            }
+            command.spawn()
         };
         if let Err(e) = r {
             log::warn!("open in editor: {e}");
