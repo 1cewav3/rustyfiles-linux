@@ -23,6 +23,8 @@ install -m 644 packaging/linux/rustyfiles.desktop "$TOP/SOURCES/rustyfiles.deskt
 install -m 644 crates/rf-app/assets/rustyfiles.png "$TOP/SOURCES/rustyfiles.png"
 install -m 644 crates/rf-app/assets/rustyfiles.svg "$TOP/SOURCES/rustyfiles.svg"
 install -m 644 packaging/linux/copyright "$TOP/SOURCES/copyright"
+install -m 644 packaging/linux/rustyfiles.portal "$TOP/SOURCES/rustyfiles.portal"
+install -m 644 packaging/linux/org.freedesktop.impl.portal.desktop.rustyfiles.service "$TOP/SOURCES/org.freedesktop.impl.portal.desktop.rustyfiles.service"
 cp packaging/linux/rustyfiles.spec "$TOP/SPECS/rustyfiles.spec"
 
 RPMBUILD_EXTRA=()
