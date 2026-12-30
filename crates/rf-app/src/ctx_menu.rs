@@ -2687,16 +2687,19 @@ fn create_shortcuts(items: Vec<PathBuf>, cx: &mut App) {
     let (tx, rx) = oneshot::channel();
     std::thread::spawn(move || {
         rf_win::shell::ensure_com();
-        let end = crate::ops::SHORTCUT_END;
         let mut made = Vec::new();
         let mut failed = None;
         let mut refused: Vec<(PathBuf, PathBuf)> = Vec::new();
         for target in items {
             let (Some(parent), Some(name)) = (target.parent(), target.file_name()) else { continue };
-            let base = crate::ops::short_shortcut_name(&target).unwrap_or_else(|| format!("{} - {}", name.to_string_lossy(), t!("Kısayol")));
+            let end = crate::ops::shortcut_end(&target);
+            let base = crate::ops::short_shortcut_name(&target).unwrap_or_else(|| {
+                let name = crate::ops::shortcut_stem(&target, &end).unwrap_or_else(|| name.to_string_lossy().into_owned());
+                format!("{name} - {}", t!("Kısayol"))
+            });
             let mut link = parent.join(format!("{base}{end}"));
             let mut n = 2;
-            while link.exists() || refused.iter().any(|(l, _)| *l == link) {
+            while link.exists() || link.is_symlink() || refused.iter().any(|(l, _)| *l == link) {
                 link = parent.join(format!("{base} ({n}){end}"));
                 n += 1;
             }

@@ -2800,6 +2800,30 @@ mod tests {
         assert!(nothing.is_ok());
     }
 
+    /// On Linux a shortcut is a symbolic link: it keeps the file's extension, so it opens and looks as the file does.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_new_link_keeps_the_extension_and_takes_a_free_name() {
+        let base = std::env::temp_dir().join(format!("rf-link-names-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let there = base.join("there");
+        std::fs::create_dir_all(base.join("v1.2")).unwrap();
+        std::fs::create_dir_all(&there).unwrap();
+        let targets = [base.join("notes.txt"), base.join("README"), base.join("v1.2")];
+        std::fs::write(&targets[0], b"a").unwrap();
+        std::fs::write(&targets[1], b"b").unwrap();
+        // (a link that leads nowhere has its name as well)
+        std::os::unix::fs::symlink("gone", there.join("notes.txt")).unwrap();
+        super::make_shortcuts(&targets, &there).unwrap();
+        super::make_shortcuts(&targets[2..], &there).unwrap();
+        let mut names: Vec<_> = std::fs::read_dir(&there).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+        names.sort();
+        let to = std::fs::read_link(there.join("notes (2).txt"));
+        let _ = std::fs::remove_dir_all(&base);
+        assert_eq!(names, ["README", "notes (2).txt", "notes.txt", "v1.2", "v1.2 (2)"]);
+        assert_eq!(to.unwrap(), targets[0]);
+    }
+
     /// A junction inside is moved up as the item it is; what it leads to stays where it is.
     #[cfg(windows)]
     #[test]
@@ -3285,9 +3309,21 @@ fn short_name(target: &std::path::Path, is_dir: bool) -> Option<String> {
     name.map(|n| n.to_string_lossy().into_owned())
 }
 
-/// What a shortcut's file name ends in. On Linux a shortcut is a symbolic link: it has no ending of its own, and with ".lnk" at its end
-/// other programs took it for a Windows shortcut (Discord, 2026-12-28).
-pub(crate) const SHORTCUT_END: &str = if cfg!(target_os = "linux") { "" } else { ".lnk" };
+/// What the file name of a new shortcut to `target` ends in. On Linux a shortcut is a symbolic link: it has no ending of its own, and
+/// with ".lnk" at its end other programs took it for a Windows shortcut (Discord, 2026-12-28). It ends as the file it leads to does:
+/// "notes.txt - Shortcut" was no text file to the lists, the preview and other programs. Asks the disk: worker thread only.
+pub(crate) fn shortcut_end(target: &std::path::Path) -> String {
+    if !cfg!(target_os = "linux") {
+        return ".lnk".into();
+    }
+    target.extension().filter(|_| !target.is_dir()).map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default()
+}
+
+/// The name of `target` that a new shortcut's name starts with: all of it, or on Linux what [`shortcut_end`] does not put back.
+pub(crate) fn shortcut_stem(target: &std::path::Path, end: &str) -> Option<String> {
+    let name = target.file_name()?.to_string_lossy().into_owned();
+    Some(if cfg!(target_os = "linux") { name.strip_suffix(end).map(str::to_string).unwrap_or(name) } else { name })
+}
 
 /// Makes a shortcut (.lnk) in `dir` to each of `paths`, never over an existing file ("x.lnk", "x (2).lnk", …), and records them for
 /// Ctrl+Z. The error is that of the first one that could not be made; the others are made all the same. Blocks (the shell, the disk):
@@ -3297,11 +3333,13 @@ pub(crate) fn make_shortcuts(paths: &[std::path::PathBuf], dir: &std::path::Path
     let mut failed = None;
     let mut refused: Vec<(std::path::PathBuf, std::path::PathBuf)> = Vec::new();
     for p in paths {
-        let stem = short_shortcut_name(p).or_else(|| p.file_name().map(|n| n.to_string_lossy().into_owned())).unwrap_or_else(|| t!("Kısayol").into());
-        let mut link = dir.join(format!("{stem}{SHORTCUT_END}"));
+        let end = shortcut_end(p);
+        let stem = short_shortcut_name(p).or_else(|| shortcut_stem(p, &end)).unwrap_or_else(|| t!("Kısayol").into());
+        let mut link = dir.join(format!("{stem}{end}"));
         let mut n = 2;
-        while link.exists() || refused.iter().any(|(l, _)| *l == link) {
-            link = dir.join(format!("{stem} ({n}){SHORTCUT_END}"));
+        // (a link whose target is gone does not "exist", and has the name all the same)
+        while link.exists() || link.is_symlink() || refused.iter().any(|(l, _)| *l == link) {
+            link = dir.join(format!("{stem} ({n}){end}"));
             n += 1;
         }
         match rf_win::shortcut::create(&link, p) {
