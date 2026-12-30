@@ -1739,6 +1739,7 @@ impl FolderView {
                     v.push(Item::action(t!("Alt klasörler için varsayılan yap"), icon(L::FolderTree), act(&me, |v, _, cx| v.make_folder_default(cx))));
                     if let Some(p) = self.location().path() {
                         if crate::layouts::own_default(p, cx).is_some() {
+                            v.push(Item::action(t!("Varsayılanı alt klasörlerde kullan"), icon(L::CopyCheck), act(&me, |v, window, cx| v.reset_subfolder_layouts(window, cx))));
                             v.push(Item::action(t!("Klasör varsayılanını kaldır"), icon(L::FolderX), act(&me, |v, _, cx| v.remove_folder_default(cx))));
                         }
                     }
