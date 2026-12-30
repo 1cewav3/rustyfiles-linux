@@ -10,8 +10,9 @@
 //!
 //! HOW ONE PANEL TAKES THE PLACE OF ANOTHER. Every panel is a window of its own with a glass of its own, so until 2026-12-30 the first
 //! one shrank into the island and the second grew out of it. The user asked for one movement instead. Now the second window opens over
-//! the first with its glass at the first one's rectangle, nothing drawn on it yet, while the first one's content fades. When it has
-//! drawn its first frame the first window goes, and the glass goes to its own size on the spring of `grow::Resize`
+//! the first with its glass at the first one's rectangle, held off the screen until it is drawn. Then the two glasses change places in
+//! one frame (`rf_glass::take_over`), the glass goes to its own size on the spring of `grow::Resize`, and the first one's content,
+//! kept in front, fades over the second one's as that comes in
 //! (`PressState::glides`). Where that is not possible (animations off, a panel that is still on its way) it is close, then open.
 
 use super::grow::{Corner, grown_rect, reaches_other_island};

@@ -195,7 +195,8 @@ struct Grow {
     resize_end: Option<Task<()>>,
     /// This panel takes the place of another one that stands.
     glide: Option<Glide>,
-    /// This is the panel whose place is being taken: it stands still from this frame and moment on, and its content fades.
+    /// This is the panel whose place is being taken: the frame and the moment it stood at when the other one was asked for. It stays as
+    /// it is until the new one's glass runs, then its content fades over the new glass and moves with it.
     left: Option<(Frame, u64)>,
 }
 
@@ -292,8 +293,13 @@ pub fn take_back(cx: &mut App) {
     }
 }
 
-/// The panel left standing goes: the one in its place has drawn, or is going itself. The island's glass stays away, it is the new
-/// panel's to give back.
+/// The window of the panel left standing: it is kept above the new one's while its content fades.
+pub fn left_window(cx: &App) -> Option<isize> {
+    left_ref(cx).map(|g| g.hwnd)
+}
+
+/// The panel left standing goes: its content has faded, or the one in its place is going itself. The island's
+/// glass stays away, it is the new panel's to give back.
 fn let_go(cx: &mut App) {
     if !cx.has_global::<GrowGlobal>() {
         return;
@@ -301,6 +307,10 @@ fn let_go(cx: &mut App) {
     let Some(g) = cx.global_mut::<GrowGlobal>().1.take() else { return };
     let (id, hwnd) = (g.id, g.hwnd);
     drop(g);
+    // (a new panel that never came to its first frame: its glass must not stay held back)
+    if let Some(new) = grow_ref(cx) {
+        rf_win::glass::take_over(hwnd, new.hwnd);
+    }
     super::panel::hide_left_behind(id, cx);
     plain_window_later(hwnd, cx);
 }
@@ -382,8 +392,7 @@ impl Grow {
     }
 
     fn frame(&self, now: u64) -> Frame {
-        if let Some((mut f, since)) = self.left {
-            f.content *= grow::glide_out(now.saturating_sub(since));
+        if let Some((f, _)) = self.left {
             return f;
         }
         let mut f = self.spec.at(self.run.s_at(now));
@@ -597,6 +606,10 @@ pub fn prepare(p: Prep, cx: &mut App) -> Option<Rect> {
         let (from, since) = g.left?;
         Some(Glide { from, vel: g.resize.map_or([0.0; 4], |r| r.glass(g.spec.grown, since).1), began: None })
     });
+    if glide.is_some() {
+        // (its glass is made and drawn unseen, and comes in the frame the other one's goes: `start_clock`)
+        rf_win::glass::hold(p.hwnd);
+    }
     let window = glide.map_or(base_window, |g| union(base_window, Resize::window(g.from.rect, grown)));
     if glide.is_none() {
         // (a growth of another panel that was left behind gives the island its glass back first)
@@ -810,9 +823,12 @@ fn start_clock(cx: &mut App) {
     schedule_deadline(rem, cx);
     if let Some(ms) = resize_ms {
         schedule_resize_end(ms, cx);
-        // (the panel below goes when this one has drawn; if no frame comes, it goes anyway)
+        // The one step from glass to glass, then the first panel's content fades over the new glass and its window goes.
+        if let (Some(old), Some(new)) = (left_ref(cx).map(|g| g.hwnd), grow_ref(cx).map(|g| g.hwnd)) {
+            rf_win::glass::take_over(old, new);
+        }
         cx.spawn(async move |cx| {
-            cx.background_executor().timer(Duration::from_millis(LET_GO_MAX_MS)).await;
+            cx.background_executor().timer(Duration::from_millis(grow::GLIDE_OUT_MS + LET_GO_SLACK_MS)).await;
             cx.update(|cx| {
                 if left_ref(cx).is_some_and(|g| g.left.is_some_and(|(_, since)| since <= now)) {
                     let_go(cx);
@@ -824,8 +840,8 @@ fn start_clock(cx: &mut App) {
     nudge_views(cx);
 }
 
-/// How long a panel whose place is taken stays at most after the new one's glass runs (ms).
-const LET_GO_MAX_MS: u64 = 300;
+/// How long after its fade the window of a panel whose place is taken goes (ms): its last frame, with nothing on it, is drawn by then.
+const LET_GO_SLACK_MS: u64 = 30;
 
 /// How long after a motion's end the deadline looks at it (ms): the last frame is applied and the motion ended then, whether or not a
 /// view drew it.
@@ -903,6 +919,10 @@ fn nudge_views(cx: &mut App) {
         });
     }
     if let Some(id) = current_id(cx) {
+        super::panel::redraw(id, cx);
+    }
+    // (the panel whose place is being taken fades on the same clock)
+    if let Some(id) = left_ref(cx).map(|g| g.id) {
         super::panel::redraw(id, cx);
     }
 }
@@ -1014,16 +1034,29 @@ pub struct ViewFrame {
 /// is read from the engine here (a lookup in a table behind a lock, once for each frame drawn).
 pub fn view_frame(id: PanelId, window: &mut Window, cx: &mut App) -> Option<ViewFrame> {
     let now = backdrop::now_ms();
+    // how far the change from one panel to the other is, and where the glass both stand on is now
+    let taking = left_ref(cx).and_then(|_| grow_ref(cx)).and_then(|n| Some((now.saturating_sub(n.glide?.began?), n.frame(now).rect)));
     let g = grow_mut_of(id, cx)?;
-    let f = g.frame(now);
-    let resizing = g.resize.is_some();
-    let fading = g.left.is_some_and(|(_, t)| now.saturating_sub(t) < grow::GLIDE_OUT_MS) || g.glide.is_some_and(|g| g.began.is_some_and(|t| now.saturating_sub(t) < grow::GLIDE_IN_MS));
+    let leaves = g.left.is_some();
+    let mut f = g.frame(now);
+    if let (true, Some((ms, glass))) = (leaves, taking) {
+        // (inside its own window, which does not change any more)
+        f.rect = grow::glass_in(glass, g.window);
+        f.content *= grow::glide_out(ms);
+    }
+    let resizing = g.resize.is_some() || leaves;
+    let fading = leaves || g.glide.is_some_and(|g| g.began.is_some_and(|t| now.saturating_sub(t) < grow::GLIDE_IN_MS));
     let moving = g.run.moving(now) || resizing || fading;
     if g.run.moving(now) {
         g.frames += 1;
     }
     let running = g.run.phase == Phase::Running;
-    let wash = g.run.wash(f.u, glass_running(g.hwnd));
+    let mut wash = g.run.wash(f.u, glass_running(g.hwnd));
+    if let Some((ms, _)) = taking {
+        // (one tint on the glass all the way: what the leaving panel gives up the new one takes)
+        let old = grow::glide_out(ms);
+        wash.alpha *= if leaves { old } else { 1.0 - old };
+    }
     if running && wash.plain {
         g.plain_frames += 1;
     }
@@ -1033,10 +1066,7 @@ pub fn view_frame(id: PanelId, window: &mut Window, cx: &mut App) -> Option<View
             if let Some(g) = grow_mut(cx).filter(|g| g.id == id) {
                 g.drawn = true;
                 // (deferred: this window is being updated, and the panel's redraw goes through it)
-                cx.defer(|cx| {
-                    let_go(cx);
-                    nudge_views(cx);
-                });
+                cx.defer(nudge_views);
             }
         });
     }
@@ -1077,7 +1107,8 @@ pub fn view_frame(id: PanelId, window: &mut Window, cx: &mut App) -> Option<View
         layout: g.head,
         moving,
     };
-    let send = g.plan_send(&f);
+    // (the leaving panel's glass is not seen any more, and its region stays)
+    let send = if leaves { None } else { g.plan_send(&f) };
     if let Some(send) = send {
         later(cx, move || send.run());
     }
@@ -1232,8 +1263,7 @@ mod tests {
         let mut old = a_growth();
         let from = old.frame(1_000);
         old.left = Some((from, 1_000));
-        assert_eq!(old.frame(1_040).rect, from.rect);
-        assert!(old.frame(1_040).content < 1.0 && old.frame(1_000 + grow::GLIDE_OUT_MS).content == 0.0);
+        assert_eq!((old.frame(1_040).rect, old.frame(1_040).content), (from.rect, 1.0), "it stands as it was until the new glass runs");
         // a shorter panel out of the same corner
         let mut new = a_growth();
         new.spec = Spec::new(Rect::new(12, 1334, 342, 1382), Rect::new(12, 900, 420, 1326), Corner::BottomLeft, 24.0, 8.0);

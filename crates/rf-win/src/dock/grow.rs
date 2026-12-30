@@ -461,15 +461,15 @@ impl Resize {
 }
 
 /// How long the content of a panel fades when another panel takes its place, and how long the new one's content takes to come in, ms.
-pub const GLIDE_OUT_MS: u64 = 90;
-pub const GLIDE_IN_MS: u64 = 220;
+pub const GLIDE_OUT_MS: u64 = 150;
+pub const GLIDE_IN_MS: u64 = 200;
 
-/// The opacity of the leaving panel's content, `ms` after the other panel's button was pressed.
+/// The opacity of the leaving panel's content and tint, `ms` after the new panel's glass took over (what it gives up, the new one gains).
 pub fn glide_out(ms: u64) -> f32 {
     1.0 - smoothstep(0.0, GLIDE_OUT_MS as f32, ms as f32)
 }
 
-/// The opacity of the new panel's content, `ms` after it took the glass over.
+/// The opacity of the new panel's content, `ms` after it took the glass over: both contents are there for a while, one through the other.
 pub fn glide_in(ms: u64) -> f32 {
     smoothstep(0.0, GLIDE_IN_MS as f32, ms as f32)
 }

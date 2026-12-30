@@ -829,6 +829,10 @@ fn open_panel(id: PanelId, cx: &mut App) {
         }
         // (the quiet kind: no tap of the Alt key into the window that is in front; the click that opened the panel was ours)
         rf_win::window::bring_to_front_quietly(hwnd);
+        if is_grown && let Some(left) = cx.update(|cx| grow_host::left_window(cx)) {
+            // the panel whose place this one takes stays in front until its content has faded
+            rf_win::dock::island::raise(left);
+        }
         if is_grown && let Some(island) = cx.update(|cx| grow_host::island_to_raise(cx)) {
             // the island's window goes back above the panel's, so the logo is drawn over the grown glass and takes its clicks
             rf_win::dock::island::raise(island);
@@ -1241,11 +1245,12 @@ fn stop_being_open(id: PanelId, cx: &mut App) {
     hooks.on_close(cx);
 }
 
-/// The panel that took its place has drawn: this one's window goes.
+/// Its content has faded over the panel that took its place: this one's window goes. Hidden outside this update: the window's own
+/// messages come at once and gpui refuses them while the app is borrowed (its error log, 2026-12-30).
 pub(super) fn hide_left_behind(id: PanelId, cx: &mut App) {
     let Some(slot) = panel(cx).and_then(|p| p.slot(id)) else { return };
     let (hwnd, hooks) = (slot.hwnd, slot.hooks.clone());
-    geo::hide(hwnd);
+    cx.spawn(async move |_| geo::hide(hwnd)).detach();
     hooks.on_hidden(cx);
 }
 
