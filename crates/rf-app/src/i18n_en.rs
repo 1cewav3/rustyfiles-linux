@@ -216,6 +216,7 @@ pub const EN: &[(&str, &str)] = &[
     ("Klasör açılamadı", "Couldn't open folder"),
     ("Bu klasör boş", "This folder is empty"),
     ("Eşleşen öğe yok", "No matching items"),
+    ("Alt klasörlerde de aramak için Enter'a basın", "Press Enter to search subfolders too"),
     ("boş", "free"),
     ("Hızlı Erişim", "Quick access"),
     ("Sürücüler", "Drives"),

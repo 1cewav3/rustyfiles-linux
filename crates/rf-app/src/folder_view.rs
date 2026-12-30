@@ -3757,6 +3757,16 @@ impl FolderView {
         }
     }
 
+    /// The line under [`Self::empty_text`]: text typed in the search box only filters the open folder until Enter is pressed, and
+    /// with nothing found here the search looked broken (issue 8000). Not for the filter bar, whose Enter searches nothing.
+    fn empty_hint(&self) -> &'static str {
+        if enter_searches_on(self.location(), &self.filter.query, self.query_by_filter) {
+            t!("Alt klasörlerde de aramak için Enter'a basın")
+        } else {
+            ""
+        }
+    }
+
     /// The rows a side column showed of the list's folder, while the list itself is still being read and has none.
     fn rows_until_read(&self) -> Option<Arc<Vec<Entry>>> {
         if self.view_mode != ViewMode::Columns || !self.loading || !self.visible.is_empty() {
@@ -4121,7 +4131,7 @@ impl FolderView {
                         .p_1(),
                 )
                 .when(count == 0 && !self.loading, |d| {
-                    d.child(div().absolute().inset_0().child(empty_state(p, L::FolderOpen, self.empty_text().to_string(), "")))
+                    d.child(div().absolute().inset_0().child(empty_state(p, L::FolderOpen, self.empty_text().to_string(), self.empty_hint())))
                 })
                 // the thin scrollbar of the other layouts (issue 560)
                 .when(count > 0, |d| d.child(Scrollbar::list("col-cur-scrollbar", &self.scroll, scrollbar_mode())))
@@ -13342,7 +13352,7 @@ impl FolderView {
             let text = self.search_stage.map_or_else(|| t!("Yükleniyor…").to_string(), |s| s.text().to_string());
             empty_state(p, L::LoaderCircle, text, "").into_any_element()
         } else if shown == 0 && !self.loading && !empty_keeps_columns(self.view_mode, self.current_dir().is_some()) {
-            empty_state(p, L::FolderOpen, self.empty_text().to_string(), "").into_any_element()
+            empty_state(p, L::FolderOpen, self.empty_text().to_string(), self.empty_hint()).into_any_element()
         } else if self.view_mode == ViewMode::Columns {
             self.render_columns(p, cx)
         } else if self.column_list(cx) {
@@ -19714,6 +19724,27 @@ const PHOTO_ROW_STEP: isize = 1 << 20;
 /// How long a Windows Search query may give nothing before the disk is walked instead (issue 67). A query that answers at all is
 /// waited for to its end.
 const WSEARCH_SILENCE: Duration = Duration::from_secs(8);
+
+/// Whether Enter would look further than the list does now: `query` came from the search box (`by_filter` false) and filters a folder.
+fn enter_searches_on(loc: &Location, query: &str, by_filter: bool) -> bool {
+    !query.trim().is_empty() && !by_filter && matches!(loc, Location::Path(_) | Location::Library { .. })
+}
+
+#[cfg(test)]
+mod empty_hint_tests {
+    use super::{Location, enter_searches_on};
+    use std::path::PathBuf;
+
+    #[test]
+    fn the_hint_is_for_the_search_box_in_a_folder_only() {
+        let dir = Location::Path(PathBuf::from(r"C:\files"));
+        assert!(enter_searches_on(&dir, "report", false));
+        assert!(!enter_searches_on(&dir, "report", true), "the filter bar");
+        assert!(!enter_searches_on(&dir, " ", false), "an empty folder");
+        let searched = Location::Search { root: PathBuf::from(r"C:\files"), query: "report".into() };
+        assert!(!enter_searches_on(&searched, "report", false), "the subfolders were searched already");
+    }
+}
 
 /// The folders of a library to search, without those that lie inside another of them: their files would be found twice.
 fn separate_folders(folders: Vec<PathBuf>) -> Vec<PathBuf> {
