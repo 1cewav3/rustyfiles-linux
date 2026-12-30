@@ -226,6 +226,9 @@ impl PictureShadows {
     }
 }
 
+/// The names are a little heavier than the program's other texts: white letters over a picture look thinner than on a plain ground.
+const LABEL_WEIGHT: FontWeight = FontWeight::SEMIBOLD;
+
 /// A name's shadow picture (`label_halo`); none while it is being made. `seen`: the last frame that drew it.
 struct Halo {
     image: Option<Arc<RenderImage>>,
@@ -1055,8 +1058,9 @@ impl DesktopView {
                     if let Some(image) = to_render_image(&rendered.bitmap)
                         && let Some(old) = v.wall.replace(WallImage { image, size: want, shadows })
                     {
-                        // the GPU atlas keeps an uploaded image until it is told to let go
-                        cx.defer(move |cx| cx.drop_image(old.image, None));
+                        // the GPU atlas keeps an uploaded image until it is told to let go; the pieces of the old picture go with it
+                        let pieces: Vec<_> = v.halos.extract_if(|k, _| k.place.is_some()).filter_map(|(_, h)| h.image).collect();
+                        cx.defer(move |cx| pieces.into_iter().chain([old.image]).for_each(|i| cx.drop_image(i, None)));
                     }
                 } else if v.wall_asked.is_some()
                     && (v.wall_asked.is_some_and(|a| a != want && v.wall.as_ref().is_none_or(|w| w.size != a)) || v.wall_gen != gen_now)
@@ -1104,6 +1108,7 @@ impl DesktopView {
         // The label column's style has not been applied yet when we measure the name.
         let mut style_font = window.text_style().font();
         style_font.family = frame.family.clone();
+        style_font.weight = LABEL_WEIGHT;
         let measure = move |s: &str| -> f32 {
             if s.is_empty() {
                 return 0.0;
@@ -1151,8 +1156,9 @@ impl DesktopView {
     // ---------- drawing ----------
 
     /// The name's shadow, once its picture is made; asks for it the first time.
-    fn halo(&mut self, lines: &Arc<[SharedString]>, line: (u32, u32), frame: &Frame) -> Option<Arc<RenderImage>> {
-        let key = label_halo::Key { lines: lines.clone(), family: frame.family.clone(), font: self.map.picture_px(frame.tl.font), line };
+    /// `place`: where on the wallpaper it lies, for a name that stands on a piece of it.
+    fn halo(&mut self, lines: &Arc<[SharedString]>, line: (u32, u32), place: Option<(u64, (i32, i32))>, frame: &Frame) -> Option<Arc<RenderImage>> {
+        let key = label_halo::Key { lines: lines.clone(), family: frame.family.clone(), font: self.map.picture_px(frame.tl.font), line, place };
         let now = self.halo_frame;
         match self.halos.get_mut(&key) {
             Some(h) => {
@@ -1180,9 +1186,10 @@ impl DesktopView {
             return;
         }
         let wanted = std::mem::take(&mut self.halos_wanted);
+        let grid = self.wall.as_ref().and_then(|w| w.shadows.as_ref()).map(|s| s.grid.clone());
         cx.spawn(async move |this, cx| {
             let made = cx.background_spawn(async move {
-                wanted.into_iter().filter_map(|k| Some((label_halo::draw(&k).and_then(|p| to_render_image(&p))?, k))).collect::<Vec<_>>()
+                wanted.into_iter().filter_map(|k| Some((label_halo::draw(&k, grid.as_deref()).and_then(|p| to_render_image(&p))?, k))).collect::<Vec<_>>()
             }).await;
             let _ = this.update(cx, |v, cx| {
                 for (image, key) in made {
@@ -1364,6 +1371,7 @@ impl DesktopView {
                 let strength = if selected || drop_target { shadow.selected } else { shadow.normal };
                 let mut col = div()
                     .font_family(frame.family.clone())
+                    .font_weight(LABEL_WEIGHT)
                     .absolute()
                     .left(px(self.map.len(tl.text_pad as f32)))
                     .top(px(label_top))
@@ -1376,8 +1384,17 @@ impl DesktopView {
                 // (as wide as a one-line name may stand out on both sides, as `name_room` lets it)
                 let out = 2 * (tl.text_pad + tl.margin);
                 let line = (self.map.picture_px(tl.text_w() + 2 * out), self.map.picture_px(tl.line_h));
-                let halo = frame.drop_y.and_then(|_| self.halo(&l.lines, line, frame));
+                // A piece of the wallpaper fits one place, and would hide the fill of a selected icon.
+                let place = if selected || drop_target || ghost || (self.cover.is_some() && self.live_active) { None } else {
+                    self.wall.as_ref().and_then(|w| w.shadows.as_ref()).map(|s| {
+                        let room = label_halo::room(self.map.picture_px(tl.font)) as i32;
+                        let on_picture = |canvas: i32| (canvas as f32 * self.map.shown).round() as i32 - room;
+                        (s.grid.id, (on_picture(bounds.rect.left + tl.text_pad as i32 - out as i32), on_picture(bounds.rect.top + bounds.label_y as i32)))
+                    })
+                };
+                let halo = frame.drop_y.and_then(|_| self.halo(&l.lines, line, place, frame));
                 let copy = halo.is_none().then_some(strength.copy);
+                let opacity = if place.is_some() { 1.0 } else { label_halo::opacity(strength.glow) };
                 if let Some(im) = halo {
                     let logical = |physical: u32| physical as f32 / self.map.window_scale;
                     let room = logical(label_halo::room(self.map.picture_px(tl.font)));
@@ -1390,7 +1407,7 @@ impl DesktopView {
                             .w(px(logical(size.width.0 as u32)))
                             .h(px(logical(size.height.0 as u32)))
                             .object_fit(ObjectFit::Fill)
-                            .opacity(label_halo::opacity(strength.glow)),
+                            .opacity(opacity),
                     );
                 }
                 for line in l.lines.iter() {

@@ -4,7 +4,7 @@
 use windows::Win32::Foundation::{COLORREF, RECT};
 use windows::Win32::Graphics::Gdi::{
     ANTIALIASED_QUALITY, BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CLIP_DEFAULT_PRECIS, CreateCompatibleDC, CreateDIBSection, CreateFontW, DEFAULT_CHARSET, DIB_RGB_COLORS, DT_CENTER, DT_NOPREFIX, DT_RTLREADING,
-    DT_SINGLELINE, DT_VCENTER, DeleteDC, DeleteObject, DrawTextW, FW_NORMAL, GdiFlush, OUT_DEFAULT_PRECIS, SelectObject, SetBkMode, SetTextColor, TRANSPARENT,
+    DT_SINGLELINE, DT_VCENTER, DeleteDC, DeleteObject, DrawTextW, FONT_WEIGHT, FW_NORMAL, FW_SEMIBOLD, GdiFlush, GetTextFaceW, OUT_DEFAULT_PRECIS, SelectObject, SetBkMode, SetTextColor, TRANSPARENT,
 };
 
 /// Makes fonts that are not installed (the ones the program carries) known to [`line`], for this process only and until it ends. GPUI's
@@ -22,14 +22,13 @@ pub fn add_fonts<'a>(faces: impl IntoIterator<Item = &'a [u8]>) {
 
 /// `text` in the middle of a `size` picture, letters `font_px` high: one byte per pixel, 0 = nothing there, 255 = covered. The letters
 /// have one colour (an emoji comes out as its outline). `rtl`: the line reads right to left. GDI does not find that out by itself, and
-/// put the ".apk" of an Arabic name at the other end.
-pub fn line(text: &str, family: &str, font_px: u32, size: (u32, u32), rtl: bool) -> Option<Vec<u8>> {
+/// put the ".apk" of an Arabic name at the other end. `semibold`: the family's semi-bold face, or its bold one when it has none.
+pub fn line(text: &str, family: &str, font_px: u32, size: (u32, u32), rtl: bool, semibold: bool) -> Option<Vec<u8>> {
     let (w, h) = size;
     if text.is_empty() || !(1..=4096).contains(&w) || !(1..=1024).contains(&h) || !(1..=512).contains(&font_px) {
         return None;
     }
     let mut words: Vec<u16> = text.encode_utf16().collect();
-    let family = crate::wide::wide(std::ffi::OsStr::new(family));
     // SAFETY: the bitmap's memory is read after GDI has written it and before the bitmap is deleted; every object made here is put back
     // or deleted on each way out.
     unsafe {
@@ -55,11 +54,34 @@ pub fn line(text: &str, family: &str, font_px: u32, size: (u32, u32), rtl: bool)
             return None;
         };
         // (grey smoothing: ClearType's coloured edges have no single coverage)
-        let font = CreateFontW(
-            -(font_px as i32), 0, 0, 0, FW_NORMAL.0 as i32, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, 0,
-            windows::core::PCWSTR(family.as_ptr()),
-        );
-        let (old_bmp, old_font) = (SelectObject(dc, bmp.into()), SelectObject(dc, font.into()));
+        let face = |family: &str, weight: FONT_WEIGHT| {
+            let family = crate::wide::wide(std::ffi::OsStr::new(family));
+            CreateFontW(
+                -(font_px as i32), 0, 0, 0, weight.0 as i32, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, 0,
+                windows::core::PCWSTR(family.as_ptr()),
+            )
+        };
+        let old_bmp = SelectObject(dc, bmp.into());
+        let mut font = face(family, if semibold { FW_SEMIBOLD } else { FW_NORMAL });
+        let old_font = SelectObject(dc, font.into());
+        if semibold {
+            // GDI keeps a semi-bold face as a family of its own ("Segoe UI Semibold"). Asked for the plain family it takes the bold
+            // one, whose lines are longer than those DirectWrite draws.
+            let own = format!("{family} Semibold");
+            let named = face(&own, FW_SEMIBOLD);
+            SelectObject(dc, named.into());
+            let mut got = [0u16; 64];
+            let n = GetTextFaceW(dc, Some(&mut got)).max(0) as usize;
+            // (the length counts the closing zero)
+            let got = String::from_utf16_lossy(&got[..n.min(got.len())]);
+            let unused = if got.trim_end_matches('\0').eq_ignore_ascii_case(&own) {
+                std::mem::replace(&mut font, named)
+            } else {
+                SelectObject(dc, font.into());
+                named
+            };
+            let _ = DeleteObject(unused.into());
+        }
         SetBkMode(dc, TRANSPARENT);
         SetTextColor(dc, COLORREF(0x00ff_ffff));
         let mut r = RECT { left: 0, top: 0, right: w as i32, bottom: h as i32 };
@@ -81,13 +103,13 @@ mod tests {
     #[test]
     fn a_line_covers_pixels_in_the_middle_and_none_at_the_edges() {
         let (w, h) = (120usize, 20usize);
-        let m = super::line("Resim & ğüş.png", "Segoe UI", 12, (w as u32, h as u32), false).expect("a mask");
+        let m = super::line("Resim & ğüş.png", "Segoe UI", 12, (w as u32, h as u32), false, false).expect("a mask");
         assert_eq!(m.len(), w * h);
         assert!(m.iter().any(|&a| a > 200), "letters");
         assert!((0..h).all(|y| m[y * w] == 0 && m[y * w + w - 1] == 0), "room on both sides");
         let (left, right) = (m.iter().enumerate().filter(|(i, a)| i % w < w / 2 && **a > 0).count(), m.iter().enumerate().filter(|(i, a)| i % w >= w / 2 && **a > 0).count());
         assert!(left > 20 && right > 20, "centred: {left} {right}");
-        assert!(super::line("", "Segoe UI", 12, (10, 10), false).is_none() && super::line("a", "Segoe UI", 0, (10, 10), false).is_none());
+        assert!(super::line("", "Segoe UI", 12, (10, 10), false, false).is_none() && super::line("a", "Segoe UI", 0, (10, 10), false, false).is_none());
     }
 
     /// Arabic letters and ".i": the letter at each end of the line tells where the extension stands.
@@ -96,7 +118,7 @@ mod tests {
         let (w, h) = (200usize, 24usize);
         let name = "\u{0633}\u{0633}\u{0633}\u{0633}.i";
         let ends = |rtl| {
-            let m = super::line(name, "Segoe UI", 16, (w as u32, h as u32), rtl).expect("a mask");
+            let m = super::line(name, "Segoe UI", 16, (w as u32, h as u32), rtl, false).expect("a mask");
             let ink: Vec<usize> = (0..w).filter(|x| (0..h).any(|y| m[y * w + x] > 100)).collect();
             // how high the letter at each end reaches: the "i" is taller than the dot or the Arabic letter
             let top = |x: usize| (0..h).find(|y| (x.saturating_sub(1)..=x + 1).any(|x| m[y * w + x] > 100)).unwrap();
