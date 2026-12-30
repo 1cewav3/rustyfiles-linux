@@ -11322,7 +11322,7 @@ fn index_drives_card(p: &Palette, s: &Settings, cx: &mut App) -> AnyElement {
 
 #[cfg(target_os = "linux")]
 fn name_index_status() -> String {
-    t!("Genel aramalar varsa KDE Baloo dizinini kullanır. Klasör içi aramalar dizine bağlı değildir.").to_string()
+    t!("Genel aramalar varsa KDE Baloo dizinini kullanır. Yoksa ev klasörünüzdeki adlara, plocate veya locate kuruluysa diskin geri kalanına da bakar. Klasör içi aramalar dizine bağlı değildir.").to_string()
 }
 
 #[cfg(not(target_os = "linux"))]

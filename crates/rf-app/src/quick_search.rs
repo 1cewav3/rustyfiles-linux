@@ -1493,6 +1493,13 @@ pub(crate) fn search_files(query: &str, index_on: bool) -> FilesFound {
             }
         }
     }
+    // (Linux: without KDE's index the home folder is listed when the first search asks, and that search waits a moment for it: what
+    // counts is whether the list is whole now, not whether it was before)
+    #[cfg(target_os = "linux")]
+    if index_on {
+        let now = rf_win::indexer::status();
+        index_building = now.is_empty() || now.iter().any(|(_, state, _, _)| *state == rf_win::indexer::State::Building);
+    }
     for path in matching_history(&used, query) {
         if path.exists() {
             add(path.clone(), &mut hits);

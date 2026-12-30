@@ -271,6 +271,17 @@ pub fn parse_mountinfo(text: &str) -> Vec<Mount> {
         .collect()
 }
 
+/// Where shares, phones and other file systems that a program answers for are mounted: reading a folder there can take minutes, or
+/// never end when the server is gone. (`fuseblk` is a disk: NTFS through ntfs-3g.)
+pub fn slow_mounts() -> std::collections::HashSet<PathBuf> {
+    slow_mounts_in(&read("/proc/self/mountinfo"))
+}
+
+fn slow_mounts_in(mountinfo: &str) -> std::collections::HashSet<PathBuf> {
+    let slow = |fs: &str| NETWORK_FS.contains(&fs) || fs == "autofs" || (fs.starts_with("fuse") && fs != "fuseblk");
+    parse_mountinfo(mountinfo).into_iter().filter(|m| slow(&m.fstype)).map(|m| m.point).collect()
+}
+
 fn udev(majmin: &str) -> HashMap<String, String> {
     read(format!("/run/udev/data/b{majmin}"))
         .lines()
@@ -587,6 +598,13 @@ mod tests {
         assert_eq!(m[0].point, PathBuf::from("/mnt/my disk"));
         assert_eq!((m[0].majmin.as_str(), m[0].fstype.as_str(), m[0].source.as_str()), ("8:1", "ext4", "/dev/sda1"));
         assert_eq!((m[1].fstype.as_str(), m[1].source.as_str()), ("nfs4", "nas:/share"));
+    }
+
+    #[test]
+    fn shares_and_phones_are_slow_mounts_and_disks_are_not() {
+        let line = |at: &str, fs: &str| format!("36 35 0:1 / {at} rw - {fs} source rw\n");
+        let t = [line("/net", "cifs"), line("/phone", "fuse.jmtpfs"), line("/auto", "autofs"), line("/ntfs", "fuseblk"), line("/", "btrfs")].concat();
+        assert_eq!(slow_mounts_in(&t), ["/net", "/phone", "/auto"].map(PathBuf::from).into());
     }
 
     #[test]

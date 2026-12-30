@@ -23,6 +23,7 @@ mod devices;
 pub mod rotate_image;
 pub mod ffmpeg_audio;
 pub mod ffmpeg_video;
+mod home_names;
 mod inotify;
 pub mod indexer;
 pub mod internet_shortcut;
