@@ -683,6 +683,7 @@ beta sullo stesso nucleo, e un porting per Linux sta crescendo sul ramo main. Se
 ## Presente in
 
 - [AlternativeTo](https://alternativeto.net/software/rustyfiles/about/), come alternativa a Esplora file
+- [TechSpot Downloads](https://www.techspot.com/downloads/7958-rustyfiles.html)
 - [Awesome GPUI](https://github.com/zed-industries/awesome-gpui#productivity), nella sezione Productivity
 - [Awesome Rust](https://github.com/rust-unofficial/awesome-rust#file-manager), nella sezione File manager
 - [Scoop](https://scoop.sh), dal suo bucket (vedi [Installazione](#installazione))

@@ -598,6 +598,7 @@ rustyfiles नया है, और इसके लेखक एक्सप्
 ## यहाँ सूचीबद्ध (Listed on)
 
 - [AlternativeTo](https://alternativeto.net/software/rustyfiles/about/), फ़ाइल एक्सप्लोरर के विकल्प के रूप में
+- [TechSpot Downloads](https://www.techspot.com/downloads/7958-rustyfiles.html)
 - [Awesome GPUI](https://github.com/zed-industries/awesome-gpui#productivity), Productivity अनुभाग में
 - [Awesome Rust](https://github.com/rust-unofficial/awesome-rust#file-manager), फ़ाइल प्रबंधक अनुभाग में
 - [Scoop](https://scoop.sh), अपने स्वयं के बकेट से (देखें [इंस्टॉलेशन](#इंस्टॉलेशन-installation))

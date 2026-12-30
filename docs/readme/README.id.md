@@ -684,6 +684,7 @@ pertama di atas inti yang sama, dan port Linux sedang tumbuh di main. Laporan bu
 ## Terdaftar di
 
 - [AlternativeTo](https://alternativeto.net/software/rustyfiles/about/), sebagai alternatif File Explorer
+- [TechSpot Downloads](https://www.techspot.com/downloads/7958-rustyfiles.html)
 - [Awesome GPUI](https://github.com/zed-industries/awesome-gpui#productivity), di bagian Productivity
 - [Awesome Rust](https://github.com/rust-unofficial/awesome-rust#file-manager), di bagian File manager
 - [Scoop](https://scoop.sh), dari bucket miliknya sendiri (lihat [Instalasi](#install))

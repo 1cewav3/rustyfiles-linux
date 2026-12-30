@@ -531,6 +531,7 @@ rustyfiles est jeune, et son auteur l'utilise chaque jour à la place de l'Explo
 ## Référencé sur
 
 - [AlternativeTo](https://alternativeto.net/software/rustyfiles/about/), comme alternative à l'Explorateur de fichiers
+- [TechSpot Downloads](https://www.techspot.com/downloads/7958-rustyfiles.html)
 - [Awesome GPUI](https://github.com/zed-industries/awesome-gpui#productivity), dans la section Productivity
 - [Awesome Rust](https://github.com/rust-unofficial/awesome-rust#file-manager), dans la section File manager
 - [Scoop](https://scoop.sh), depuis son propre bucket (voir [Installation](#installation))

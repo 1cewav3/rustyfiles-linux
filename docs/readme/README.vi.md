@@ -683,6 +683,7 @@ beta đầu tiên trên cùng lõi, còn bản Linux đang lớn dần trên nh�
 ## Có mặt tại
 
 - [AlternativeTo](https://alternativeto.net/software/rustyfiles/about/), như một lựa chọn thay thế File Explorer
+- [TechSpot Downloads](https://www.techspot.com/downloads/7958-rustyfiles.html)
 - [Awesome GPUI](https://github.com/zed-industries/awesome-gpui#productivity), trong mục Productivity
 - [Awesome Rust](https://github.com/rust-unofficial/awesome-rust#file-manager), trong mục File manager
 - [Scoop](https://scoop.sh), từ bucket riêng (xem [Cài đặt](#cài-đặt))

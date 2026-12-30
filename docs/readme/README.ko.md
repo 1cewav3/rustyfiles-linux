@@ -689,6 +689,7 @@ rustyfiles는 아직 젊은 프로젝트이며, 만든 사람은 매일 탐색�
 ## 등록된 곳
 
 - [AlternativeTo](https://alternativeto.net/software/rustyfiles/about/), 파일 탐색기의 대안으로
+- [TechSpot Downloads](https://www.techspot.com/downloads/7958-rustyfiles.html)
 - [Awesome GPUI](https://github.com/zed-industries/awesome-gpui#productivity), 생산성 섹션
 - [Awesome Rust](https://github.com/rust-unofficial/awesome-rust#file-manager), 파일 관리자 섹션
 - [Scoop](https://scoop.sh), 전용 버킷에서([설치](#install) 참고)

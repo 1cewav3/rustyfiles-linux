@@ -678,6 +678,7 @@ rustyfiles ما زال فتيًّا، ويستخدمه مؤلفه كل يوم ب
 ## مُدرَج في
 
 - [AlternativeTo](https://alternativeto.net/software/rustyfiles/about/)، كبديل لمستكشف الملفات
+- [TechSpot Downloads](https://www.techspot.com/downloads/7958-rustyfiles.html)
 - [Awesome GPUI](https://github.com/zed-industries/awesome-gpui#productivity)، في قسم Productivity
 - [Awesome Rust](https://github.com/rust-unofficial/awesome-rust#file-manager)، في قسم File manager
 - [Scoop](https://scoop.sh)، من مستودعه الخاص (انظر [التثبيت](#التثبيت))
