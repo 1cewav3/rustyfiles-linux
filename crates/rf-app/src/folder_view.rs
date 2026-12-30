@@ -6712,6 +6712,37 @@ impl FolderView {
         crate::layouts::set_default(&p, crate::layouts::FolderDefault { layout: self.layout_now(), columns }, cx);
     }
 
+    /// Make the existing default reach previously visited subfolders, after asking what to forget.
+    pub fn reset_subfolder_layouts(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        use crate::prompt::{Button, Kind};
+        let Some(p) = own_layout_key(self.location()) else { return };
+        let n = crate::layouts::subfolder_override_count(&p, cx);
+        if n == 0 {
+            crate::prompt::notice(t!("Varsayılanı alt klasörlerde kullan"), t!("Bu varsayılanı engelleyen kayıtlı bir alt klasör düzeni yok.").to_string(), window, cx);
+            return;
+        }
+        let message = crate::organizer::plural(
+            n,
+            t!("1 alt klasörün kayıtlı görünümü, boyutları, sıralaması ve gruplaması sıfırlanır. Yeniden açıldığında varsayılanı kullanır. Bu işlem geri alınamaz. Bu klasör, sabitlenmiş düzenler, diğer klasör varsayılanları ve sütunlar değişmez."),
+            t!("{n} alt klasörün kayıtlı görünümü, boyutları, sıralaması ve gruplaması sıfırlanır. Yeniden açıldıklarında varsayılanı kullanırlar. Bu işlem geri alınamaz. Bu klasör, sabitlenmiş düzenler, diğer klasör varsayılanları ve sütunlar değişmez."),
+        );
+        crate::prompt::show(
+            t!("Varsayılanı alt klasörlerde kullan"),
+            Some(message),
+            None,
+            vec![
+                Button::new(t!("Uygula"), Kind::Danger, move |_, window, cx| {
+                    crate::layouts::forget_subfolder_overrides(&p, cx);
+                    window.refresh();
+                    Ok(())
+                }),
+                Button::cancel(),
+            ],
+            window,
+            cx,
+        );
+    }
+
     /// "Remove folder default" (issue 3590): drops this folder's default, and with it every
     /// subfolder's inheritance from it. A subfolder's own remembered layout and any default a
     /// deeper folder handed down are left as they are.
