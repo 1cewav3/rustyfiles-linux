@@ -12,7 +12,7 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use crate::fastcopy::{Conflict, NOT_VERIFIED, Resolve, VERIFYING, Verify};
-use crate::fileops::{Tracker, Transfer};
+use crate::fileops::{NoRoom, Tracker, Transfer};
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Copy and move
@@ -537,12 +537,75 @@ fn only_copied(waiting: &[Waiting], tracker: &Tracker) {
     }
 }
 
+/// Whether a move from `src` into `dir` can be a rename. Asked of the folder `src` is in: on an overlay (a live system, a container) a
+/// file can give the number of the disk under it, a folder does not.
+fn same_disk(src: &Path, dir: &Path) -> bool {
+    #[cfg(test)]
+    if OTHER_DISK.get() {
+        return false;
+    }
+    let disk = |p: &Path| std::fs::metadata(p).ok().map(|m| m.dev());
+    src.parent().and_then(disk).is_some_and(|d| disk(dir) == Some(d))
+}
+
+/// Asks until the copies fit (`short` gives the bytes free while they do not), or the user goes on anyway. `false`: cancelled.
+/// WHY: nothing looked at the room, so a copy too big for its disk ran until the disk was full and failed there.
+fn settle_room(short: impl Fn() -> Option<u64>, ask: impl Fn(u64) -> NoRoom) -> bool {
+    while let Some(free) = short() {
+        match ask(free) {
+            NoRoom::Retry => {}
+            NoRoom::Anyway => return true,
+            NoRoom::Cancel => return false,
+        }
+    }
+    true
+}
+
+/// The bytes free when `need` of them do not fit into `room` (free, total). A disk with a total of 0 is one that does not say (some
+/// network and FUSE mounts).
+fn short_of_room(need: u64, room: Option<(u64, u64)>) -> Option<u64> {
+    room.filter(|&(free, total)| total != 0 && free < need).map(|(free, _)| free)
+}
+
+/// The room on `dir`'s disk, `None` when it is not known or says nothing about what fits: files can take less than their size on a
+/// disk that compresses.
+fn room_in(dir: &Path) -> Option<(u64, u64)> {
+    #[cfg(test)]
+    if let Some(room) = ROOM.get() {
+        return room;
+    }
+    (!compresses(dir)).then(|| crate::drives::space_of(dir)).flatten()
+}
+
+/// Whether files written into `dir` are compressed by their file system: the folder is marked so (`chattr +c`), or the whole mount.
+fn compresses(dir: &Path) -> bool {
+    use std::os::fd::AsRawFd;
+    const FS_COMPR_FL: libc::c_long = 0x4;
+    let mut flags: libc::c_long = 0;
+    // SAFETY: the folder stays open, and the call writes no more than the number it is given.
+    let marked = std::fs::File::open(dir).is_ok_and(|f| unsafe { libc::ioctl(f.as_raw_fd(), libc::FS_IOC_GETFLAGS, &mut flags) } == 0) && flags & FS_COMPR_FL != 0;
+    marked || std::fs::canonicalize(dir).is_ok_and(|dir| mount_compresses(&std::fs::read_to_string("/proc/self/mountinfo").unwrap_or_default(), &dir))
+}
+
+/// The same of the mount `dir` is on, by mountinfo's text. (ZFS keeps the setting to itself, and compresses unless told not to.)
+fn mount_compresses(mounts: &str, dir: &Path) -> bool {
+    let lines = mounts.lines().filter_map(|l| Some((l, crate::devices::parse_mountinfo(l).pop()?)));
+    // (of two mounts on one folder the later one is on top)
+    let on = lines.filter(|(_, m)| dir.starts_with(&m.point)).max_by_key(|(_, m)| m.point.components().count());
+    on.is_some_and(|(line, m)| {
+        let option = |o: &str| matches!(o.split_once('=').unwrap_or((o, "")), ("compress" | "compress-force", how) if how != "no" && how != "none");
+        m.fstype == "zfs" || line.rsplit(' ').next().unwrap_or_default().split(',').any(option)
+    })
+}
+
 /// One item to copy or to move: a file, a link, or a whole folder whose name is free.
 struct Item {
     src: PathBuf,
     dst: PathBuf,
     /// The file at `dst` that the user agreed to replace (device and inode).
     replace: Option<(u64, u64)>,
+    /// That file's size: room it gives back.
+    replaced: u64,
 }
 
 /// A name that is taken at the destination.
@@ -576,7 +639,7 @@ impl Plan {
         }
         let (Ok(sm), Ok(dm)) = (std::fs::symlink_metadata(&src), std::fs::symlink_metadata(&dst)) else {
             // the name is free (or the source is gone, which its turn reports)
-            self.items.push(Item { src, dst, replace: None });
+            self.items.push(Item { src, dst, replace: None, replaced: 0 });
             return;
         };
         let id = |m: &std::fs::Metadata| (m.dev(), m.ino());
@@ -616,7 +679,7 @@ impl Plan {
             dst_time: dm.modified().ok(),
         };
         self.clashes.push(Clash { item: self.items.len(), conflict, there: id(&dm) });
-        self.items.push(Item { src, dst, replace: None });
+        self.items.push(Item { src, dst, replace: None, replaced: 0 });
     }
 
     /// Applies the user's answers, one for each clash.
@@ -627,7 +690,10 @@ impl Plan {
             let (c, item) = (clash.conflict, &mut self.items[clash.item]);
             match answer {
                 Resolve::Skip => skip[clash.item] = true,
-                Resolve::Replace if !c.mismatched() => item.replace = Some(clash.there),
+                Resolve::Replace if !c.mismatched() => {
+                    item.replace = Some(clash.there);
+                    item.replaced = c.dst_size;
+                }
                 // (numbered from there when it is taken as well)
                 Resolve::As(name) if plain_name(&name) => item.dst = c.dst.with_file_name(name),
                 // a file and a folder cannot replace each other: both are kept, as on Windows
@@ -675,7 +741,7 @@ pub fn transfer(kind: Transfer, sources: &[PathBuf], dest_dir: &Path, tracker: &
                 continue;
             }
             let dst = keep_both_name(dest_dir, &name.to_string_lossy(), src.is_dir());
-            plan.items.push(Item { src: src.clone(), dst, replace: None });
+            plan.items.push(Item { src: src.clone(), dst, replace: None, replaced: 0 });
             continue;
         }
         if is_inside(dest_dir, src) {
@@ -705,19 +771,32 @@ pub fn transfer(kind: Transfer, sources: &[PathBuf], dest_dir: &Path, tracker: &
     // Borrow the final paths from the plan (issue 5636). A scan here did nearly 50 million
     // path comparisons before the first of 10,000 distinct files could be copied.
     let mut taken = HashSet::with_capacity(plan.items.len());
-    for Item { src, dst, replace } in plan.items.iter_mut() {
+    for Item { src, dst, replace, replaced } in plan.items.iter_mut() {
         if taken.contains(dst.as_path()) {
             let name = dst.file_name().unwrap_or_default().to_string_lossy().into_owned();
             *dst = free_name(dst.parent().unwrap_or(Path::new(".")), &name, src.is_dir(), &taken);
             *replace = None;
+            *replaced = 0;
         }
         taken.insert(dst.as_path());
     }
     drop(taken);
 
     let mut totals = Totals::default();
+    let (mut arriving, mut replaced) = (0u64, 0u64);
     for item in &plan.items {
+        let before = totals.bytes;
         measure(&item.src, &mut totals);
+        // (a move on one disk is a rename: it needs no room)
+        if kind == Transfer::Copy || !same_disk(&item.src, dest_dir) {
+            arriving += totals.bytes - before;
+            replaced += item.replaced;
+        }
+    }
+    let need = arriving.saturating_sub(replaced);
+    let ask = |free| tracker.no_room.as_ref().map_or(NoRoom::Anyway, |ask| ask(dest_dir, need, free));
+    if !settle_room(|| short_of_room(need, room_in(dest_dir)), ask) {
+        return Ok(false);
     }
     let mut run = Run { tracker, done_items: 0, total_items: totals.items, done_bytes: 0, total_bytes: totals.bytes, last_report: None, errors: Vec::new() };
     tracker.bytes.set(0, totals.bytes);
@@ -966,6 +1045,8 @@ pub fn delete_tracked(paths: &[PathBuf], permanent: bool, tracker: &Tracker) -> 
 thread_local! {
     /// Set by a test: moves go to another disk, so they copy and remove instead of renaming.
     static OTHER_DISK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Set by a test: what the destination's disk says of its room, `(free, total)`.
+    static ROOM: std::cell::Cell<Option<Option<(u64, u64)>>> = const { std::cell::Cell::new(None) };
 }
 
 #[cfg(test)]
@@ -2024,6 +2105,94 @@ mod tests {
             (2_000_000_001, false, false, false),
         ] {
             assert_eq!((same(Transfer::Copy, ns, false), same(Transfer::Move, ns, false), same(Transfer::Move, ns, true)), (copy, moved, moved_to_exfat), "{ns} ns apart");
+        }
+    }
+
+    /// Transfers with so much room, `(free, total)`, on the destination's disk. Gives the result and what was asked: (bytes needed, bytes free).
+    fn with_room(room: Option<(u64, u64)>, kind: Transfer, sources: &[PathBuf], out: &Path, answer: impl Fn(usize) -> NoRoom + Send + Sync + 'static) -> (bool, Vec<(u64, u64)>) {
+        let asked = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let (seen, folder) = (asked.clone(), out.to_path_buf());
+        let (mut t, _) = answering(|name| if name.starts_with("skipped") { Resolve::Skip } else { Resolve::Replace });
+        t.no_room = Some(Box::new(move |at, need, free| {
+            assert_eq!(at, folder);
+            let mut seen = seen.lock().unwrap();
+            seen.push((need, free));
+            answer(seen.len())
+        }));
+        ROOM.set(Some(room));
+        let r = transfer(kind, sources, out, &t);
+        ROOM.set(None);
+        let asked = asked.lock().unwrap().clone();
+        (r.unwrap(), asked)
+    }
+
+    #[test]
+    fn a_copy_that_does_not_fit_asks_before_anything_is_written() {
+        let d = scratch("room");
+        let out = d.join("out");
+        put(&d.join("folder/a"), "0123456789");
+        put(&d.join("folder/sub/b"), "0123456789");
+        let src = [d.join("folder")];
+        assert_eq!(with_room(Some((19, 100)), Transfer::Copy, &src, &out, |_| NoRoom::Cancel), (false, vec![(20, 19)]));
+        assert_eq!(std::fs::read_dir(&out).unwrap().count(), 0, "Cancel: nothing is written");
+        // "Try again" looks at the disk again
+        let made_room = |n| {
+            if n == 2 {
+                ROOM.set(Some(Some((20, 100))));
+            }
+            NoRoom::Retry
+        };
+        assert_eq!(with_room(Some((19, 100)), Transfer::Copy, &src, &out, made_room), (true, vec![(20, 19); 2]));
+        assert_eq!(text(&out.join("folder/sub/b")), "0123456789");
+        std::fs::remove_dir_all(&out).unwrap();
+        assert_eq!(with_room(Some((19, 100)), Transfer::Copy, &src, &out, |_| NoRoom::Anyway), (true, vec![(20, 19)]));
+        std::fs::remove_dir_all(&out).unwrap();
+        // a move to another disk copies too
+        let moved = on_another_disk(|| with_room(Some((19, 100)), Transfer::Move, &src, &out, |_| NoRoom::Cancel));
+        assert_eq!(moved, (false, vec![(20, 19)]));
+        assert!(d.join("folder/a").exists());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_transfer_that_fits_or_cannot_be_judged_is_not_asked_about() {
+        let d = scratch("room-enough");
+        let out = d.join("out");
+        let never = |_: usize| -> NoRoom { panic!("there is nothing to ask") };
+        let fresh = || {
+            let _ = std::fs::remove_dir_all(&d);
+            for name in ["a", "replaced", "skipped", "folder/a", "folder/skipped"] {
+                put(&d.join(name), "0123456789");
+            }
+            for name in ["replaced", "skipped", "folder/skipped"] {
+                put(&out.join(name), "0123456");
+            }
+        };
+        // (free, total): it fits; a network mount that says 0 of 0; a file system that does not say
+        for room in [Some((10, 100)), Some((0, 0)), None] {
+            fresh();
+            assert!(with_room(room, Transfer::Copy, &[d.join("a")], &out, never).0);
+        }
+        // a skipped file needs no room, and a replaced one gives its own back
+        fresh();
+        assert!(with_room(Some((3, 100)), Transfer::Copy, &[d.join("replaced"), d.join("skipped")], &out, never).0);
+        // a move on one disk copies nothing, into a folder that is there as well
+        fresh();
+        assert!(with_room(Some((0, 100)), Transfer::Move, &[d.join("a"), d.join("replaced"), d.join("folder")], &out, never).0);
+        assert_eq!(all_in(&out), ["a", "folder/", "folder/a", "folder/skipped", "replaced", "skipped"]);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// Files can take less room than their size on such a disk, so a sum of sizes says nothing (Fedora sets its btrfs up like this).
+    #[test]
+    fn only_a_disk_that_compresses_is_known_as_one() {
+        let mounts = "29 1 0:20 / / rw - btrfs /dev/a rw,ssd,subvol=/\n\
+            30 29 0:21 / /data rw - btrfs /dev/b rw,compress=zstd:1,ssd\n\
+            31 30 0:22 / /data/usb rw - ext4 /dev/c rw\n\
+            32 29 0:23 / /my\\040pool rw - zfs pool/a rw,xattr\n\
+            33 29 0:24 / /off rw - btrfs /dev/d rw,compress=no\n";
+        for (dir, want) in [("/home", false), ("/data", true), ("/data/films", true), ("/data/usb/x", false), ("/my pool/x", true), ("/database", false), ("/off", false)] {
+            assert_eq!(mount_compresses(mounts, Path::new(dir)), want, "{dir}");
         }
     }
 }

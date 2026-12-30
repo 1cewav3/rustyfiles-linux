@@ -313,6 +313,17 @@ pub(crate) async fn ask_no_room(folder: PathBuf, need: u64, free: u64, handle: A
     use fileops::NoRoom;
     use rf_ui::IconName as L;
     let disk = folder.components().next().map(|c| c.as_os_str().to_string_lossy().into_owned()).unwrap_or_default();
+    // (every path on Linux begins with "/": the disk is the drive the folder is on, under the name it has in the sidebar)
+    #[cfg(target_os = "linux")]
+    let disk = {
+        let at = folder.clone();
+        let find = move || {
+            let at = at.canonicalize().unwrap_or(at);
+            let drives = rf_win::drives::list_drives().into_iter().filter(|d| at.starts_with(&d.root));
+            drives.max_by_key(|d| d.root.components().count()).map(|d| crate::places::drive_name(&d))
+        };
+        cx.background_executor().spawn(async move { find() }).await.unwrap_or(disk)
+    };
     let name = folder.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| folder.display().to_string());
     let place = folder.parent().map(|d| SharedString::from(d.display().to_string()));
     let title = t!("{disk} üzerinde yeterli yer yok").replace("{disk}", &disk);
