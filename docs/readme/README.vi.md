@@ -90,6 +90,7 @@
 > không phải của tôi, và tệp mà rustyfiles.org cho tải không phải tệp của chúng tôi. Không ai thuộc rustyfiles sẽ bảo bạn dán lệnh vào
 > PowerShell hay hộp Run để cài đặt hoặc sửa lỗi: bình luận hay tin nhắn nào làm vậy đều là mã độc. GitHub hiện mã SHA-256 của từng tệp phát hành
 > ngay bên cạnh, và ghi chú của mỗi bản phát hành đều kết thúc bằng kết quả quét VirusTotal.
+> rustyfiles không có nhóm hay kênh nào trên Telegram: nhóm nào mời dùng bản "beta" ở đó đều không phải của chúng tôi. Ngoài GitHub, bạn có thể tìm chúng tôi trên [Discord](https://discord.gg/rustyfiles), [X](https://x.com/rustyfilesapp), [Reddit](https://www.reddit.com/r/rustyfilesapp/) và [YouTube](https://www.youtube.com/@rustyfilesapp).
 
 <p align="center">
   <a href="https://trendshift.io/repositories/346358?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-346358"><img alt="rustyfiles trên Trendshift: kho mã nổi bật trong ngày" src="https://trendshift.io/api/badge/trendshift/repositories/346358/daily" width="250" height="55"></a>

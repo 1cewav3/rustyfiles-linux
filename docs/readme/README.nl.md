@@ -91,6 +91,7 @@
 > zijn niet van mij, en de download die rustyfiles.org aanbood was niet ons bestand. Niemand van rustyfiles zal je vragen om een opdracht in
 > PowerShell of in het venster Uitvoeren te plakken om het te installeren of te repareren: een reactie of bericht dat dat wel doet, is malware.
 > GitHub toont de SHA-256 van elk releasebestand ernaast, en de opmerkingen van elke release eindigen met de VirusTotal-scans.
+> rustyfiles heeft geen groep of kanaal op Telegram: een groep die daar een "bèta" aanbiedt, is niet van ons. Buiten GitHub vind je ons op [Discord](https://discord.gg/rustyfiles), [X](https://x.com/rustyfilesapp), [Reddit](https://www.reddit.com/r/rustyfilesapp/) en [YouTube](https://www.youtube.com/@rustyfilesapp).
 
 <p align="center">
   <a href="https://trendshift.io/repositories/346358?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-346358"><img alt="rustyfiles op Trendshift: repository van de dag" src="https://trendshift.io/api/badge/trendshift/repositories/346358/daily" width="250" height="55"></a>
