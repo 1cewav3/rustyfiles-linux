@@ -44,7 +44,7 @@ pub fn register(cx: &App) {
 pub fn for_gdi(family: &str) {
     static ADDED: std::sync::Once = std::sync::Once::new();
     if family.trim().eq_ignore_ascii_case(INAL_SANS) {
-        ADDED.call_once(|| rf_win::text_mask::add_fonts([FONTS[0]]));
+        ADDED.call_once(|| rf_win::text_mask::add_fonts([FONTS[0], FONTS[2]]));
     }
 }
 
