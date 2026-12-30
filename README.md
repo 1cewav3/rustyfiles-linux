@@ -35,14 +35,44 @@ what was tried and what was not.
 - The Dock, the desktop and the window switcher are Windows only, as in the original. Sound in previews, dragging out of the
   Shelf and the details shown on hover are still missing.
 
-**Build it**
+**Build and install it**
 
-```
-# Debian/Ubuntu names; other systems have the same libraries under their own names
-sudo apt-get install build-essential pkg-config libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev libfreetype-dev libfontconfig1-dev
-cargo build --release -p rf-app --bin rustyfiles
-target/release/rustyfiles
-```
+There are no downloads of this fork: you build it, then install it for your user. It needs Rust 1.100 or newer
+([rustup.rs](https://rustup.rs)) and a few libraries.
+
+1. Get the libraries and the code. The package names are Debian's and Ubuntu's; other systems have the same libraries under
+   their own names (Fedora: `libxcb-devel libxkbcommon-devel libxkbcommon-x11-devel freetype-devel fontconfig-devel`).
+
+   ```
+   sudo apt-get install build-essential pkg-config libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev libfreetype-dev libfontconfig1-dev
+   git clone https://github.com/1cewav3/rustyfiles-linux.git
+   cd rustyfiles-linux
+   ```
+
+2. Build it. The first build takes a while (20 minutes or more on a laptop) and several GB of memory.
+
+   ```
+   cargo build --release -p rf-app --bin rustyfiles
+   ```
+
+3. Install it for your user, without root: the program, its icon and its entry in the application menu.
+
+   ```
+   install -Dm755 target/release/rustyfiles ~/.local/bin/rustyfiles
+   install -Dm644 crates/rf-app/assets/rustyfiles.png ~/.local/share/icons/hicolor/256x256/apps/rustyfiles.png
+   install -Dm644 crates/rf-app/assets/rustyfiles.svg ~/.local/share/icons/hicolor/scalable/apps/rustyfiles.svg
+   mkdir -p ~/.local/share/applications
+   sed "s|/usr/bin/rustyfiles|$HOME/.local/bin/rustyfiles|" packaging/linux/rustyfiles.desktop > ~/.local/share/applications/rustyfiles.desktop
+   ```
+
+   rustyfiles is then in the application menu, and `rustyfiles` starts it from a terminal if `~/.local/bin` is on your `PATH`.
+   To open folders with it by default, turn that on in its Settings.
+
+To update, pull, build and run step 3 again. To remove it, delete those four files; its settings are in `~/.config/rustyfiles`
+and its other data in `~/.local/share/rustyfiles`.
+
+The original project's scripts for a `.deb`, an `.rpm` and an AppImage are in `packaging/linux/` (`build-deb.sh`,
+`build-rpm.sh`, `build-appimage.sh`). They have not been run for this fork.
 
 The download links further down this page are the original project's official builds. They do not contain this fork's changes.
 Found a problem with something listed above? It is this fork's, not the original project's: please do not report it there.
