@@ -7007,6 +7007,9 @@ impl Workspace {
         let vertical = cx.global::<crate::settings::Settings>().dual_pane_vertical;
         let mut items = vec![
             Item::action(t!("Yeni pencere"), MenuIcon::Lucide(L::AppWindow), |w, cx| w.dispatch_action(Box::new(NewWindow), cx)).hint("Ctrl+N"),
+            // (small and always on top: a program on Linux can neither place its window nor keep it on top, Wayland has no request for
+            // it, and the row did nothing)
+            #[cfg(windows)]
             if self.compact.is_some() {
                 Item::action(t!("Kompakt görünümden çık"), MenuIcon::Lucide(L::Maximize2), with(|ws, w, cx| ws.toggle_compact(w, cx)))
             } else {
@@ -11206,12 +11209,12 @@ impl Workspace {
                     })),
             )
             .child(crate::text_menu::bin_search(&search, p))
-            .child(
+            .children(crate::recycle_view::HAS_SETTINGS.then(|| {
                 cmd("rb-settings", L::Settings, "Geri Dönüşüm Kutusu ayarları", true)
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.active_tab().clone().update(cx, |v, cx| v.bin_view(cx)).update(cx, |v, cx| v.open_settings(window, cx));
-                    })),
-            )
+                    }))
+            }))
             .into_any_element()
     }
 

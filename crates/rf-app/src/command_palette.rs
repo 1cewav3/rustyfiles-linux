@@ -34,12 +34,18 @@ fn offered(mut cmds: Vec<Cmd>, terminal: bool) -> Vec<Cmd> {
         let ours = [crate::i18n::t("Terminalde aç"), crate::i18n::t("Terminalde yönetici olarak aç")];
         cmds.retain(|c| !ours.contains(&c.label));
     }
-    // (Linux has no administrator terminal to open: see `ctx_menu::with_admin_terminal`)
-    if cfg!(target_os = "linux") {
-        let admin = crate::i18n::t("Terminalde yönetici olarak aç");
-        cmds.retain(|c| c.label != admin);
-    }
+    cmds.retain(on_this_system);
     cmds
+}
+
+/// The commands that do nothing on Linux: there is no administrator terminal to open (`ctx_menu::with_admin_terminal`) and no mapped
+/// drive to disconnect, and a program there cannot keep its window on top (Wayland has no request for it), which the compact view
+/// needs too.
+const WINDOWS_ONLY: [&str; 4] = ["Terminalde yönetici olarak aç", "Ağ sürücüsü bağlantısını kes…", "Her zaman üstte", "Kompakt görünüm"];
+
+/// Whether the palette, and the list of shortcuts in Settings, have this command on this system.
+fn on_this_system(c: &Cmd) -> bool {
+    !cfg!(target_os = "linux") || !WINDOWS_ONLY.contains(&c.source)
 }
 
 fn commands() -> Vec<Cmd> {
@@ -176,6 +182,7 @@ fn shortcut_commands() -> impl Iterator<Item = Cmd> {
 /// Every command for the shortcut editor: (label, default keys, action short name).
 pub fn shortcut_entries() -> Vec<(&'static str, &'static str, String)> {
     shortcut_commands()
+        .filter(on_this_system)
         .map(|c| {
             let name = (c.action)().name().rsplit("::").next().unwrap_or_default().to_string();
             (c.label, c.keys, name)
@@ -634,10 +641,11 @@ mod tests {
     #[test]
     fn the_terminal_commands_are_offered_only_where_a_terminal_can_start() {
         let all = commands().len();
-        // (on Linux the administrator one is never offered: there is no such terminal)
-        assert_eq!(offered(commands(), true).len(), all - usize::from(cfg!(target_os = "linux")));
+        // (on Linux the administrator one is never offered, nor the others that only Windows can carry out)
+        let left_out = if cfg!(target_os = "linux") { super::WINDOWS_ONLY.len() } else { 0 };
+        assert_eq!(offered(commands(), true).len(), all - left_out);
         let without = offered(commands(), false);
-        assert_eq!(without.len(), all - 2);
+        assert_eq!(without.len(), all - 2 - left_out.saturating_sub(1));
         for key in ["Terminalde aç", "Terminalde yönetici olarak aç"] {
             assert!(without.iter().all(|c| c.label != crate::i18n::t(key)));
         }

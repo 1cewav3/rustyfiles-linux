@@ -727,7 +727,8 @@ impl LookWindow {
                     cx.defer(move |cx| super::LookManager::toggle_pin(handle, cx));
                 })),
             )
-            .child(self.button("look-top", L::Layers, t!("Üstte tut").into(), self.topmost, p).on_click(cx.listener(|v, _, _, cx| {
+            // (no program can keep its window on top on Wayland, nor does this one on X11: the button only lit up there)
+            .children(cfg!(windows).then(|| self.button("look-top", L::Layers, t!("Üstte tut").into(), self.topmost, p).on_click(cx.listener(|v, _, _, cx| {
                 let on = !v.topmost;
                 v.set_topmost(on, cx);
                 // remembered for the next preview too: the choice is made here, not only in Settings
@@ -737,7 +738,7 @@ impl LookWindow {
                         s.save();
                     });
                 }
-            })))
+            }))))
             // (Windows' share sheet: Linux has none, and the button did nothing there)
             .children((!cfg!(target_os = "linux")).then(|| {
                 self.button("look-share", L::Share, t!("Paylaş").into(), false, p).on_click(cx.listener(|v, _, window, cx| v.share(window, cx)))

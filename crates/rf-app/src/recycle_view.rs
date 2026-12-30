@@ -192,6 +192,9 @@ fn arrange_groups(items: &Rows, order: &[usize], group: GroupBy) -> Vec<(String,
 
 /// Where the bin's grouping is remembered, beside the folders' own layouts.
 const BIN_LAYOUT: &str = "::recycle-bin";
+/// Whether the bin has settings of its own to show: a size for each drive and a question before deleting, on Windows. Linux' trash has
+/// neither, and the dialog opened empty there and said "saved".
+pub(crate) const HAS_SETTINGS: bool = cfg!(windows);
 
 /// Whether the search box's text `q` (already folded and trimmed) lets the row of `it` through.
 fn matches(it: &RecycleItem, q: &str) -> bool {
@@ -1052,9 +1055,11 @@ impl RecycleView {
         }
         items.push(Item::Separator);
         items.push(Item::sub(t!("Gruplandır"), MenuIcon::Lucide(L::ListTree), self.group_items(cx)));
-        items.push(Item::action(t!("Geri Dönüşüm Kutusu ayarları…"), MenuIcon::Lucide(L::Settings), move |window, cx| {
-            let _ = me.update(cx, |v, cx| v.open_settings(window, cx));
-        }));
+        if HAS_SETTINGS {
+            items.push(Item::action(t!("Geri Dönüşüm Kutusu ayarları…"), MenuIcon::Lucide(L::Settings), move |window, cx| {
+                let _ = me.update(cx, |v, cx| v.open_settings(window, cx));
+            }));
+        }
         fluent_menu::show(Menu { quick: Vec::new(), items }, window.mouse_position(), window, cx);
     }
 }
@@ -1409,9 +1414,9 @@ impl Render for RecycleView {
             .child(
                 button("rb-group", L::ListTree, t!("Gruplandır"), true, &p).on_click(cx.listener(|this, ev: &ClickEvent, window, cx| this.group_menu(ev.position(), window, cx))),
             )
-            .child(
-                button("rb-settings", L::Settings, t!("Ayarlar"), true, &p).on_click(cx.listener(|this, _, window, cx| this.open_settings(window, cx))),
-            ));
+            .children(HAS_SETTINGS.then(|| {
+                button("rb-settings", L::Settings, t!("Ayarlar"), true, &p).on_click(cx.listener(|this, _, window, cx| this.open_settings(window, cx)))
+            })));
 
         let body: AnyElement = if (self.activity.loading && self.items.is_empty()) || (self.activity.arranging && matching == 0) {
             div().p_6().text_sm().text_color(p.text_secondary).child(t!("Yükleniyor…")).into_any_element()
