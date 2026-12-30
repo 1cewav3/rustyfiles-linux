@@ -172,7 +172,7 @@ gpui::actions!(
 );
 
 pub const FOLDER_CTX: &str = "FolderView";
-/// Selecting same-type items should not take the shortcut from a text field.
+/// Where a key the user gives to "Select the same type" works: not in a text field.
 const SAME_TYPE_CTX: &str = "FolderView && !Input";
 /// The folder tree's key context. Tab is bound in it (to [`LeaveTree`]) because rf-ui binds Tab at the window's
 /// root to "focus the next tab stop": a binding is matched before any key listener is asked, so the tree's own key handler never
@@ -462,7 +462,6 @@ fn bind(cx: &mut App) {
         KeyBinding::new("shift-pagedown", ExtendPageDown, f),
         KeyBinding::new("shift-pageup", ExtendPageUp, f),
         KeyBinding::new("ctrl-a", SelectAll, f),
-        KeyBinding::new("ctrl-s", SelectSameType, Some(SAME_TYPE_CTX)),
         KeyBinding::new("shift-down", ExtendNext, f),
         KeyBinding::new("shift-up", ExtendPrev, f),
         KeyBinding::new("pagedown", PageDown, f),
@@ -703,8 +702,9 @@ mod tests {
     }
 
     #[test]
-    fn ctrl_s_selects_same_type_in_the_file_list_only() {
+    fn a_key_given_to_select_the_same_type_works_in_the_file_list_only() {
         use super::{SelectSameType, SAME_TYPE_CTX};
+        // (it has no key of its own: Ctrl+S is "save" everywhere else)
         let map = Keymap::new(vec![KeyBinding::new("ctrl-s", SelectSameType, Some(SAME_TYPE_CTX))]);
         let runs = |contexts: &[&str]| {
             let contexts: Vec<_> = contexts.iter().map(|c| gpui::KeyContext::parse(c).unwrap()).collect();

@@ -268,7 +268,6 @@ const MENU_KEYS: &[(&str, &str)] = &[
     ("Ctrl+Y", "Redo"),
     ("Ctrl+H", "ToggleHidden"),
     ("Ctrl+A", "SelectAll"),
-    ("Ctrl+S", "SelectSameType"),
     ("Ctrl+,", "GoSettings"),
     ("Ctrl+Shift+1", "ViewDetails"),
     ("Ctrl+Shift+2", "ViewGrid"),
@@ -350,6 +349,11 @@ pub fn menu_keys(built_in: &'static str, cx: &App) -> SharedString {
         .and_then(|(_, action)| custom_keys(action, cx))
         .map(|keys| pretty(&keys).into())
         .unwrap_or_else(|| built_in.into())
+}
+
+/// A menu row's keys for a command that has none of its own: the ones the user gave it, else nothing.
+pub fn given_keys(action: &str, cx: &App) -> SharedString {
+    custom_keys(action, cx).filter(|keys| !is_cleared(keys)).map(|keys| pretty(&keys)).unwrap_or_default().into()
 }
 
 /// A button's tooltip with the keys its command has now (issue 6326: a changed shortcut went on showing the built-in one): "Yenile  (F5)"
