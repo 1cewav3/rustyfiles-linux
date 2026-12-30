@@ -533,6 +533,7 @@ pub(crate) const PLACEMENT: &[Place] = {
     p("dock_network_speed", Some(DockTray), Top),
     p("dock_volume_bar", Some(DockTray), Top),
     p("dock_network_brightness", Some(DockTray), Top),
+    p("dock_clock_clips", Some(DockTray), Top),
     p("dock_language_hint", Some(DockTray), Top),
     // 1.3 dock/alttab
     p("shell_own_switcher", Some(DockAltTab), Hero),

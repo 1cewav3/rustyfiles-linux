@@ -2700,6 +2700,9 @@ pub struct Settings {
     pub dock_volume_bar: bool,
     /// The wheel over the Dock's network symbol turns the brightness of every display that answers (off).
     pub dock_network_brightness: bool,
+    /// The wheel over the Dock's clock goes through rustyfiles' clipboard history on the right island, and an entry rested on is copied
+    /// again (off).
+    pub dock_clock_clips: bool,
     /// The app's name under each icon of the middle island (off). Issue 137: "would really like to see app names under the icon".
     pub dock_labels: bool,
     /// One colour for the Dock's text, `#RRGGBB` (empty: the look's own, light on dark glass and dark on light glass). A user wanted
@@ -3700,6 +3703,7 @@ impl Default for Settings {
             dock_network_speed: false,
             dock_volume_bar: true,
             dock_network_brightness: false,
+            dock_clock_clips: false,
             dock_labels: false,
             dock_text_color: String::new(),
             dock_windows_font: false,

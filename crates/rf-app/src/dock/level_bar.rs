@@ -62,6 +62,11 @@ impl Glide {
         self.target = target;
     }
 
+    /// The whole way moved by `by`: where it is, where it goes; nothing of its motion changes.
+    pub fn shift(&mut self, by: f32) {
+        self.target += by;
+    }
+
     pub fn settled(&self, now: u64) -> bool {
         now.saturating_sub(self.start) as f32 >= self.spring.settle_ms(self.from.0, self.from.1, 0.002)
     }

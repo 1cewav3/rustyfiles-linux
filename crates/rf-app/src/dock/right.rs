@@ -37,6 +37,7 @@ use rf_win::sysstatus::network::NetworkSnapshot;
 
 use super::backdrop::IslandGlass;
 use super::host::{Kind, MonId};
+use super::clip_strip::{self, ClipStrip, Phase};
 use super::level_bar::{Kind as Bar, LevelBar};
 use super::look::Palette;
 use super::net_speed;
@@ -86,6 +87,8 @@ pub struct RightIsland {
     bar: Option<LevelBar>,
     bar_serial: u64,
     bright: Bright,
+    /// The clipboard history on the island, while the wheel is turned over the clock (`clip_strip.rs`).
+    clips: Clips,
     /// The network's speed as last read (`dock_network_speed`): `None` with the setting off, before the second reading and while no
     /// network card is up.
     speed: Option<net_speed::Texts>,
@@ -164,7 +167,7 @@ impl RightIsland {
             })
             .detach();
         }
-        let mut island = RightIsland { glass, mon, content, lines, seconds: clock_seconds_on(cx), clock_task: None, reported, tray_extra: 0.0, focus: None, drives_read: false, status_press: None, lang: Default::default(), lang_task: None, vol_rest: 0.0, bar: None, bar_serial: 0, bright: Bright::default(), tip_on: None, desktop_hold: None, ime_icons: Default::default(), speed: None, speed_task: None, tray_turn: rf_win::dock::grow::Motion::closed(), controls_from: None, controls_open: false, clock_measure: None };
+        let mut island = RightIsland { glass, mon, content, lines, seconds: clock_seconds_on(cx), clock_task: None, reported, tray_extra: 0.0, focus: None, drives_read: false, status_press: None, lang: Default::default(), lang_task: None, vol_rest: 0.0, bar: None, bar_serial: 0, bright: Bright::default(), clips: Clips::default(), tip_on: None, desktop_hold: None, ime_icons: Default::default(), speed: None, speed_task: None, tray_turn: rf_win::dock::grow::Motion::closed(), controls_from: None, controls_open: false, clock_measure: None };
         cx.observe_global::<super::sysstate::SysState>(|_, cx| cx.notify()).detach();
         island.start_clock(cx);
         island.network_speed_changed(cx);
@@ -1574,6 +1577,216 @@ impl RightIsland {
         .detach();
     }
 
+    /// The wheel was turned over the clock, or anywhere on the island once the strip is on it: the next copied entry, or the one before.
+    fn clock_scrolled(&mut self, ev: &ScrollEvent, cx: &mut Context<Self>) {
+        if !cx.try_global::<crate::settings::Settings>().is_some_and(|s| s.dock_clock_clips) {
+            return;
+        }
+        // (down the wheel is down the list)
+        let down = -wheel_notches(&mut self.clips.rest, ev);
+        if down == 0 {
+            return;
+        }
+        cx.stop_propagation();
+        if let Some(strip) = self.clips.strip.as_mut().filter(|s| s.phase() != Phase::Leaving) {
+            strip.turn(down, super::backdrop::now_ms(), crate::settings::animations());
+            cx.notify();
+            return;
+        }
+        self.clips.waiting = (self.clips.waiting + down).max(0);
+        if self.clips.waiting == 0 || self.clips.loading {
+            return;
+        }
+        let Some(rows) = crate::clip_panel::snapshot(cx) else {
+            self.clips.waiting = 0;
+            return;
+        };
+        self.clips.loading = true;
+        cx.spawn(async move |this, cx| {
+            let mut rows = rows.await;
+            // (the newest first, a pinned one at its own time: the panel lists those on top)
+            rows.sort_by_key(|r| std::cmp::Reverse((r.at_ms, r.id)));
+            let _ = this.update(cx, |me, cx| me.open_clips(rows, cx));
+        })
+        .detach();
+    }
+
+    fn open_clips(&mut self, rows: Vec<crate::clip_panel::Row>, cx: &mut Context<Self>) {
+        self.clips.loading = false;
+        let down = std::mem::take(&mut self.clips.waiting);
+        let fits = !super::host::vertical(cx) && super::panel::open_on(self.mon, cx).is_none() && super::grow_host::island_fade(self.mon, Kind::Right, cx).is_none();
+        if rows.is_empty() || down == 0 || !fits {
+            return;
+        }
+        let mut strip = ClipStrip::new(rows);
+        strip.turn(down, super::backdrop::now_ms(), crate::settings::animations());
+        self.clips.strip = Some(strip);
+        self.bar = None;
+        // (the clock the tip hangs over is on its way out)
+        if self.tip_on.take().is_some() {
+            cx.defer(|cx| super::tray_tip::hover(None, cx));
+        }
+        cx.notify();
+        // Looked at while it is there: an entry rested on long enough, a tick shown long enough, and the pointer, whose leaving the
+        // toolkit does not tell when it never moved over the strip itself.
+        self.clips.watch = Some(cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_millis(50)).await;
+                if !this.update(cx, |me, cx| me.watch_clips(cx)).unwrap_or(false) {
+                    return;
+                }
+            }
+        }));
+        use futures::StreamExt as _;
+        self.clips.pictures = crate::clip_panel::file_pictures(cx).map(|mut made| {
+            cx.spawn(async move |this, cx| {
+                while let Some((id, picture)) = made.next().await {
+                    let shown = this.update(cx, |me, cx| {
+                        let Some(strip) = me.clips.strip.as_mut() else { return false };
+                        if let Some(row) = strip.rows.iter_mut().find(|r| r.id == id) {
+                            row.thumb = Some(picture);
+                            cx.notify();
+                        }
+                        true
+                    });
+                    if !shown.unwrap_or(false) {
+                        return;
+                    }
+                }
+            })
+        });
+    }
+
+    /// One look at the strip; false when it is over.
+    fn watch_clips(&mut self, cx: &mut Context<Self>) -> bool {
+        let (now, animate) = (super::backdrop::now_ms(), crate::settings::animations());
+        let away = rf_win::dock::hit::pointer_over_window(self.glass.borrow().hwnd()) == Some(false);
+        let Some(strip) = self.clips.strip.as_mut() else { return false };
+        match strip.phase() {
+            Phase::Leaving => {
+                // (an island that is not drawn would keep it)
+                if strip.gone(now) {
+                    self.clips.strip = None;
+                    self.clips.pictures = None;
+                    cx.notify();
+                    return false;
+                }
+            }
+            Phase::Copying => {}
+            Phase::Looking if away => {
+                strip.leave(now, animate);
+                cx.notify();
+            }
+            Phase::Copied if strip.told(now) => {
+                strip.leave(now, animate);
+                cx.notify();
+            }
+            Phase::Looking if strip.due(now) => self.copy_clip(cx),
+            Phase::Looking | Phase::Copied => {}
+        }
+        true
+    }
+
+    /// The entry the strip stands on goes to the clipboard.
+    fn copy_clip(&mut self, cx: &mut Context<Self>) {
+        let Some(strip) = self.clips.strip.as_mut().filter(|s| s.phase() == Phase::Looking) else { return };
+        let Some(id) = strip.current().map(|r| r.id) else { return };
+        strip.copying(super::backdrop::now_ms());
+        let copy = crate::clip_panel::copy_entry(id, cx);
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let done = match copy {
+                Some(copy) => copy.await,
+                None => false,
+            };
+            let _ = this.update(cx, |me, cx| {
+                // (the same entry: one turned to meanwhile is not the copied one)
+                if let Some(strip) = me.clips.strip.as_mut().filter(|s| s.current().is_some_and(|r| r.id == id)) {
+                    strip.copied(done, super::backdrop::now_ms(), crate::settings::animations());
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// The entries of the strip and the outline that fills, over the island's row. The wheel and a click anywhere on it are the strip's.
+    fn clips_element(&self, strip: &ClipStrip<crate::clip_panel::Row>, pages: &[clip_strip::Page], now: u64, pal: Palette, k: f32, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let height = super::host::side_height_on(self.mon, cx);
+        let accent: Hsla = gpui::rgb(cx.try_global::<super::look::Env>().map_or(0x0078D4, |e| e.accent)).into();
+        let copied = strip.phase() == Phase::Copied;
+        let mut el = div().id("dock-clip-strip").absolute().inset_0().overflow_hidden();
+        for p in pages {
+            let Some(row) = p.page.checked_sub(1).and_then(|i| strip.rows.get(i)) else { continue };
+            let (icon, title) = crate::clip_panel::label(&row.shown);
+            let under = if copied { crate::t!("Kopyalandı").to_string() } else { copied_ago(row.at_ms) };
+            let picture = match row.thumb.clone() {
+                _ if copied => Icon::new(L::Check).size(px(18. * k)).text_color(accent).into_any_element(),
+                Some(t) => img(t).max_w(px(44. * k)).max_h(px((height - 14.) * k)).object_fit(ObjectFit::Contain).rounded(px(4. * k)).into_any_element(),
+                None => Icon::new(icon).size(px(STATUS_GLYPH * k)).text_color(pal.text().hsla()).into_any_element(),
+            };
+            el = el.child(
+                h_flex()
+                    .absolute()
+                    .left_0()
+                    .right_0()
+                    .top(px(p.below * height * k))
+                    .h(px(height * k))
+                    .pl(px(12. * k))
+                    .pr(px(16. * k))
+                    .gap(px(10. * k))
+                    .items_center()
+                    .opacity(p.alpha)
+                    .child(h_flex().flex_none().min_w(px(24. * k)).justify_center().child(picture))
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .child(div().truncate().text_size(px(plan::CLOCK_TIME_SIZE * k)).line_height(px(plan::CLOCK_TIME_LINE * k)).child(title))
+                            .child(div().truncate().text_size(px(plan::CLOCK_DATE_SIZE * k)).line_height(px(plan::CLOCK_DATE_LINE * k)).text_color(pal.text_secondary().hsla()).child(under)),
+                    ),
+            );
+        }
+        let (filled, alpha) = strip.outline(now);
+        if filled > 0.0 && alpha > 0.0 {
+            let (line, radius) = (clip_strip::LINE * k, rf_win::dock::layout::radius() * k);
+            el = el.child(
+                canvas(
+                    |_, _, _| {},
+                    move |bounds, _, window, _| {
+                        // (inside the glass by half its width, so the island's edge cuts nothing off)
+                        let half = line / 2.0;
+                        let (w, h) = (f32::from(bounds.size.width) - line, f32::from(bounds.size.height) - line);
+                        let (x0, y0) = (f32::from(bounds.origin.x) + half, f32::from(bounds.origin.y) + half);
+                        for side in clip_strip::outline(w, h, radius - half, filled) {
+                            if side.len() < 2 {
+                                continue;
+                            }
+                            let points: Vec<Point<Pixels>> = side.iter().map(|(x, y)| point(px(x0 + x), px(y0 + y))).collect();
+                            let mut path = PathBuilder::stroke(px(line));
+                            path.add_polygon(&points, false);
+                            if let Ok(path) = path.build() {
+                                window.paint_path(path, accent.opacity(alpha));
+                            }
+                        }
+                    },
+                )
+                .absolute()
+                .inset_0(),
+            );
+        }
+        // (on its way back it takes nothing: the clock and the symbols are themselves again)
+        el.when(strip.phase() != Phase::Leaving, |d| {
+            d.occlude()
+                .on_scroll(cx.listener(|me, ev: &ScrollEvent, _, cx| me.clock_scrolled(ev, cx)))
+                .on_mouse_down(MouseButton::Left, cx.listener(|me, _, _, cx| {
+                    cx.stop_propagation();
+                    me.copy_clip(cx)
+                }))
+        })
+        .into_any_element()
+    }
+
     fn close_bar(&mut self, cx: &mut Context<Self>) {
         if let Some(bar) = self.bar.as_mut().filter(|b| b.is_open()) {
             bar.close(super::backdrop::now_ms(), crate::settings::animations());
@@ -1661,6 +1874,32 @@ impl RightIsland {
                 }))
         })
         .into_any_element()
+    }
+}
+
+/// The clipboard history on the island (`clip_strip.rs`).
+#[derive(Default)]
+struct Clips {
+    strip: Option<ClipStrip<crate::clip_panel::Row>>,
+    /// The history is being read, and the notches turned meanwhile.
+    loading: bool,
+    waiting: i32,
+    /// A part of a notch not used yet.
+    rest: f32,
+    watch: Option<Task<()>>,
+    pictures: Option<Task<()>>,
+}
+
+/// "5 min ago" for an entry copied at `at_ms`, in the file list's words.
+fn copied_ago(at_ms: u64) -> String {
+    use rf_core::format::{Relative, ago};
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
+    let minutes = (now.saturating_sub(at_ms) / 60_000) as i64;
+    match minutes {
+        0 => ago(Relative::Now, 0),
+        1..60 => ago(Relative::Minute, minutes),
+        60..1440 => ago(Relative::Hour, minutes / 60),
+        _ => ago(Relative::Day, minutes / 1440),
     }
 }
 
@@ -1911,7 +2150,9 @@ impl Render for RightIsland {
             })
             .on_hover(cx.listener(|me, on: &bool, _, cx| me.own_hover(OwnTip::Clock, *on, cx)))
             .on_mouse_down(MouseButton::Left, |_, _, cx| super::tray_tip::press(cx))
-            .on_click(move |_, _, cx| open_calendar(mon, cx));
+            .on_click(move |_, _, cx| open_calendar(mon, cx))
+            // the wheel over it, with its switch on: the clipboard history
+            .on_scroll(cx.listener(|me, ev: &ScrollEvent, _, cx| me.clock_scrolled(ev, cx)));
 
         // the island as one bar (`level_bar.rs`): its look now, and another frame while it moves. A panel that grows out of the
         // island, or a dock that went to a side edge, ends it at once
@@ -1926,6 +2167,25 @@ impl Render for RightIsland {
         let flying = bar.as_ref().map(|(_, b)| if b.kind == Bar::Volume { Status::Volume } else { Status::Network });
         let row_alpha = bar.as_ref().map_or(1.0, |(l, _)| l.row);
         let bar_el = bar.map(|(l, b)| self.bar_element(&b, &l, (network_icon, volume_icon), pal, k, cx));
+
+        // the clipboard history in the row's place (`clip_strip.rs`), ended by the same things
+        if self.clips.strip.as_ref().is_some_and(|s| s.gone(bar_now) || vertical || grown.is_some()) {
+            self.clips.strip = None;
+        }
+        // (taken for the drawing and put back: every entry would be copied for every frame otherwise)
+        let clips = self.clips.strip.take().map(|s| (s.pages(bar_now), s));
+        if clips.as_ref().is_some_and(|(_, s)| s.moving(bar_now)) {
+            window.request_animation_frame();
+        }
+        // (how far the row is up its strip, in island heights, and how opaque it still is)
+        let row_at = clips.as_ref().map(|(pages, _)| pages.iter().find(|p| p.page == 0).map_or((-1.0, 0.0), |p| (p.below, p.alpha)));
+        let row_alpha = row_alpha * row_at.map_or(1.0, |(_, a)| a);
+        let row_top = row_at.map(|(below, _)| below * super::host::side_height_on(self.mon, cx) * k);
+        let clips_el = clips.map(|(pages, s)| {
+            let el = self.clips_element(&s, &pages, bar_now, pal, k, cx);
+            self.clips.strip = Some(s);
+            el
+        });
 
         // The island's own buttons with a gap between two of them. One that is being dragged is faint, and a thin mark in the accent
         // colour stands where it would land (as in the tray strip beside them).
@@ -2011,6 +2271,7 @@ impl Render for RightIsland {
             super::host::island_box(pal, fallback, k, super::host::bar_line_side(cx))
         };
         box_el
+            .when(clips_el.is_some(), |d| d.overflow_hidden())
             .children(snow)
             .child(super::drop_hint::end_lost_drag())
             // a right click: the island's menu for what is under the pointer (`island_menu`; Shift+Right-click always opens the full
@@ -2030,6 +2291,7 @@ impl Render for RightIsland {
             h_flex()
                 .size_full()
                 .when(row_alpha < 1.0, |d| d.opacity(row_alpha))
+                .when_some(row_top, |d, top| d.relative().top(px(top)))
                 .when(!vertical, |d| d.px(px(plan::SIDE_PAD * k))).when(vertical, |d| d.flex_col().py(px(plan::SIDE_PAD * k)))
                 .items_center()
                 .children(tray)
@@ -2067,6 +2329,7 @@ impl Render for RightIsland {
                 }),
         )
         .children(bar_el)
+        .children(clips_el)
     }
 }
 

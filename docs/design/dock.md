@@ -67,6 +67,17 @@ at its own end. There is no display to choose, and the difference between them s
 thread of their own, and let go 20 s after the last one. On a Dock at the screen's side there is no room for a bar: the level is in the
 symbol's tooltip.
 
+**The clipboard strip** (`clip_strip.rs`; "The wheel over the clock shows the clipboard history", `dock_clock_clips`, off). The wheel over
+the clock moves the right island's row up like a strip and brings the copied entries from below, the newest first, one a notch, on a
+spring (380 ms, bounce 0.2). An entry rested on for a second is copied again; the wait is the island's outline, which fills from the
+middle of the bottom edge up both sides and closes at the top. Then the entry has a tick for 0.9 s and the clock comes back, straight
+from that entry. A click copies at once. Going back up to the clock, or taking the pointer off the island, copies nothing. The entries
+are the Win+V panel's (`clip_panel.rs`), so the strip works only while that history is on. There is no strip on a Dock at the screen's side.
+
+**One panel after another.** With a panel of the right island open, pressing another symbol does not close the first one: its content
+fades (90 ms) and its glass goes to the new panel's size on the panels' own spring, and the new content fades in. With animations off, or while
+a panel is still opening or closing, the first one closes and the second opens.
+
 ## Magnification (the middle island)
 
 Like the Mac's dock. Icons rest at 44 px. With the pointer over the island every icon grows by a smooth bell of the horizontal
