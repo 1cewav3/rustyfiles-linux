@@ -6237,8 +6237,9 @@ impl Workspace {
         }
         // Settings › DirectLook › "Space opens QuickLook": the file goes to QuickLook. A file
         // inside an archive is extracted first so QuickLook gets a real copy (issue 2998).
+        // (QuickLook and Seer are Windows programs: a settings file from a Windows PC can name one, and Space did nothing on Linux then)
         let settings = cx.global::<crate::settings::Settings>();
-        if settings.space_quicklook {
+        if cfg!(windows) && settings.space_quicklook {
             match self.active_tab().read(cx).preview_target() {
                 Some((path, _)) => crate::quicklook::space(path, PathBuf::from(&settings.quicklook_path)),
                 None => log::info!("quicklook: Space with nothing QuickLook can open"),
@@ -6246,7 +6247,7 @@ impl Workspace {
             return;
         }
         // Settings › DirectLook › "Space opens Seer": the file goes to Seer (a file inside an archive has no path it can open)
-        if cx.global::<crate::settings::Settings>().space_seer {
+        if cfg!(windows) && cx.global::<crate::settings::Settings>().space_seer {
             match self.active_tab().read(cx).preview_target() {
                 Some((path, _)) if crate::archive_view::split_inside(&path).is_none() => crate::seer::space(path),
                 target => log::info!("seer: Space with nothing Seer can open ({:?})", target.map(|(p, _)| p)),
@@ -16842,14 +16843,16 @@ impl Render for Workspace {
             rf_win::fileops::set_dialog_owner(crate::look::window::hwnd_of(window));
         }
         // an open QuickLook preview follows the focused item too (`quicklook::selection_is` sends only what changed)
-        if cx.global::<crate::settings::Settings>().space_quicklook
+        if cfg!(windows)
+            && cx.global::<crate::settings::Settings>().space_quicklook
             && window.is_window_active()
             && let Some((path, e)) = self.active_tab().read(cx).preview_target()
         {
             crate::quicklook::selection_is(&path, e.size);
         }
         // an open Seer preview follows the focused item too (`seer::selection_is` sends only what changed while Seer is visible)
-        if cx.global::<crate::settings::Settings>().space_seer
+        if cfg!(windows)
+            && cx.global::<crate::settings::Settings>().space_seer
             && window.is_window_active()
             && let Some((path, _)) = self.active_tab().read(cx).preview_target()
             && crate::archive_view::split_inside(&path).is_none()

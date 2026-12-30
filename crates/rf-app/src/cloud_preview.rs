@@ -69,12 +69,12 @@ impl CloudPreview {
         let State::Ready(copies) = &mut self.state else { return };
         let path = copies.paths[0].clone();
         let settings = cx.global::<crate::settings::Settings>();
-        if action == Some(Action::Space) && settings.space_quicklook {
+        if cfg!(windows) && action == Some(Action::Space) && settings.space_quicklook {
             copies.retain();
             crate::quicklook::space(path, PathBuf::from(&settings.quicklook_path));
             return;
         }
-        if action == Some(Action::Space) && settings.space_seer {
+        if cfg!(windows) && action == Some(Action::Space) && settings.space_seer {
             copies.retain();
             crate::seer::space(path);
             return;
