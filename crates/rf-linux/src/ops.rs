@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
+use crate::elevate::{self, Act, Step};
 use crate::fastcopy::{Conflict, NOT_VERIFIED, Resolve, VERIFYING, Verify};
 use crate::fileops::{NoRoom, Tracker, Transfer};
 
@@ -54,6 +55,10 @@ struct Run<'a> {
     total_bytes: u64,
     last_report: Option<std::time::Instant>,
     errors: Vec<String>,
+    /// What waits to be offered to the user as administrator.
+    refused: Vec<Refused>,
+    /// What there is to say besides the errors, before them.
+    said: Vec<String>,
 }
 
 impl Run<'_> {
@@ -96,6 +101,85 @@ impl Run<'_> {
         self.tracker.failures.lock().unwrap().push((e.raw_os_error().unwrap_or(-1), Some(p.to_path_buf())));
         self.errors.push(format!("{}: {e}", p.display()));
     }
+    /// An error an administrator can get past waits with its `step` for [`Run::elevate`]; any other fails at once.
+    fn refuse(&mut self, step: Option<Step>, p: &Path, e: std::io::Error) {
+        match step {
+            Some(step) => self.refused.push(Refused { step, path: p.to_path_buf(), error: e, leftover: false }),
+            None => self.fail(p, &e),
+        }
+    }
+    /// Offers what was refused to the user, to be done as administrator (`elevate.rs`), and says of each step whether it was done
+    /// after all. What was not fails with the reason it had, or the new one.
+    ///
+    /// WHY AT THE END: one question and one password for all of it, once everything the user may do is done.
+    fn elevate(&mut self, act: Act, folder: &Path) -> Vec<bool> {
+        let refused = std::mem::take(&mut self.refused);
+        if refused.is_empty() || self.cancelled() {
+            return vec![false; refused.len()];
+        }
+        // (a folder stands for what is in it)
+        let all: HashSet<&Path> = refused.iter().map(|r| r.path.as_path()).collect();
+        let tops = refused.iter().filter(|r| !r.path.ancestors().skip(1).any(|p| all.contains(p)));
+        let q = elevate::Question { act, items: tops.map(|r| r.path.clone()).collect(), folder: folder.to_path_buf() };
+        let steps: Vec<Step> = refused.iter().map(|r| r.step.clone()).collect();
+        (self.tracker.on_progress)(self.total_items.max(1), self.done_items, Some(crate::tr::tr("Yönetici izni bekleniyor…").to_string()));
+        let tracker = self.tracker;
+        let outcome = elevate::carry_out(q, &steps, &tracker.cancel, &mut |bytes, path| self.add_chunk(bytes, path));
+        let ends = match outcome {
+            // (stopped on the way: some of it may be done, and nothing of the rest is an error)
+            elevate::Outcome::Ran(ends) if tracker.cancel.load(Ordering::Relaxed) => return ends.iter().map(|end| end.ok).collect(),
+            _ if tracker.cancel.load(Ordering::Relaxed) => return vec![false; refused.len()],
+            elevate::Outcome::Ran(ends) => ends,
+            other => {
+                if let elevate::Outcome::NotPossible(why) = other {
+                    self.said.push(why.to_string());
+                }
+                for r in refused.iter().filter(|r| !r.leftover) {
+                    self.fail(&r.path, &r.error);
+                }
+                return vec![false; refused.len()];
+            }
+        };
+        let mut done = Vec::with_capacity(ends.len());
+        for (r, end) in refused.iter().zip(ends) {
+            // (a folder that still holds what was skipped or failed in it stays with it, and one that is gone is gone)
+            let failures = end.failures.into_iter().filter(|(_, e)| !(r.leftover && left_standing(e)));
+            let before = self.errors.len();
+            for (path, e) in failures {
+                self.fail(&path, &e);
+            }
+            if !end.ok && !r.leftover && self.errors.len() == before {
+                self.fail(&r.path, &r.error);
+            }
+            if end.ok {
+                self.step(&r.path);
+            }
+            done.push(end.ok);
+        }
+        done
+    }
+}
+
+/// What the user was refused, with the step that does it as administrator.
+struct Refused {
+    step: Step,
+    path: PathBuf,
+    error: std::io::Error,
+    /// A folder a merging move has emptied: it goes if it can, and nobody is told when it cannot.
+    leftover: bool,
+}
+
+fn left_standing(e: &std::io::Error) -> bool {
+    matches!(e.kind(), std::io::ErrorKind::DirectoryNotEmpty | std::io::ErrorKind::NotFound)
+}
+
+/// An item of which something waits for the administrator: it has arrived when `steps` (places in what [`Run::elevate`] says) are done.
+struct Held {
+    src: PathBuf,
+    dst: PathBuf,
+    steps: std::ops::Range<usize>,
+    /// Its place among the items that wait to be checked, or for their originals to go.
+    waiting: Option<usize>,
 }
 
 /// `name (2).ext`, `name (3).ext`… the first one free in `dir`.
@@ -307,6 +391,11 @@ impl SourceVersion {
         }
         if self.file.is_some() { std::fs::remove_file(path) } else { std::fs::remove_dir(path) }
     }
+
+    /// The same, as administrator.
+    fn remove_step(&self, path: &Path) -> Option<Step> {
+        elevate::remove_moved_step(path, (self.dev, self.ino), self.file)
+    }
 }
 
 /// One file or folder that was copied.
@@ -317,9 +406,17 @@ struct Copied {
     version: SourceVersion,
 }
 
+/// What a copy is made for.
+#[derive(Clone, Copy)]
+struct How {
+    /// A move to another disk: what an administrator copies is an original less to remove.
+    moving: bool,
+    verify: Verify,
+}
+
 /// Copies `src` (file or folder) to `dst`: a name that is free, or a file the user agreed to replace. (Folders are merged by the
 /// [`Plan`], so nothing here has to give way to an item of another kind.) `dst` is where it arrived. `false`: cancelled.
-fn copy_tree(src: &Path, dst: &mut PathBuf, replace: Option<(u64, u64)>, run: &mut Run, mut copied: Option<&mut Vec<Copied>>) -> bool {
+fn copy_tree(src: &Path, dst: &mut PathBuf, replace: Option<(u64, u64)>, run: &mut Run, how: How, mut copied: Option<&mut Vec<Copied>>) -> bool {
     if run.cancelled() {
         return false;
     }
@@ -330,10 +427,11 @@ fn copy_tree(src: &Path, dst: &mut PathBuf, replace: Option<(u64, u64)>, run: &m
             return true;
         }
     };
+    let step = |dst: &Path, e: &std::io::Error| elevate::transfer_step(how.moving, src, dst, replace, how.verify == Verify::Full, e);
     if md.is_dir() {
         // (as closed as the source from the start, open to its owner so that it can be filled)
         if let Err(e) = std::fs::DirBuilder::new().mode(md.mode() & 0o777 | 0o700).create(&*dst) {
-            run.fail(dst, &e);
+            run.refuse(step(dst, &e), dst, e);
             return true;
         }
         run.step(src);
@@ -351,7 +449,9 @@ fn copy_tree(src: &Path, dst: &mut PathBuf, replace: Option<(u64, u64)>, run: &m
                 entries.push((e.path(), dst.join(e.file_name())));
             },
             Err(e) => {
-                run.fail(src, &e);
+                // (whoever may read it brings the whole folder: the empty one just made gives it its place back)
+                let step = step(dst, &e).filter(|_| std::fs::remove_dir(&*dst).is_ok());
+                run.refuse(step, src, e);
                 return true;
             }
         }
@@ -361,7 +461,7 @@ fn copy_tree(src: &Path, dst: &mut PathBuf, replace: Option<(u64, u64)>, run: &m
                 run.fail(&target, &e);
                 continue;
             }
-            if !copy_tree(&child, &mut target, None, run, copied.as_deref_mut()) {
+            if !copy_tree(&child, &mut target, None, run, how, copied.as_deref_mut()) {
                 return false;
             }
         }
@@ -376,7 +476,7 @@ fn copy_tree(src: &Path, dst: &mut PathBuf, replace: Option<(u64, u64)>, run: &m
             Ok(true) => run.step(src),
             Ok(false) => return false,
             Err(e) => {
-                run.fail(src, &e);
+                run.refuse(step(dst, &e), src, e);
                 return true;
             }
         }
@@ -842,7 +942,7 @@ pub fn transfer(kind: Transfer, sources: &[PathBuf], dest_dir: &Path, tracker: &
     if !settle_room(|| short_of_room(need, room_in(dest_dir)), ask) {
         return Ok(false);
     }
-    let mut run = Run { tracker, done_items: 0, total_items: totals.items, done_bytes: 0, total_bytes: totals.bytes, last_report: None, errors: Vec::new() };
+    let mut run = Run { tracker, done_items: 0, total_items: totals.items, done_bytes: 0, total_bytes: totals.bytes, last_report: None, errors: Vec::new(), refused: Vec::new(), said: Vec::new() };
     tracker.bytes.set(0, totals.bytes);
     (tracker.on_progress)(totals.items.max(1), 0, None);
 
@@ -855,7 +955,9 @@ pub fn transfer(kind: Transfer, sources: &[PathBuf], dest_dir: &Path, tracker: &
         (Verify::Off, Transfer::Move) => Verify::Quick,
         (mode, _) => mode,
     };
+    let how = How { moving: kind == Transfer::Move, verify: mode };
     let mut waiting: Vec<Waiting> = Vec::new();
+    let mut held: Vec<Held> = Vec::new();
     // (what a cancelled move has copied so far is there, and its originals too)
     let stopped = |waiting: &[Waiting]| {
         if kind == Transfer::Move {
@@ -888,7 +990,9 @@ pub fn transfer(kind: Transfer, sources: &[PathBuf], dest_dir: &Path, tracker: &
                 }
                 Err(e) if e.raw_os_error() == Some(libc::EXDEV) => {}
                 Err(e) => {
-                    run.fail(src, &e);
+                    let (n, step) = (run.refused.len(), elevate::transfer_step(true, src, dst, item.replace, false, &e));
+                    run.refuse(step, src, e);
+                    held.push(Held { src: src.clone(), dst: dst.clone(), steps: n..run.refused.len(), waiting: None });
                     continue;
                 }
             }
@@ -899,19 +1003,29 @@ pub fn transfer(kind: Transfer, sources: &[PathBuf], dest_dir: &Path, tracker: &
             match std::fs::File::open(into) {
                 Ok(dir) => Some(dir),
                 Err(e) => {
-                    run.fail(into, &e);
+                    let (n, step) = (run.refused.len(), elevate::transfer_step(true, src, dst, item.replace, false, &e));
+                    run.refuse(step, into, e);
+                    held.push(Held { src: src.clone(), dst: dst.clone(), steps: n..run.refused.len(), waiting: None });
                     continue;
                 }
             }
         } else {
             None
         };
-        let before = run.errors.len();
+        let (before, first) = (run.errors.len(), run.refused.len());
         let mut files = Vec::new();
-        if !copy_tree(src, dst, item.replace, &mut run, (mode != Verify::Off).then_some(&mut files)) {
+        if !copy_tree(src, dst, item.replace, &mut run, how, (mode != Verify::Off).then_some(&mut files)) {
             return stopped(&waiting);
         }
-        let mut whole = run.errors.len() == before;
+        // Something of the item failed for good, so a move keeps the originals of all of it: the rest is not taken away as
+        // administrator either.
+        if kind == Transfer::Move && run.errors.len() != before {
+            for r in run.refused.split_off(first) {
+                run.fail(&r.path, &r.error);
+            }
+        }
+        let arrived = run.errors.len() == before;
+        let mut whole = arrived && run.refused.len() == first;
         if whole && let Some(dir) = move_dir {
             if let Err(e) = check_move_destination(&dir, dst) {
                 run.fail(dst, &e);
@@ -921,9 +1035,28 @@ pub fn transfer(kind: Transfer, sources: &[PathBuf], dest_dir: &Path, tracker: &
         if whole && kind == Transfer::Copy {
             tracker.results.lock().unwrap().push((src.clone(), dst.clone()));
         }
+        let steps = first..run.refused.len();
+        if arrived && !steps.is_empty() {
+            held.push(Held { src: src.clone(), dst: dst.clone(), steps, waiting: (mode != Verify::Off).then_some(waiting.len()) });
+        }
         if mode != Verify::Off {
             waiting.push(Waiting { src: src.clone(), dst: dst.clone(), files, whole });
         }
+    }
+    let act = if kind == Transfer::Move { Act::Move } else { Act::Copy };
+    let done = run.elevate(act, dest_dir);
+    for h in held {
+        // (a refusal that was an error at once has no step here, and its item has not arrived)
+        let whole = !h.steps.is_empty() && done[h.steps].iter().all(|d| *d);
+        match h.waiting {
+            Some(n) if kind == Transfer::Move => waiting[n].whole = whole,
+            _ if whole => tracker.results.lock().unwrap().push((h.src, h.dst)),
+            _ => {}
+        }
+    }
+    // (a cancel once all is there comes too late, as it always did)
+    if !done.is_empty() && run.cancelled() {
+        return stopped(&waiting);
     }
     let mut bad = HashSet::new();
     if !waiting.is_empty() {
@@ -934,6 +1067,7 @@ pub fn transfer(kind: Transfer, sources: &[PathBuf], dest_dir: &Path, tracker: &
             None => return stopped(&waiting),
         }
     }
+    let mut held: Vec<Held> = Vec::new();
     if kind == Transfer::Move {
         'items: for (n, item) in waiting.iter().enumerate() {
             if !item.whole {
@@ -953,7 +1087,17 @@ pub fn transfer(kind: Transfer, sources: &[PathBuf], dest_dir: &Path, tracker: &
                     return stopped(&waiting[n + usize::from(i > 0)..]);
                 }
                 if let Err(e) = f.version.remove(&f.src) {
-                    run.fail(&f.src, &e);
+                    let first = run.refused.len();
+                    if elevate::denied(&e) && elevate::out_of_reach(&f.src) && f.version.remove_step(&f.src).is_some() {
+                        // the rest of the item is behind the same door, or is a folder this one is still in
+                        for f in &item.files[i..] {
+                            let step = f.version.remove_step(&f.src);
+                            run.refuse(step, &f.src, std::io::Error::from_raw_os_error(e.raw_os_error().unwrap_or(libc::EACCES)));
+                        }
+                        held.push(Held { src: item.src.clone(), dst: item.dst.clone(), steps: first..run.refused.len(), waiting: None });
+                    } else {
+                        run.fail(&f.src, &e);
+                    }
                     continue 'items;
                 }
             }
@@ -965,12 +1109,36 @@ pub fn transfer(kind: Transfer, sources: &[PathBuf], dest_dir: &Path, tracker: &
     if kind == Transfer::Move {
         for (folder, version) in plan.merged.iter().rev() {
             match version.remove(folder) {
-                Err(e) if !matches!(e.kind(), std::io::ErrorKind::DirectoryNotEmpty | std::io::ErrorKind::NotFound) => run.fail(folder, &e),
+                // (it holds what only an administrator can remove: its turn comes after that)
+                Err(e) if e.kind() == std::io::ErrorKind::DirectoryNotEmpty && !run.refused.is_empty() => {
+                    if let Some(step) = version.remove_step(folder) {
+                        run.refused.push(Refused { step, path: folder.clone(), error: e, leftover: true });
+                    }
+                }
+                Err(e) if !left_standing(&e) => {
+                    let step = version.remove_step(folder).filter(|_| elevate::denied(&e) && elevate::out_of_reach(folder));
+                    run.refuse(step, folder, e);
+                }
                 _ => {}
             }
         }
+        let from = run.refused.first().and_then(|r| r.path.parent()).map(Path::to_path_buf).unwrap_or_default();
+        let done = run.elevate(Act::RemoveMoved, &from);
+        let cancelled = !done.is_empty() && run.cancelled();
+        for h in held {
+            // (an item some of whose originals are gone is a moved one, as above; a cancelled one that has all of them was only copied)
+            if done[h.steps].iter().any(|d| *d) {
+                tracker.results.lock().unwrap().push((h.src, h.dst));
+            } else if cancelled {
+                tracker.copies.lock().unwrap().insert(h.dst.clone());
+                tracker.results.lock().unwrap().push((h.src, h.dst));
+            }
+        }
+        if cancelled {
+            return Ok(false);
+        }
     }
-    let mut said = Vec::new();
+    let mut said = std::mem::take(&mut run.said);
     if !run.errors.is_empty() {
         said.push(format!("{} item(s) failed:\n{}", run.errors.len(), run.errors.join("\n")));
     }
@@ -1002,18 +1170,32 @@ fn delete_tree(p: &Path, run: &mut Run) -> bool {
         }
     };
     if md.is_dir() {
-        if let Ok(rd) = std::fs::read_dir(p) {
-            for e in rd.flatten() {
+        let (errors, first) = (run.errors.len(), run.refused.len());
+        match std::fs::read_dir(p) {
+            Ok(rd) => for e in rd.flatten() {
                 if !delete_tree(&e.path(), run) {
                     return false;
                 }
-            }
+            },
+            // (a folder that cannot be looked into: whoever may, deletes it whole)
+            Err(e) => if let Some(step) = elevate::delete_step(p, false, &e) {
+                run.refuse(Some(step), p, e);
+            },
         }
-        if let Err(e) = std::fs::remove_dir(p) {
-            run.fail(p, &e);
+        if run.refused.len() > first {
+            // One step for the folder and all that is left in it, when nothing in it failed for another reason.
+            let error = std::io::Error::from_raw_os_error(libc::EACCES);
+            if run.errors.len() == errors
+                && let Some(step) = elevate::whole_folder_step(p)
+            {
+                run.refused.truncate(first);
+                run.refuse(Some(step), p, error);
+            }
+        } else if let Err(e) = std::fs::remove_dir(p) {
+            run.refuse(elevate::delete_step(p, false, &e), p, e);
         }
     } else if let Err(e) = std::fs::remove_file(p) {
-        run.fail(p, &e);
+        run.refuse(elevate::delete_step(p, false, &e), p, e);
     } else {
         run.add_bytes(md.len());
     }
@@ -1026,14 +1208,19 @@ pub fn delete_permanent(paths: &[PathBuf], tracker: &Tracker) -> anyhow::Result<
     for p in paths {
         measure(p, &mut totals);
     }
-    let mut run = Run { tracker, done_items: 0, total_items: totals.items, done_bytes: 0, total_bytes: totals.bytes, last_report: None, errors: Vec::new() };
+    let mut run = Run { tracker, done_items: 0, total_items: totals.items, done_bytes: 0, total_bytes: totals.bytes, last_report: None, errors: Vec::new(), refused: Vec::new(), said: Vec::new() };
     for p in paths {
         if !delete_tree(p, &mut run) {
             return Ok(false);
         }
     }
+    let from = paths.first().and_then(|p| p.parent()).unwrap_or(Path::new("/"));
+    if !run.elevate(Act::Delete, from).is_empty() && run.cancelled() {
+        return Ok(false);
+    }
     if !run.errors.is_empty() {
-        anyhow::bail!("{} item(s) could not be deleted:\n{}", run.errors.len(), run.errors.join("\n"));
+        run.said.push(format!("{} item(s) could not be deleted:\n{}", run.errors.len(), run.errors.join("\n")));
+        anyhow::bail!("{}", run.said.join("\n"));
     }
     Ok(true)
 }
@@ -1045,7 +1232,7 @@ fn trash_into(trash: &rf_core::freedesktop_trash::Trashes, paths: &[PathBuf], tr
     for p in paths {
         measure(p, &mut totals);
     }
-    let mut run = Run { tracker, done_items: 0, total_items: totals.items, done_bytes: 0, total_bytes: totals.bytes, last_report: None, errors: Vec::new() };
+    let mut run = Run { tracker, done_items: 0, total_items: totals.items, done_bytes: 0, total_bytes: totals.bytes, last_report: None, errors: Vec::new(), refused: Vec::new(), said: Vec::new() };
     tracker.bytes.set(0, totals.bytes);
     (tracker.on_progress)(totals.items.max(1), 0, None);
     for p in paths {
@@ -1063,14 +1250,20 @@ fn trash_into(trash: &rf_core::freedesktop_trash::Trashes, paths: &[PathBuf], tr
                 run.step(p);
             }
             Some((_, Err(e))) => {
-                run.fail(p, &e);
+                run.refuse(elevate::delete_step(p, true, &e), p, e);
                 run.step(p);
             }
             None => {}
         }
     }
+    // (deleted for good then, and the question says so; nothing for Undo to bring back)
+    let from = paths.first().and_then(|p| p.parent()).unwrap_or(Path::new("/"));
+    if !run.elevate(Act::DeleteNotTrash, from).is_empty() && run.cancelled() {
+        return Ok(false);
+    }
     if !run.errors.is_empty() {
-        anyhow::bail!("{} item(s) could not be moved to the trash:\n{}", run.errors.len(), run.errors.join("\n"));
+        run.said.push(format!("{} item(s) could not be moved to the trash:\n{}", run.errors.len(), run.errors.join("\n")));
+        anyhow::bail!("{}", run.said.join("\n"));
     }
     Ok(true)
 }
@@ -2283,5 +2476,239 @@ mod tests {
         assert_eq!(std::fs::read_link(d.join("out/a")).unwrap(), Path::new("target"));
         assert_eq!(all_in(&d.join("out")).iter().filter(|n| n.starts_with(".")).count(), 0);
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    // Refusals an administrator gets past (`elevate.rs`): the "user" of these tests opens the folder when asked, and the helper's own
+    // code does the steps.
+
+    use crate::elevate::tests::{asking, set_mode};
+
+    fn is_root() -> bool {
+        unsafe { libc::geteuid() == 0 }
+    }
+
+    #[test]
+    fn a_copy_into_a_closed_folder_is_done_as_administrator_when_the_user_agrees() {
+        if is_root() {
+            return;
+        }
+        let d = scratch("admin-copy");
+        put(&d.join("src/in/a.txt"), "a");
+        put(&d.join("one.txt"), "one");
+        std::fs::create_dir(d.join("closed")).unwrap();
+        let (closed, sources) = (d.join("closed"), [d.join("src"), d.join("one.txt")]);
+        let open = closed.clone();
+        for (yes, mode) in [(false, Verify::Off), (true, Verify::Off), (true, Verify::Full)] {
+            set_mode(&closed, 0o555);
+            let t = tracker();
+            t.set_verify(mode);
+            let open = open.clone();
+            let answer = move |_: &elevate::Question| {
+                set_mode(&open, if yes { 0o755 } else { 0o555 });
+                yes
+            };
+            let (r, asked) = asking(answer, || transfer(Transfer::Copy, &sources, &closed, &t));
+            assert_eq!(asked, [elevate::Question { act: Act::Copy, items: vec![closed.join("src"), d.join("one.txt")], folder: closed.clone() }]);
+            if !yes {
+                // as without the question
+                let said = r.unwrap_err().to_string();
+                assert!(said.starts_with("2 item(s) failed:") && said.contains("Permission denied"), "{said}");
+                assert!(t.results.lock().unwrap().is_empty() && all_in(&closed).is_empty());
+                assert_eq!(t.failures.lock().unwrap().iter().map(|f| f.0).collect::<Vec<_>>(), [libc::EACCES; 2]);
+                continue;
+            }
+            assert!(r.unwrap());
+            assert_eq!((text(&closed.join("src/in/a.txt")), text(&closed.join("one.txt"))), ("a".into(), "one".into()));
+            // Undo knows of them
+            let pairs: Vec<_> = sources.iter().map(|s| (s.clone(), closed.join(s.file_name().unwrap()))).collect();
+            assert_eq!(*t.results.lock().unwrap(), pairs);
+            std::fs::remove_dir_all(closed.join("src")).unwrap();
+            std::fs::remove_file(closed.join("one.txt")).unwrap();
+        }
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn a_folder_that_cannot_be_read_is_brought_by_the_administrator_and_the_rest_by_the_user() {
+        if is_root() {
+            return;
+        }
+        let d = scratch("admin-unread");
+        put(&d.join("src/open.txt"), "open");
+        put(&d.join("src/secret/s.txt"), "s");
+        std::fs::create_dir(d.join("out")).unwrap();
+        for yes in [false, true] {
+            set_mode(&d.join("src/secret"), 0o000);
+            let t = tracker();
+            let secret = d.join("src/secret");
+            let answer = move |_: &elevate::Question| {
+                set_mode(&secret, 0o700);
+                yes
+            };
+            let (r, asked) = asking(answer, || transfer(Transfer::Copy, &[d.join("src")], &d.join("out"), &t));
+            assert_eq!(asked[0].items, [d.join("src/secret")]);
+            assert_eq!(r.is_ok(), yes);
+            assert_eq!(t.results.lock().unwrap().len(), usize::from(yes));
+            assert_eq!(text(&d.join("out/src/open.txt")), "open");
+            assert_eq!(d.join("out/src/secret").exists(), yes, "no empty folder in the place of what did not come");
+            std::fs::remove_dir_all(d.join("out/src")).unwrap();
+        }
+        set_mode(&d.join("src/secret"), 0o700);
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn a_refused_move_is_done_as_administrator_on_one_disk_and_between_two() {
+        if is_root() {
+            return;
+        }
+        for other_disk in [false, true] {
+            let d = scratch("admin-move");
+            put(&d.join("closed/dir/a.txt"), "a");
+            put(&d.join("closed/f.txt"), "f");
+            std::fs::create_dir(d.join("out")).unwrap();
+            let closed = d.join("closed");
+            let sources = [closed.join("dir"), closed.join("f.txt")];
+            let go = |yes: bool| {
+                set_mode(&closed.join("dir"), 0o555);
+                set_mode(&closed, 0o555);
+                let (t, open) = (tracker(), closed.clone());
+                let answer = move |_: &elevate::Question| {
+                    if yes {
+                        set_mode(&open, 0o755);
+                        set_mode(&open.join("dir"), 0o755);
+                    }
+                    yes
+                };
+                let work = || transfer(Transfer::Move, &sources, &d.join("out"), &t);
+                let (r, asked) = asking(answer, || if other_disk { on_another_disk(work) } else { work() });
+                (r, asked, t.results.lock().unwrap().clone())
+            };
+            let (r, asked, pairs) = go(false);
+            assert!(r.unwrap_err().to_string().contains("Permission denied"));
+            assert_eq!(asked.len(), 1);
+            assert_eq!(asked[0].act, if other_disk { Act::RemoveMoved } else { Act::Move });
+            assert_eq!(asked[0].items, sources);
+            assert!(pairs.is_empty() && closed.join("dir/a.txt").exists() && closed.join("f.txt").exists());
+            for left in all_in(&d.join("out")) {
+                set_mode(&d.join("out").join(&left), 0o755);
+            }
+            std::fs::remove_dir_all(d.join("out")).unwrap();
+            std::fs::create_dir(d.join("out")).unwrap();
+            let (r, asked, pairs) = go(true);
+            assert!(r.unwrap(), "{asked:?}");
+            assert_eq!(pairs, [(sources[0].clone(), d.join("out/dir")), (sources[1].clone(), d.join("out/f.txt"))]);
+            assert_eq!((text(&d.join("out/dir/a.txt")), text(&d.join("out/f.txt"))), ("a".into(), "f".into()));
+            assert!(all_in(&closed).is_empty());
+            set_mode(&d.join("out/dir"), 0o755);
+            std::fs::remove_dir_all(&d).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_move_to_a_closed_folder_on_another_disk_takes_the_originals_along() {
+        if is_root() {
+            return;
+        }
+        let d = scratch("admin-move-into");
+        put(&d.join("dir/a.txt"), "a");
+        std::fs::create_dir(d.join("closed")).unwrap();
+        set_mode(&d.join("closed"), 0o555);
+        let (t, open) = (tracker(), d.join("closed"));
+        let answer = move |_: &elevate::Question| {
+            set_mode(&open, 0o755);
+            true
+        };
+        let work = || transfer(Transfer::Move, &[d.join("dir")], &d.join("closed"), &t);
+        let (r, asked) = asking(answer, || on_another_disk(work));
+        assert!(r.unwrap());
+        assert_eq!(asked.iter().map(|q| q.act).collect::<Vec<_>>(), [Act::Move], "one question");
+        assert_eq!(text(&d.join("closed/dir/a.txt")), "a");
+        assert!(!d.join("dir").exists());
+        assert_eq!(*t.results.lock().unwrap(), [(d.join("dir"), d.join("closed/dir"))]);
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn a_merging_move_out_of_a_closed_folder_leaves_no_empty_folder_behind() {
+        if is_root() {
+            return;
+        }
+        let d = scratch("admin-merge");
+        put(&d.join("closed/m/a.txt"), "a");
+        put(&d.join("out/m/b.txt"), "b");
+        let closed = d.join("closed");
+        set_mode(&closed.join("m"), 0o555);
+        let (t, open) = (tracker(), closed.join("m"));
+        let answer = move |_: &elevate::Question| {
+            set_mode(&open, 0o755);
+            true
+        };
+        let work = || transfer(Transfer::Move, &[closed.join("m")], &d.join("out"), &t);
+        let (r, asked) = asking(answer, || on_another_disk(work));
+        assert!(r.unwrap());
+        assert_eq!(asked.len(), 1);
+        assert_eq!(all_in(&d.join("out/m")), ["a.txt", "b.txt"]);
+        assert!(!closed.join("m").exists());
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn a_refused_delete_is_done_as_administrator_with_one_step_for_a_folder() {
+        if is_root() {
+            return;
+        }
+        let d = scratch("admin-delete");
+        let closed = d.join("closed");
+        for yes in [false, true] {
+            put(&closed.join("dir/a.txt"), "a");
+            put(&closed.join("dir/sub/b.txt"), "b");
+            put(&d.join("mine.txt"), "mine");
+            for p in ["dir/sub", "dir", ""] {
+                set_mode(&closed.join(p), 0o555);
+            }
+            let (t, open) = (tracker(), closed.clone());
+            let answer = move |_: &elevate::Question| {
+                for p in ["", "dir", "dir/sub"] {
+                    set_mode(&open.join(p), 0o755);
+                }
+                yes
+            };
+            let (r, asked) = asking(answer, || delete_permanent(&[closed.join("dir"), d.join("mine.txt")], &t));
+            assert_eq!(asked, [elevate::Question { act: Act::Delete, items: vec![closed.join("dir")], folder: closed.clone() }]);
+            assert!(!d.join("mine.txt").exists(), "what the user may delete is gone before the question");
+            assert_eq!(closed.join("dir/sub/b.txt").exists(), !yes);
+            match r {
+                Ok(done) => assert!(done && yes && !closed.join("dir").exists()),
+                Err(e) => assert!(!yes && e.to_string().contains("Permission denied"), "{e}"),
+            }
+        }
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn what_cannot_go_to_the_trash_is_deleted_for_good_only_after_that_question() {
+        if is_root() {
+            return;
+        }
+        let d = scratch("admin-trash");
+        let closed = d.join("closed");
+        put(&closed.join("a.txt"), "a");
+        let trash = rf_core::freedesktop_trash::Trashes::new(Some(rf_core::freedesktop_trash::Trash::new(d.join("Trash"))), Vec::new(), 0);
+        for yes in [false, true] {
+            put(&d.join("mine.txt"), "mine");
+            set_mode(&closed, 0o555);
+            let (t, open) = (tracker(), closed.clone());
+            let answer = move |_: &elevate::Question| {
+                set_mode(&open, 0o755);
+                yes
+            };
+            let (r, asked) = asking(answer, || trash_into(&trash, &[closed.join("a.txt"), d.join("mine.txt")], &t));
+            assert_eq!(asked, [elevate::Question { act: Act::DeleteNotTrash, items: vec![closed.join("a.txt")], folder: closed.clone() }]);
+            assert_eq!((r.is_ok(), closed.join("a.txt").exists()), (yes, !yes));
+            let pairs = t.results.lock().unwrap().clone();
+            assert_eq!(pairs.iter().map(|p| p.0.clone()).collect::<Vec<_>>(), [d.join("mine.txt")], "Undo brings back only what is in the trash");
+        }
+        std::fs::remove_dir_all(&d).unwrap();
     }
 }

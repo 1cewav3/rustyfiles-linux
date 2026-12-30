@@ -4674,6 +4674,24 @@ pub const EN: &[(&str, &str)] = &[
     ("Kısayol bu arada değişti. Özellikler'i kapatıp yeniden açın.", "The shortcut changed in the meantime. Close Properties and open it again."),
     ("Boş masaüstüne tıklayınca masaüstünü göster", "Click wallpaper to reveal desktop"),
     ("Masaüstünün boş bir yerine tek tıklamak açık pencereleri gizler; tekrar tıklamak pencereleri geri getirir.", "Clicking empty space on the desktop hides open windows; clicking again restores them."),
+    // Linux: what the user may not do, done as administrator through polkit (rf-linux's elevate.rs)
+    ("Yönetici izni gerekiyor", "Administrator permission needed"),
+    ("Yönetici olarak devam et", "Continue as administrator"),
+    ("“{folder}” klasörüne kopyalamak yönetici izni ister.", "Copying to “{folder}” needs administrator permission."),
+    ("“{folder}” klasörüne taşımak yönetici izni ister.", "Moving to “{folder}” needs administrator permission."),
+    ("Kopyalar yerinde. Asıllarını “{folder}” klasöründen kaldırmak yönetici izni ister.", "The copies are in place. Removing the originals from “{folder}” needs administrator permission."),
+    ("Bunu yeniden adlandırmak yönetici izni ister.", "Renaming this needs administrator permission."),
+    ("Bunu silmek yönetici izni ister. Kalıcı olarak silinir; geri alamazsınız.", "Deleting this needs administrator permission. It will be deleted for good, and you can't undo it."),
+    ("Bunu silmek yönetici izni ister ve yönetici olarak silinenler çöp kutusuna gitmez. Kalıcı olarak silinir; geri alamazsınız.", "Deleting this needs administrator permission, and what is deleted as administrator doesn't go to the trash. It will be deleted for good, and you can't undo it."),
+    ("“{folder}” içinde klasör oluşturmak yönetici izni ister.", "Creating a folder in “{folder}” needs administrator permission."),
+    ("“{folder}” içinde dosya oluşturmak yönetici izni ister.", "Creating a file in “{folder}” needs administrator permission."),
+    ("Sisteminiz yönetici parolası soracak.", "Your system will ask for an administrator's password."),
+    ("Yönetici izni bekleniyor…", "Waiting for administrator permission…"),
+    ("Yönetici izni istenemedi: bu sistemde pkexec (polkit) kurulu değil.", "Couldn't ask for administrator permission: pkexec (polkit) isn't installed on this system."),
+    ("Yönetici izni istenemedi: parolayı soracak bir polkit kimlik doğrulama aracısı çalışmıyor. Masaüstünüzün aracısını başlatıp yeniden deneyin.", "Couldn't ask for administrator permission: no polkit authentication agent is running to ask for the password. Start your desktop's agent and try again."),
+    ("Yönetici izni verilmedi: parola kabul edilmedi ya da bu hesabın buna izni yok.", "Administrator permission wasn't given: the password was not accepted, or this account isn't allowed to do this."),
+    ("Yönetici yardımcısı başlatılamadı: {why}", "Couldn't start the administrator helper: {why}"),
+    ("Yönetici yardımcısı işi bitirmeden kapandı", "The administrator helper closed before it was done"),
 ];
 
 

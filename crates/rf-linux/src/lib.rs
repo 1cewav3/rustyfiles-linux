@@ -21,6 +21,7 @@ mod desktop_entry;
 pub mod desktop_icon;
 mod desktop_settings;
 mod devices;
+pub mod elevate;
 pub mod rotate_image;
 pub mod ffmpeg_audio;
 pub mod ffmpeg_video;

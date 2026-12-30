@@ -445,6 +445,106 @@ pub mod admin_helper {
     pub(crate) fn eject_fake() -> bool { false }
     pub fn usb_stop(_letter: char) -> Result<String, String> { Err("not supported on Linux".into()) }
     pub fn usb_resume(_device_id: &str) -> Result<(), String> { Err("not supported on Linux".into()) }
+
+    // What the user may not do is offered as administrator, as Windows' shell offers it there: the engine finds the refusal and does
+    // the work (`rf_linux::elevate`), the question is asked here.
+
+    use rf_win::elevate::{Act, NotPossible, Question};
+
+    /// Answers the engine's question about refused items with ours, in the window in front.
+    pub fn offer_when_refused(cx: &mut App) {
+        use futures::StreamExt as _;
+        let (tx, mut rx) = futures::channel::mpsc::unbounded::<(Question, bool, std::sync::mpsc::Sender<bool>)>();
+        rf_win::elevate::ask_with(Box::new(move |q, cancel| {
+            // (on the thread of the operation, which waits: the interface's goes on)
+            let folder = q.items.first().is_some_and(|p| p.is_dir());
+            let (reply, answer) = std::sync::mpsc::channel();
+            if tx.unbounded_send((q, folder, reply)).is_err() {
+                return false;
+            }
+            // no reply (the window went away) or the operation cancelled meanwhile = no
+            loop {
+                match answer.recv_timeout(std::time::Duration::from_millis(200)) {
+                    Ok(yes) => return yes,
+                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) if !cancel.load(std::sync::atomic::Ordering::Relaxed) => {}
+                    Err(_) => return false,
+                }
+            }
+        }));
+        cx.spawn(async move |cx| {
+            while let Some((q, folder, reply)) = rx.next().await {
+                let asked = cx.update(|cx| {
+                    let window = cx.active_window().or_else(|| crate::workspace::browser_windows(cx).first().copied()).or_else(|| cx.windows().first().copied())?;
+                    window.update(cx, |_, window, cx| ask(&q, folder, window, cx)).ok()
+                });
+                // (no window to ask in: the dropped reply is a no)
+                let Some(asked) = asked else { continue };
+                cx.spawn(async move |_| {
+                    let _ = reply.send(matches!(asked.await, Ok(0)));
+                })
+                .detach();
+            }
+        })
+        .detach();
+    }
+
+    fn ask(q: &Question, folder: bool, window: &mut gpui::Window, cx: &mut App) -> futures::channel::oneshot::Receiver<usize> {
+        use crate::prompt::{Kind, Rich};
+        use rf_ui::IconName as L;
+        let icon = if folder || q.act == Act::NewFolder { L::Folder } else { L::File };
+        let place = q.items.first().and_then(|p| p.parent()).map(|d| SharedString::from(d.display().to_string()));
+        let rich = Rich { symbol: L::ShieldAlert, item: (icon, crate::status_center::named(&q.items).into(), place), list: None };
+        let yes = match q.act {
+            Act::Delete | Act::DeleteNotTrash => (crate::t!("Kalıcı olarak sil").into(), Kind::Danger),
+            _ => (crate::t!("Yönetici olarak devam et").into(), Kind::Primary),
+        };
+        // (one item renamed or made: nothing has been done yet, so it is a cancel; else the rest is done and these are skipped)
+        let single = matches!(q.act, Act::Rename | Act::NewFolder | Act::NewFile);
+        let no = (if single { crate::t!("İptal") } else { crate::t!("Atla") }.into(), Kind::Normal);
+        // Enter does not delete for good what was meant for the trash
+        let enter = usize::from(q.act == Act::DeleteNotTrash);
+        crate::prompt::pick_rich_with_default(crate::t!("Yönetici izni gerekiyor"), words(q), Some(rich), vec![yes, no], enter, window, cx)
+    }
+
+    fn words(q: &Question) -> String {
+        let what = match q.act {
+            Act::Copy => crate::t!("“{folder}” klasörüne kopyalamak yönetici izni ister."),
+            Act::Move => crate::t!("“{folder}” klasörüne taşımak yönetici izni ister."),
+            Act::RemoveMoved => crate::t!("Kopyalar yerinde. Asıllarını “{folder}” klasöründen kaldırmak yönetici izni ister."),
+            Act::Rename => crate::t!("Bunu yeniden adlandırmak yönetici izni ister."),
+            Act::Delete => crate::t!("Bunu silmek yönetici izni ister. Kalıcı olarak silinir; geri alamazsınız."),
+            Act::DeleteNotTrash => crate::t!("Bunu silmek yönetici izni ister ve yönetici olarak silinenler çöp kutusuna gitmez. Kalıcı olarak silinir; geri alamazsınız."),
+            Act::NewFolder => crate::t!("“{folder}” içinde klasör oluşturmak yönetici izni ister."),
+            Act::NewFile => crate::t!("“{folder}” içinde dosya oluşturmak yönetici izni ister."),
+        };
+        format!("{} {}", what.replace("{folder}", &q.folder.display().to_string()), crate::t!("Sisteminiz yönetici parolası soracak."))
+    }
+
+    /// Says why a rename could not be done as administrator (no polkit, no program that asks for the password). The list only takes
+    /// the old name back when a rename fails, which would leave the "yes" unanswered.
+    pub fn tell_not_possible(e: &anyhow::Error, window: gpui::AnyWindowHandle, cx: &mut gpui::AsyncApp) {
+        if let Some(NotPossible(why)) = e.downcast_ref::<NotPossible>() {
+            let _ = window.update(cx, |_, window, cx| crate::prompt::notice(crate::t!("Yeniden adlandırılamadı"), why.clone(), window, cx));
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::{Act, Question, words};
+
+        #[test]
+        fn the_question_names_the_folder_and_says_when_nothing_goes_to_the_trash() {
+            let q = |act| words(&Question { act, items: vec!["/etc/hosts".into()], folder: "/etc".into() });
+            for act in [Act::Copy, Act::Move, Act::RemoveMoved, Act::NewFolder, Act::NewFile] {
+                assert!(q(act).contains("“/etc”"), "{act:?}");
+            }
+            for act in [Act::Delete, Act::DeleteNotTrash] {
+                let said = q(act);
+                assert!(said.contains("Kalıcı olarak silinir") || said.contains("for good"), "{said}");
+            }
+            assert!(["çöp kutusuna gitmez", "trash"].iter().any(|w| q(Act::DeleteNotTrash).contains(w)));
+        }
+    }
 }
 
 pub mod video_thumb {

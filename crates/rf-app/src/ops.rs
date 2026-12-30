@@ -1966,6 +1966,8 @@ impl FolderView {
                         other => {
                             if let Ok(Err(e)) = other {
                                 log::warn!("rename: {e:#}");
+                                #[cfg(target_os = "linux")]
+                                crate::admin_helper::tell_not_possible(&e, handle, cx);
                             }
                             // nothing to wait for
                             let _ = this.update(cx, |v, cx| v.rename_failed(prev_renamed.clone(), cx));

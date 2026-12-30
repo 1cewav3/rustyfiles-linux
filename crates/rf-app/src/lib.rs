@@ -878,6 +878,8 @@ pub(crate) fn activate_main_services(cx: &mut App) {
     // Ferry (off until the user turns it on): only the main process listens
     ferry::init(cx);
     cx.background_spawn(async { crate::admin_helper::check_version() }).detach();
+    #[cfg(target_os = "linux")]
+    crate::admin_helper::offer_when_refused(cx);
     #[cfg(windows)]
     cx.background_spawn(async { ctx_menu::find_bridge() }).detach();
     // (once the sign-in is over; never from a test copy, whose settings are not the user's)
@@ -1639,6 +1641,13 @@ fn run_ui(interface: rf_ui::Interface, launch: impl FnOnce(&mut App) + 'static) 
 }
 
 pub fn main() {
+    // `--elevated-helper`: this program started as root by pkexec, for the one job the app hands it (rf_linux::elevate). Before
+    // everything else, so that nothing of the program (settings, log, windows) runs with those rights.
+    #[cfg(target_os = "linux")]
+    if std::env::args_os().nth(1).is_some_and(|a| a == rf_win::elevate::helper::ARG) {
+        let rest: Vec<std::ffi::OsString> = std::env::args_os().skip(2).collect();
+        std::process::exit(rf_win::elevate::helper::main(&rest));
+    }
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     rf_win::memory::configure_heap();
     // (a Dock started in a process group of its own passed "Ctrl+C off" on to every cmd it opened, issue 3318)
