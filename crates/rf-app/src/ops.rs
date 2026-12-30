@@ -1025,6 +1025,8 @@ impl FolderView {
         if rf_win::ftp::is_remote(&dir) {
             return;
         }
+        #[cfg(target_os = "linux")]
+        lend_clipboard(cx);
         let (tx, rx) = oneshot::channel();
         rf_win::sta::run_clipboard(move |owner| {
             let _ = tx.send(rf_win::clipboard::get_files(owner).map_err(|e| log::warn!("paste: {e:#}")).ok().flatten());
@@ -1065,6 +1067,8 @@ impl FolderView {
     }
 
     fn paste_now(&mut self, dir: PathBuf, origin: AnyWindowHandle, cx: &mut Context<Self>) {
+        #[cfg(target_os = "linux")]
+        lend_clipboard(cx);
         // GetClipboardData can block on a slow source app (delayed rendering).
         let (tx, rx) = oneshot::channel();
         let server = rf_win::ftp::is_remote(&dir);
@@ -2410,6 +2414,24 @@ const DRAG_EXTRACT_MAX: u64 = 256 << 20;
 
 /// [`drag_paths_out`] for members of an archive: extracted on a thread of their own first (the window does not wait), then dragged
 /// as real files that may only be copied. A button let go before the extraction ended starts no drag (see `rf_win::dnd::drag_out`).
+/// Linux, where neither the compositor nor a helper program gives rf-linux the clipboard (GNOME without wl-clipboard): the window reads
+/// it for the paste that follows, as it does for a paste into a text box. GPUI does that on this thread, so it is done for a paste
+/// only, never for a menu.
+#[cfg(target_os = "linux")]
+fn lend_clipboard(cx: &App) {
+    if !rf_win::clipboard::wants_window() {
+        return;
+    }
+    let held = cx.read_from_clipboard().and_then(|item| {
+        item.entries().iter().find_map(|entry| match entry {
+            ClipboardEntry::Image(image) => Some((image.format.mime_type().to_string(), image.bytes.clone())),
+            ClipboardEntry::String(text) => Some(("text/plain".to_string(), text.text().clone().into_bytes())),
+            ClipboardEntry::ExternalPaths(_) => None,
+        })
+    });
+    rf_win::clipboard::lend(held);
+}
+
 /// What the clipboard held when it had no files: text, or a picture.
 type Pasted = rf_win::clipboard::Content;
 
