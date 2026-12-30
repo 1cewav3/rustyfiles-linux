@@ -548,8 +548,18 @@ fn signable(p: &Path) -> bool {
 }
 
 /// A drive's root ("C:\").
+#[cfg(not(target_os = "linux"))]
 fn is_root(p: &Path) -> bool {
     p.parent().is_none() && p.to_string_lossy().contains(':')
+}
+
+/// A drive's root: on Linux the folder a drive is mounted at ("/", "/run/media/me/STICK"), as the drive list has it.
+///
+/// WHY: the rule above looks for a drive letter's colon, so no Linux drive was ever one: its Properties were a plain folder's,
+/// without size, free space or file system, and for "/" they began to measure every folder of the computer.
+#[cfg(target_os = "linux")]
+fn is_root(p: &Path) -> bool {
+    p.parent().is_none() || rf_win::drives::list_drives().iter().any(|d| d.root == p)
 }
 
 /// Text with a breaking point after each backslash (long paths wrap at folders).
@@ -1611,7 +1621,8 @@ impl PropsView {
                     .into_any_element(),
             ],
         ) });
-        if !d.no_media && !cloud_mount && d.kind != DriveKind::Network && d.kind != DriveKind::Optical {
+        // (Windows' own tool: there is nothing of the kind to start elsewhere)
+        if cfg!(windows) && !d.no_media && !cloud_mount && d.kind != DriveKind::Network && d.kind != DriveKind::Optical {
             let letter = d.letter;
             out.push(
                 link_button(p, "cleanup", L::Eraser, t!("Disk Temizleme…"))
@@ -2243,9 +2254,15 @@ fn load_one(p: &Path) -> Loaded {
         l.desc = rf_win::props::editable(p);
     }
     l.caps = rf_win::fileinfo::volume_caps(p);
+    #[cfg(not(target_os = "linux"))]
     if is_dir && is_root(p) {
         let letter = p.to_string_lossy().chars().next().unwrap_or('C').to_ascii_uppercase();
         l.drive = rf_win::drives::list_drives().into_iter().find(|d| d.letter.to_ascii_uppercase() == letter);
+    }
+    // (Linux's drives have no letters to tell them apart by: the one mounted here)
+    #[cfg(target_os = "linux")]
+    if is_dir {
+        l.drive = rf_win::drives::list_drives().into_iter().find(|d| d.root == p);
     }
     if is_dir {
         l.share = rf_win::fileinfo::share_of(p);
@@ -2911,7 +2928,10 @@ mod tests {
     fn kinds_of_files() {
         assert!(is_pe(Path::new(r"C:\a\b.EXE")) && is_pe(Path::new("x.dll")) && !is_pe(Path::new("x.txt")));
         assert!(signable(Path::new("kur.msi")) && signable(Path::new("a.ps1")) && !signable(Path::new("a.png")));
+        #[cfg(windows)]
         assert!(is_root(Path::new(r"C:\")) && !is_root(Path::new(r"C:\Windows")));
+        #[cfg(target_os = "linux")]
+        assert!(is_root(Path::new("/")) && !is_root(Path::new("/definitely/not/a/mount/point")));
     }
 
     #[test]
