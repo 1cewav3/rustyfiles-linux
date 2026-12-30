@@ -2864,8 +2864,8 @@ fn quick_search_cards(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement
         // hands over the command to give a key to instead.
         if cfg!(target_os = "linux") {
             let command = crate::quick_search::launch_command();
-            let desc = t!("Give {command} a key in your desktop's keyboard settings: Linux lets no program take a key in every window itself. The same key closes the search again.").replace("{command}", &command);
-            card(p, L::Keyboard, t!("HyperSearch kısayolu"), Some(&desc), button("qs-copy-command", p, t!("Copy the command"), move |_, cx| cx.write_to_clipboard(ClipboardItem::new_string(command.clone()))))
+            let desc = t!("{command} komutuna masaüstünüzün klavye ayarlarında bir tuş atayın: Linux'ta hiçbir program her pencerede geçerli bir tuşu kendisi alamaz. Aynı tuş aramayı yeniden kapatır.").replace("{command}", &command);
+            card(p, L::Keyboard, t!("HyperSearch kısayolu"), Some(&desc), button("qs-copy-command", p, t!("Komutu kopyala"), move |_, cx| cx.write_to_clipboard(ClipboardItem::new_string(command.clone()))))
         } else {
             card(p, L::Keyboard, t!("HyperSearch kısayolu"), Some(keys_desc), pill)
         },
