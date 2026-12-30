@@ -186,16 +186,49 @@ fn reached_the_disk(synced: std::io::Result<()>) -> std::io::Result<()> {
     }
 }
 
-/// Copies one file's bytes, permissions and times; a link as a link.
-fn copy_file(src: &Path, dst: &Path, run: &mut Run) -> std::io::Result<bool> {
+/// Gives `from` the name `dst`, and only a file the user agreed to replace may lose it: a name that was taken meanwhile is kept, and
+/// `dst` becomes the free one beside it.
+///
+/// WHY: the name was only looked at before the copy. Two files of one name dropped into a folder one after the other, the first still
+/// being copied: neither was there yet, so nothing was asked, and the one that ended last wrote over the other. Of two moves, one
+/// file was gone for good.
+fn into_place(src: &Path, from: &Path, dst: &mut PathBuf, replace: Option<(u64, u64)>) -> std::io::Result<()> {
+    for _ in 0..100 {
+        let agreed = dst.clone();
+        check_arrival(src, dst, replace)?;
+        if replace.is_some() && *dst == agreed && exists(dst) {
+            return std::fs::rename(from, dst);
+        }
+        match rename_to_free(from, dst) {
+            // (taken since the line above: look again)
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            other => return other,
+        }
+    }
+    Err(std::io::ErrorKind::AlreadyExists.into())
+}
+
+fn make_link(target: &Path, at: &Path) -> std::io::Result<()> {
+    #[cfg(test)]
+    if NO_LINKS.get() {
+        return Err(std::io::Error::from_raw_os_error(libc::EPERM));
+    }
+    std::os::unix::fs::symlink(target, at)
+}
+
+/// Copies one file's bytes, permissions and times; a link as a link. `dst` is where it arrived.
+fn copy_file(src: &Path, dst: &mut PathBuf, replace: Option<(u64, u64)>, run: &mut Run) -> std::io::Result<bool> {
     let md = std::fs::symlink_metadata(src)?;
     if md.file_type().is_symlink() {
         let target = std::fs::read_link(src)?;
-        if exists(dst) {
-            std::fs::remove_file(dst)?;
+        // Made under a passing name, as a file is: a disk without links (FAT, exFAT) refuses it, and the file it was to replace had
+        // been deleted by then.
+        let (tmp, _) = create_part(dst)?;
+        let made = std::fs::remove_file(&tmp).and_then(|()| make_link(&target, &tmp)).and_then(|()| into_place(src, &tmp, dst, replace));
+        if made.is_err() {
+            let _ = std::fs::remove_file(&tmp);
         }
-        std::os::unix::fs::symlink(target, dst)?;
-        return Ok(true);
+        return made.map(|()| true);
     }
     // (opening a pipe waits for a program to write to it, and a device may never end)
     if !md.is_file() {
@@ -205,7 +238,7 @@ fn copy_file(src: &Path, dst: &Path, run: &mut Run) -> std::io::Result<bool> {
     let (tmp, to) = create_part(dst)?;
     let result = write_part(src, from, to, &md, run).and_then(|finished| {
         if finished {
-            std::fs::rename(&tmp, dst)?;
+            into_place(src, &tmp, dst, replace)?;
         }
         Ok(finished)
     });
@@ -285,8 +318,8 @@ struct Copied {
 }
 
 /// Copies `src` (file or folder) to `dst`: a name that is free, or a file the user agreed to replace. (Folders are merged by the
-/// [`Plan`], so nothing here has to give way to an item of another kind.) `false`: cancelled.
-fn copy_tree(src: &Path, dst: &Path, run: &mut Run, mut copied: Option<&mut Vec<Copied>>) -> bool {
+/// [`Plan`], so nothing here has to give way to an item of another kind.) `dst` is where it arrived. `false`: cancelled.
+fn copy_tree(src: &Path, dst: &mut PathBuf, replace: Option<(u64, u64)>, run: &mut Run, mut copied: Option<&mut Vec<Copied>>) -> bool {
     if run.cancelled() {
         return false;
     }
@@ -299,7 +332,7 @@ fn copy_tree(src: &Path, dst: &Path, run: &mut Run, mut copied: Option<&mut Vec<
     };
     if md.is_dir() {
         // (as closed as the source from the start, open to its owner so that it can be filled)
-        if let Err(e) = std::fs::DirBuilder::new().mode(md.mode() & 0o777 | 0o700).create(dst) {
+        if let Err(e) = std::fs::DirBuilder::new().mode(md.mode() & 0o777 | 0o700).create(&*dst) {
             run.fail(dst, &e);
             return true;
         }
@@ -328,18 +361,18 @@ fn copy_tree(src: &Path, dst: &Path, run: &mut Run, mut copied: Option<&mut Vec<
                 run.fail(&target, &e);
                 continue;
             }
-            if !copy_tree(&child, &target, run, copied.as_deref_mut()) {
+            if !copy_tree(&child, &mut target, None, run, copied.as_deref_mut()) {
                 return false;
             }
         }
         // The folder's date, as its files keep theirs; last, since every item put in changes it.
         if let (Ok(a), Ok(m)) = (md.accessed(), md.modified()) {
             let times = std::fs::FileTimes::new().set_accessed(a).set_modified(m);
-            let _ = std::fs::File::open(dst).and_then(|f| f.set_times(times));
+            let _ = std::fs::File::open(&*dst).and_then(|f| f.set_times(times));
         }
-        let _ = std::fs::set_permissions(dst, std::fs::Permissions::from_mode(md.mode() & 0o7777));
+        let _ = std::fs::set_permissions(&*dst, std::fs::Permissions::from_mode(md.mode() & 0o7777));
     } else {
-        match copy_file(src, dst, run) {
+        match copy_file(src, dst, replace, run) {
             Ok(true) => run.step(src),
             Ok(false) => return false,
             Err(e) => {
@@ -349,7 +382,7 @@ fn copy_tree(src: &Path, dst: &Path, run: &mut Run, mut copied: Option<&mut Vec<
         }
     }
     if let Some(copied) = copied {
-        copied.push(Copied { src: src.to_owned(), dst: dst.to_owned(), version: SourceVersion::of(&md) });
+        copied.push(Copied { src: src.to_owned(), dst: dst.clone(), version: SourceVersion::of(&md) });
     }
     true
 }
@@ -361,13 +394,24 @@ fn same_place(a: &Path, b: &Path) -> bool {
     a == b || (a.file_name() == b.file_name() && folder(a).is_some_and(|f| folder(b) == Some(f)))
 }
 
-/// A rename, which only works inside one file system.
-fn rename(from: &Path, to: &Path) -> std::io::Result<()> {
+/// A rename that writes over nothing.
+fn rename_to_free(from: &Path, to: &Path) -> std::io::Result<()> {
+    match crate::fileops::rename_no_replace(from, to) {
+        // (a file system without that call, some FUSE and network ones: a look first is the best there is)
+        Err(e) if matches!(e.raw_os_error(), Some(libc::EINVAL | libc::ENOSYS | libc::EOPNOTSUPP)) => {
+            if exists(to) { Err(std::io::ErrorKind::AlreadyExists.into()) } else { std::fs::rename(from, to) }
+        }
+        other => other,
+    }
+}
+
+/// The rename of a move, which only works inside one file system.
+fn move_into_place(src: &Path, dst: &mut PathBuf, replace: Option<(u64, u64)>) -> std::io::Result<()> {
     #[cfg(test)]
     if OTHER_DISK.get() {
         return Err(std::io::Error::from_raw_os_error(libc::EXDEV));
     }
-    std::fs::rename(from, to)
+    into_place(src, src, dst, replace)
 }
 
 const EXFAT_SUPER_MAGIC: u32 = 0x2011bab0;
@@ -828,11 +872,11 @@ pub fn transfer(kind: Transfer, sources: &[PathBuf], dest_dir: &Path, tracker: &
             run.fail(&item.dst, &e);
             continue;
         }
-        let (src, dst) = (&item.src, &item.dst);
+        let (src, dst) = (&item.src, &mut item.dst);
         if kind == Transfer::Move {
             // The same file system: a rename, at once. A file renamed over a file replaces it in one step on Linux, so a rename that
             // fails leaves the old file as it was.
-            match rename(src, dst) {
+            match move_into_place(src, dst, item.replace) {
                 Ok(()) => {
                     let mut t = Totals::default();
                     measure(dst, &mut t);
@@ -864,7 +908,7 @@ pub fn transfer(kind: Transfer, sources: &[PathBuf], dest_dir: &Path, tracker: &
         };
         let before = run.errors.len();
         let mut files = Vec::new();
-        if !copy_tree(src, dst, &mut run, (mode != Verify::Off).then_some(&mut files)) {
+        if !copy_tree(src, dst, item.replace, &mut run, (mode != Verify::Off).then_some(&mut files)) {
             return stopped(&waiting);
         }
         let mut whole = run.errors.len() == before;
@@ -1045,6 +1089,8 @@ pub fn delete_tracked(paths: &[PathBuf], permanent: bool, tracker: &Tracker) -> 
 thread_local! {
     /// Set by a test: moves go to another disk, so they copy and remove instead of renaming.
     static OTHER_DISK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Set by a test: the destination's file system has no links, as FAT and exFAT.
+    static NO_LINKS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// Set by a test: what the destination's disk says of its room, `(free, total)`.
     static ROOM: std::cell::Cell<Option<Option<(u64, u64)>>> = const { std::cell::Cell::new(None) };
 }
@@ -2194,5 +2240,51 @@ mod tests {
         for (dir, want) in [("/home", false), ("/data", true), ("/data/films", true), ("/data/usb/x", false), ("/my pool/x", true), ("/database", false), ("/off", false)] {
             assert_eq!(mount_compresses(mounts, Path::new(dir)), want, "{dir}");
         }
+    }
+
+    /// Another copy to the same folder can end while this one runs: neither saw the other's file when it asked about names.
+    #[test]
+    fn a_name_taken_while_a_file_is_copied_is_not_written_over() {
+        for (kind, replaced) in [(Transfer::Copy, false), (Transfer::Move, false), (Transfer::Copy, true), (Transfer::Move, true)] {
+            let d = scratch("late-in-copy");
+            put(&d.join("a.txt"), "second");
+            let taken = d.join("out/a.txt");
+            if replaced {
+                put(&taken, "agreed to go");
+            }
+            let (mut t, _) = answering(|_| Resolve::Replace);
+            let other = taken.clone();
+            // (the first report with a name comes when the bytes are written, before the file gets its name)
+            let done = std::sync::atomic::AtomicBool::new(false);
+            t.on_progress = Box::new(move |_, _, name| {
+                if name.is_some() && !done.swap(true, Ordering::Relaxed) {
+                    let _ = std::fs::rename(&other, other.with_file_name("moved away"));
+                    std::fs::write(&other, b"first").unwrap();
+                }
+            });
+            assert!(on_another_disk(|| transfer(kind, &[d.join("a.txt")], &d.join("out"), &t)).unwrap());
+            assert_eq!(text(&taken), "first", "{kind:?}, {replaced}");
+            assert_eq!(text(&d.join("out/a (2).txt")), "second", "{kind:?}, {replaced}");
+            assert_eq!(*t.results.lock().unwrap(), [(d.join("a.txt"), d.join("out/a (2).txt"))], "Undo knows the name it got");
+            let _ = std::fs::remove_dir_all(&d);
+        }
+    }
+
+    /// FAT and exFAT have no links. The file a link was to replace was deleted before the link was tried.
+    #[test]
+    fn a_link_that_cannot_be_made_leaves_the_file_it_would_replace() {
+        let d = scratch("link-replace");
+        put(&d.join("out/a"), "there");
+        std::os::unix::fs::symlink("target", d.join("a")).unwrap();
+        let (t, _) = answering(|_| Resolve::Replace);
+        NO_LINKS.set(true);
+        let r = transfer(Transfer::Copy, &[d.join("a")], &d.join("out"), &t);
+        NO_LINKS.set(false);
+        assert!(r.is_err());
+        assert_eq!(text(&d.join("out/a")), "there");
+        assert!(transfer(Transfer::Copy, &[d.join("a")], &d.join("out"), &t).unwrap());
+        assert_eq!(std::fs::read_link(d.join("out/a")).unwrap(), Path::new("target"));
+        assert_eq!(all_in(&d.join("out")).iter().filter(|n| n.starts_with(".")).count(), 0);
+        let _ = std::fs::remove_dir_all(&d);
     }
 }
