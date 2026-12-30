@@ -327,6 +327,13 @@ fn plain_window_later(hwnd: isize, cx: &mut App) {
     .detach();
 }
 
+/// The window of a panel that took another one's place: it may grow and never shrinks while the panel is open. A smaller window gives
+/// the glass new, empty buffers, and that was a flash at the very end of the movement (the user, 2026-12-30). The room left over is
+/// outside the window's region: nothing is drawn there and a click goes to what lies under it.
+fn hold_window(need: Rect, prev: Rect) -> Rect {
+    union(need, prev)
+}
+
 /// The smallest rectangle that holds both.
 fn union(a: Rect, b: Rect) -> Rect {
     Rect::new(a.left.min(b.left), a.top.min(b.top), a.right.max(b.right), a.bottom.max(b.bottom))
@@ -564,8 +571,11 @@ pub fn prepare(p: Prep, cx: &mut App) -> Option<Rect> {
         // A standing panel whose size changed: the glass goes there on a spring, in a window that holds it all the way (see `Resize`).
         // The same size asked again while it is under way (the island's layout looked at again) changes nothing.
         let mut resize_for = None;
+        let glided = g.glide.is_some();
         let held = |need: Rect, prev: Rect| {
-            if p.id == PanelId::CONTROL_CENTRE {
+            if glided {
+                hold_window(need, prev)
+            } else if p.id == PanelId::CONTROL_CENTRE {
                 Rect::new(need.left, prev.top.min(need.top), need.right, need.bottom)
             } else {
                 need
@@ -1283,6 +1293,10 @@ mod tests {
         }
         let done = new.frame(6_000);
         assert_eq!((screen_rect(done.rect), done.content), (end, 1.0));
+        // at rest the window is not made smaller again (its glass would be empty for a moment), and a bigger glass still fits
+        assert_eq!(super::hold_window(end, new.window), new.window);
+        let taller = Rect::new(end.left, end.top - 500, end.right, end.bottom);
+        assert_eq!(super::hold_window(taller, new.window).top, taller.top);
     }
 
     /// Issue 1842: a panel that shrinks on one monitor and is asked for on another is a new opening there, not a turn round.
