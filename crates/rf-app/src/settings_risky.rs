@@ -205,7 +205,9 @@ pub(crate) fn ask_default_fm(was_on: bool, window: &mut Window, cx: &mut App) {
             }
             refresh_after(done, cx);
         };
-        ask(t!("Klasörler, Win+E ve Dosya Gezgini rustyfiles'ta açılsın"), undo, window, cx);
+        // (the switch's own name, which is another one on Linux)
+        let what = if cfg!(target_os = "linux") { t!("Varsayılan dosya yöneticisi olarak ayarla") } else { t!("Klasörler, Win+E ve Dosya Gezgini rustyfiles'ta açılsın") };
+        ask(what, undo, window, cx);
     });
 }
 

@@ -13504,7 +13504,8 @@ impl Workspace {
                             .on_click(|_, _, cx| crate::addons_page::update_waiting_now(cx))
                     }))
                     .children(ms.filter(|_| in_folder && perf).map(|ms| format!("{ms} ms")))
-                    .children(perf.then(|| render_backend_badge(p))),
+                    // (the badge chooses what draws, which Linux' part of gpui has no choice of)
+                    .children((perf && cfg!(windows)).then(|| render_backend_badge(p))),
             )
     }
 }

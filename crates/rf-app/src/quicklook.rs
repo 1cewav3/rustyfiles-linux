@@ -184,6 +184,7 @@ pub fn selection_is(path: &Path, size: u64) {
 }
 
 /// Whether QuickLook is installed (for the setting's description).
+#[cfg_attr(target_os = "linux", allow(dead_code))]
 pub fn installed() -> bool {
     static FOUND: OnceLock<bool> = OnceLock::new();
     *FOUND.get_or_init(|| desktop_exe().is_some() || store_installed())

@@ -53,6 +53,14 @@ pub fn related(sub: Sub) -> &'static [(Sub, &'static str)] {
     }
 }
 
+/// Whether the row a link names is there on this system: a page that Linux has too leaves out the rows only Windows has, the Dock's
+/// among them, and the link would open it with nothing marked.
+pub fn drawn_here(title: &str) -> bool {
+    const THE_DOCKS: [&str; 2] = ["Düz Dock (camsız)", "Dock performans kipi"];
+    !cfg!(target_os = "linux")
+        || !THE_DOCKS.contains(&title) && crate::settings_spec::LABELS.iter().filter(|(_, t, _)| *t == title).all(|(f, ..)| crate::settings_nav::drawn_here(f))
+}
+
 // Some links point to Dock and desktop entries only available on Windows (#5071).
 #[cfg(all(test, windows))]
 mod tests {

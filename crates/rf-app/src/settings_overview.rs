@@ -207,8 +207,9 @@ pub(crate) fn page(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         .zip(targets)
         .enumerate()
         .filter_map(|(i, (t, (sub, title, mark)))| {
-            // (a home this system leaves out: the Dock's tiles on Linux)
-            if !crate::settings_nav::on_this_system(sub) {
+            // (a home this system leaves out: the Dock's tiles on Linux; and there a row its page leaves out, the presets among them,
+            // which are about Explorer and the Dock's glass)
+            if !crate::settings_nav::on_this_system(sub) || cfg!(target_os = "linux") && (t.id.starts_with("preset:") || !crate::settings_nav::drawn_here(t.id)) {
                 return None;
             }
             let (value, control) = value_and_control(t.id, p, s, cx);
@@ -220,7 +221,13 @@ pub(crate) fn page(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
     out.push(div().grid().grid_cols(cols).gap_2().children(tiles).into_any_element());
     // Features: the hero switches as chips
     out.push(heading(p, t!("Ana özellikler")));
-    out.push(h_flex().flex_wrap().gap_2().children(FEATURES.iter().enumerate().map(|(i, &(id, name, ic))| feature_chip(p, s, i, id, name, ic, cx))).into_any_element());
+    let features = FEATURES
+        .iter()
+        .enumerate()
+        // (the Dock, the desktop and HyperMouse are Windows' only: their chips stood there greyed, or switched nothing)
+        .filter(|(_, (id, ..))| crate::settings_reset::sub_of_field(id).is_none_or(crate::settings_nav::on_this_system))
+        .map(|(i, &(id, name, ic))| feature_chip(p, s, i, id, name, ic, cx));
+    out.push(h_flex().flex_wrap().gap_2().children(features).into_any_element());
     // Recently changed, with Undo; then how many settings differ from their defaults
     out.push(heading(p, t!("Son değiştirilenler")));
     let rows = drawn(s, |d| d.recent.clone());
@@ -231,7 +238,7 @@ pub(crate) fn page(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         .enumerate()
         .filter_map(|(i, ((_, old, at), row))| {
             let (sub, title, words) = row?;
-            Some((i, sub, title?, words, old.clone(), *at))
+            crate::settings_nav::changed_here(sub, &s.settings_recent[i].0).then_some((i, sub, title?, words, old.clone(), *at))
         })
         .take(RECENT_SHOWN)
         .collect();
@@ -252,7 +259,8 @@ pub(crate) fn page(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         out.push(row(p, crate::settings_keys::title_now(&title, s), line, vec![undo, go_button(p, ("ov-recent", i), sub, Some(title))]));
     }
     // (DirectLook's own file counts too, issue 6082: worked out fresh, as it has no change count of its own)
-    let changed = drawn(s, |d| d.differ) + crate::settings_changed::look_changed(&crate::look::config::get(cx).clone()).len();
+    let look_differs = crate::settings_changed::look_changed(&crate::look::config::get(cx).clone()).iter().filter(|c| crate::settings_nav::changed_here(c.sub, c.fields[0])).count();
+    let changed = drawn(s, |d| d.differ) + look_differs;
     if changed > 0 {
         // (the Changed view, design 4.6, M29: grouped by page, each with its own reset; the reset-all stays on Backup and reset)
         let title = t!("Varsayılandan farklı ayarlar: {n}").replace("{n}", &changed.to_string());

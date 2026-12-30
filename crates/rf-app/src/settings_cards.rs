@@ -305,6 +305,7 @@ pub(crate) fn position_preview(p: &Palette, v: View, at: u8) -> AnyElement {
 }
 
 /// A preview that is the choice's icon (Space opens: three programs, nothing to draw of them).
+#[cfg_attr(target_os = "linux", allow(dead_code))]
 pub(crate) fn icon_preview(p: &Palette, ic: L) -> AnyElement {
     frame(p.hover, p.border).flex().items_center().justify_center().child(Icon::new(ic).size(icon::LG).text_color(p.text_secondary)).into_any_element()
 }

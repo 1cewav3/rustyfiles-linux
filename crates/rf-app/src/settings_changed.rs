@@ -65,9 +65,13 @@ impl Filter {
     }
 
     /// Whether the chip is offered: "New" only while the last update added something (a chip that always finds nothing is a
-    /// question nobody can answer).
+    /// question nobody can answer), and "Admin" only where a setting asks for such rights (none does on Linux).
     pub(crate) fn offered(self) -> bool {
-        self != Filter::New || !crate::settings_overview::NEW_IN.is_empty()
+        match self {
+            Filter::New => !crate::settings_overview::NEW_IN.is_empty(),
+            Filter::Admin => !cfg!(target_os = "linux"),
+            Filter::Changed | Filter::Experimental => true,
+        }
     }
 }
 
@@ -159,13 +163,18 @@ thread_local! {
     static CHANGED: RefCell<Option<(u64, Vec<Changed>)>> = const { RefCell::new(None) };
 }
 
+/// Whether the page and the row of a change are there on this system: a settings file from Windows changes some that Linux has not.
+fn here(c: &Changed) -> bool {
+    c.fields.first().is_none_or(|f| crate::settings_nav::changed_here(c.sub, f))
+}
+
 /// [`changed`] for these settings, worked out again only when they changed since.
 pub(crate) fn changed_now(s: &Settings) -> Vec<Changed> {
     let n = settings::changes();
     CHANGED.with(|c| {
         let mut c = c.borrow_mut();
         if c.as_ref().is_none_or(|(at, _)| *at != n) {
-            *c = Some((n, changed(s)));
+            *c = Some((n, changed(s).into_iter().filter(here).collect()));
         }
         c.as_ref().map(|(_, v)| v.clone()).unwrap_or_default()
     })
@@ -191,7 +200,7 @@ pub(crate) fn look_changed(look: &LookSettings) -> Vec<Changed> {
 /// has no change count of its own, and its switches update this process's copy as they are used.
 pub(crate) fn changed_all_now(s: &Settings, look: &LookSettings) -> Vec<Changed> {
     let mut out = changed_now(s);
-    out.extend(look_changed(look));
+    out.extend(look_changed(look).into_iter().filter(here));
     let order = |sub: Sub| crate::settings_nav::SUBS.iter().position(|i| i.sub == sub).unwrap_or(usize::MAX);
     out.sort_by_key(|c| order(c.sub));
     out

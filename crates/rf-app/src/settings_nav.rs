@@ -105,7 +105,7 @@ pub const CATS: [(Cat, L, &str); 13] = [
     (Cat::Overview, L::Grid2x2, "Genel bakış"),
     // (design 1.1, M14: what was "Windows ile bütünleşme" under the Dock, and the start and background switches of General: asked
     // first and most, R1, and the old page was named after the Dock and shell, not after Explorer, I1537)
-    (Cat::Windows, L::AppWindow, "rustyfiles ve Windows"),
+    (Cat::Windows, L::AppWindow, if cfg!(target_os = "linux") { "Dosya yöneticisi" } else { "rustyfiles ve Windows" }),
     (Cat::Appearance, L::Palette, "Görünüm"),
     // (design 2.2: FAQ #13, people asked for "new window" and "separate windows", and looked for them under General)
     (Cat::Tabs, L::PanelTop, "Sekmeler ve pencereler"),
@@ -152,16 +152,19 @@ const fn s(sub: Sub, cat: Cat, icon: L, name: &'static str, blurb: &'static str,
 /// Every sub-page, in the order its category lists them.
 pub static SUBS: [SubInfo; 60] = [
     s(Sub::Overview, Cat::Overview, L::Grid2x2, "Genel bakış", "En çok sorulan ayarlar, son değişiklikler ve özellikler", true),
+    #[cfg(target_os = "linux")]
+    s(Sub::WindowsExplorer, Cat::Windows, L::FolderOpen, "Varsayılan dosya yöneticisi olarak ayarla", "Klasör bağlantılarını rustyfiles ile açar.", true),
+    #[cfg(not(target_os = "linux"))]
     s(Sub::WindowsExplorer, Cat::Windows, L::FolderOpen, "Dosya Gezgini'nin yerine", "Klasörler, Win+E ve Dosya Gezgini rustyfiles'ta açılsın ya da Explorer kalsın", true),
-    s(Sub::WindowsStartup, Cat::Windows, L::Power, "Açılış ve arka plan", "Windows ile başlatma, pencere kapanınca arka planda çalışma", true),
+    s(Sub::WindowsStartup, Cat::Windows, L::Power, "Açılış ve arka plan", if cfg!(target_os = "linux") { "Oturum açıldığında rustyfiles'ı aç" } else { "Windows ile başlatma, pencere kapanınca arka planda çalışma" }, true),
     s(Sub::WindowsDialogs, Cat::Windows, L::AppWindow, "Aç ve Kaydet pencereleri", "Diğer programların Aç, Kaydet ve klasör seçme pencereleri", true),
     s(Sub::AppearanceTheme, Cat::Appearance, L::Palette, "Tema ve renkler", "Açık ve koyu tema, vurgu rengi, arka plan, simge teması", true),
     // the one home for "glass" (design 1.2.2, M15; FAQ #2: about thirty answers each had to name three or four switches on two
     // categories, the window's material under Theme and the Dock's solid background under the Dock)
-    s(Sub::AppearanceGlass, Cat::Appearance, L::Sparkles, "Cam ve saydamlık", "HyperGlass, Mica ve düz arka planlar; ekran görüntülerinde ne görünür", true),
+    s(Sub::AppearanceGlass, Cat::Appearance, L::Sparkles, "Cam ve saydamlık", if cfg!(target_os = "linux") { "Pencere arka planı" } else { "HyperGlass, Mica ve düz arka planlar; ekran görüntülerinde ne görünür" }, true),
     // (design 1.2.3, M22: the five "compact" places were on three pages; three meet here with the font and the text size)
     s(Sub::AppearanceText, Cat::Appearance, L::Type, "Yazı ve sıklık", "Yazı tipi, yazı boyutu ve ne kadar sık", true),
-    s(Sub::AppearanceWindow, Cat::Appearance, L::AppWindow, "Pencere", "Animasyonlar, menüler, Dosya Gezgini görünümü, durum çubuğu, Windows simgeleri", true),
+    s(Sub::AppearanceWindow, Cat::Appearance, L::AppWindow, "Pencere", if cfg!(target_os = "linux") { "Animasyonlar, menüler, Dosya Gezgini görünümü, durum çubuğu" } else { "Animasyonlar, menüler, Dosya Gezgini görünümü, durum çubuğu, Windows simgeleri" }, true),
     s(Sub::AppearanceBars, Cat::Appearance, L::PanelTop, "Araç ve adres çubuğu", "Araç çubuğunun düğmeleri ve sırası, adres çubuğu", true),
     s(Sub::AppearanceSidebar, Cat::Appearance, L::PanelLeft, "Kenar çubuğu", "Bölümler, sürücüler, klasör ağacı, satır yoğunluğu", true),
     s(Sub::AppearanceHome, Cat::Appearance, L::House, "Ana Sayfa", "Ana Sayfa'nın bölümleri", true),
@@ -181,7 +184,7 @@ pub static SUBS: [SubInfo; 60] = [
     // transfer progress, faq-discord §1.22)
     s(Sub::FilesCopy, Cat::Files, L::Copy, "Kopyalama ve taşıma", "Sürükle-bırak, kopyalama motoru, ilerleme ve bildirimler", true),
     s(Sub::FilesArchives, Cat::Files, L::FileArchive, "Arşivler", "Arşivleri açma, sıkıştırma ve çıkarma", true),
-    s(Sub::FilesSizes, Cat::Files, L::HardDrive, "Klasör boyutları", "Klasörlerin toplam boyutu, üzerine gelince, önizlemede, Everything", true),
+    s(Sub::FilesSizes, Cat::Files, L::HardDrive, "Klasör boyutları", if cfg!(target_os = "linux") { "Boyut sütununda klasörlerin toplam boyutu gösterilir" } else { "Klasörlerin toplam boyutu, üzerine gelince, önizlemede, Everything" }, true),
     s(Sub::Tags, Cat::Files, L::Tag, "Etiketler", "Etiketlerin adları ve renkleri", true),
     s(Sub::Aliases, Cat::Files, L::Bookmark, "Takma adlar", "Klasörlere kısa adlar", true),
     s(Sub::FileTypes, Cat::Files, L::FileType, "Dosya türleri", "Hangi dosyanın hangi programla açılacağı", true),
@@ -190,12 +193,12 @@ pub static SUBS: [SubInfo; 60] = [
     // mouse's page has what Ctrl+wheel and a pinch do, from Layout and sorting)
     s(Sub::Shortcuts, Cat::Input, L::Keyboard, "rustyfiles'taki kısayollar", "Klavye kısayolları, komut paleti, Total Commander tuşları", true),
     s(Sub::ShortcutsGlobal, Cat::Input, L::Globe, "Her yerdeki kısayollar", "Win+V, Win+., USB kısayolu, ekran alıntısı: rustyfiles'ın dışında da çalışan tuşlar", true),
-    s(Sub::Scrolling, Cat::Input, L::Mouse, "Fare ve dokunmatik yüzey", "Akıcı kaydırma, Ctrl+tekerlek, sıkıştırma", true),
+    s(Sub::Scrolling, Cat::Input, L::Mouse, "Fare ve dokunmatik yüzey", if cfg!(target_os = "linux") { "Dokunmatik yüzeyle sıkıştırınca boyut değişsin" } else { "Akıcı kaydırma, Ctrl+tekerlek, sıkıştırma" }, true),
     // the pointer's motion blur and shake to find (cursor_blur): named in the family of HyperGlass, HyperTask, HyperSearch, on its
     // own page, as the user and the main session agreed on 2026-12-13
     s(Sub::HyperMouse, Cat::Input, L::MousePointer, "HyperMouse", "İmleç hareket bulanıklığı, sallayınca büyüyen imleç", true),
     s(Sub::HyperSearch, Cat::Search, L::Search, "HyperSearch", "Her yerden arama: kısayolu, web araması, yer imleri", true),
-    s(Sub::FileSearch, Cat::Search, L::FileSearch, "Klasörlerde arama", "Windows Arama dizini, rustyfiles'ın ad dizini, dizine alınan diskler ve klasörler", true),
+    s(Sub::FileSearch, Cat::Search, L::FileSearch, "Klasörlerde arama", if cfg!(target_os = "linux") { "Yazarken alt klasörlerde de ara" } else { "Windows Arama dizini, rustyfiles'ın ad dizini, dizine alınan diskler ve klasörler" }, true),
     s(Sub::DockGeneral, Cat::Shell, L::PanelBottom, "Dock", "Dock'u açma, neleri üstlendiği, boyutu, yeri, gizlenmesi", true),
     // (the 48-row Dock page split in two, design 1.3.2: its look and its behaviour)
     s(Sub::DockLook, Cat::Shell, L::Palette, "Dock'un görünüşü", "Dock tarzı, simgelerin boyutu ve büyümesi, köşeler, yazılar, hareket", true),
@@ -222,9 +225,9 @@ pub static SUBS: [SubInfo; 60] = [
     // System (design 1.11, M21): General's language and backup, the updates from About, Advanced's pages; the speed test is a part
     // of Diagnostics, the thumbnail cache of Performance, and "Developer" was named for what it held, the terminal and the editor
     s(Sub::GeneralLanguage, Cat::Advanced, L::Languages, "Dil ve bölge", "Arayüzün dili, tarih ve boyut biçimi", true),
-    s(Sub::Updates, Cat::Advanced, L::Download, "Güncellemeler", "Güncelleme denetimi, güncelleme kanalı, yenilikler", true),
+    s(Sub::Updates, Cat::Advanced, L::Download, "Güncellemeler", if cfg!(target_os = "linux") { "Güncellemeden sonra yenilikleri göster" } else { "Güncelleme denetimi, güncelleme kanalı, yenilikler" }, true),
     s(Sub::GeneralBackup, Cat::Advanced, L::Archive, "Yedekleme ve sıfırlama", "Ayarları dışa ve içe aktarma, ayar dosyası, tümünü sıfırlama", true),
-    s(Sub::Performance, Cat::Advanced, L::Gauge, "Performans", "Çizim yöntemi, küçük resim önbelleği", true),
+    s(Sub::Performance, Cat::Advanced, L::Gauge, "Performans", if cfg!(target_os = "linux") { "Küçük resim önbelleği" } else { "Çizim yöntemi, küçük resim önbelleği" }, true),
     s(Sub::Admin, Cat::Advanced, L::ShieldCheck, "İzinler", "Yönetici izni gereken özellikler", true),
     s(Sub::Developer, Cat::Advanced, L::Code, "Araçlar", "Terminal, metin düzenleyici, kod düzenleyici, Git", true),
     s(Sub::Diagnostics, Cat::Advanced, L::FileText, "Tanılama", "Günlük dosyası, bu bilgisayarda hız testi", true),
@@ -243,13 +246,48 @@ pub fn cat_of(sub: Sub) -> Cat {
 }
 
 /// Whether a sub-page has something on this system. On Linux the Dock and the rustyfiles desktop do not exist yet (they are
-/// Windows' shell), and their pages were empty: they are left out of the list, the search and the links to them.
+/// Windows' shell), and their pages were empty: they are left out of the list, the search and the links to them. So are the pages
+/// whose every row works through Windows alone: the keys heard in every program, the pointer's effects, the Open and Save windows of
+/// other programs and the administrator helper.
 /// An add-on's page is there only while the add-on is installed (design 1.10: the store's row says what it adds).
 pub fn on_this_system(sub: Sub) -> bool {
     if crate::addons_page::id_of_page(sub).is_some() {
         return crate::addons_page::has_page(sub);
     }
-    !(cfg!(target_os = "linux") && matches!(sub, Sub::DockGeneral | Sub::DockLook | Sub::DockLeft | Sub::DockMiddle | Sub::DockRight | Sub::DockAltTab | Sub::Desktop))
+    !(cfg!(target_os = "linux")
+        && matches!(
+            sub,
+            Sub::DockGeneral | Sub::DockLook | Sub::DockLeft | Sub::DockMiddle | Sub::DockRight | Sub::DockAltTab | Sub::Desktop
+                | Sub::ShortcutsGlobal | Sub::HyperMouse | Sub::WindowsDialogs | Sub::Admin
+        ))
+}
+
+/// The settings (of `settings.toml` and of DirectLook's file) whose rows a page that is there on Linux leaves out, because only
+/// Windows can do what they set. A settings file from a Windows PC can still hold them: the Changed view, the last changes and the
+/// links pass over them, as they would lead to a row that is not there.
+const WINDOWS_ONLY: &[&str] = &[
+    "app_icon", "auto_update", "beta_updates", "bookmarks_bar_in_dialogs", "catch_explorer_windows", "copy_disk_kinds", "dismissed_update",
+    "fast_file_ops", "fast_recycle", "fix_name_characters", "folder_sizes_everything", "heatmap_in_dialogs", "hg_flat_maximized",
+    "hg_freeze_behind", "hg_frost", "hg_refraction", "hg_saturation", "hg_surface", "hg_tint", "hide_folder_thumbnails",
+    "hide_shortcut_extensions", "index_clouds", "index_drives", "index_hard_drives", "index_let_in", "menu_programs_no_open_with",
+    "menu_windows_icons", "mount_disk_images_on_open", "preview_html_page", "preview_prefetch_jpeg", "quick_search_allow_fullscreen",
+    "quick_search_keys", "quick_search_win_key", "quicklook_path", "renderer", "search_index", "seasonal_decor_no_dock",
+    "seasonal_desktop_snow", "seasonal_snow_amount", "seasonal_snow_size", "seasonal_snow_smooth", "seasonal_snow_speed",
+    "seasonal_snow_sway", "selection_fade_ms", "show_libraries", "show_overlays", "show_system_files", "sidebar_windows_icons",
+    "smooth_scroll", "solid_cleartype", "space_quicklook", "space_seer", "state_api", "teracopy_in_drop_menu", "thumb_app_badge",
+    "thumb_disk_cache", "thumb_disk_mb", "tile_flip", "toolbar_windows_icons", "windows_placeholder_icons", "windows_preview_icons",
+    "wsl_drop_zone",
+    "look_backdrop", "look_f3d", "look_ignore_quicklook", "look_show_in_taskbar", "look_system_wide", "look_topmost",
+];
+
+/// Whether a setting has its row on this system (see [`WINDOWS_ONLY`]; the Dock's are its own table's, which is empty on Linux).
+pub fn drawn_here(field: &str) -> bool {
+    !(cfg!(target_os = "linux") && (field.starts_with("dock_") || WINDOWS_ONLY.contains(&field)))
+}
+
+/// Whether a changed setting has a page and a row to be shown at on this system.
+pub fn changed_here(sub: Sub, field: &str) -> bool {
+    !cfg!(target_os = "linux") || on_this_system(sub) && drawn_here(field)
 }
 
 /// A category's sub-pages that are ready, in order.
@@ -577,7 +615,23 @@ mod tests {
         }
         // (the Windows pages are a category of their own on every system: setting the default file manager works on Linux too)
         let windows: Vec<Sub> = subs(Cat::Windows).iter().map(|i| i.sub).collect();
-        assert_eq!(windows, [Sub::WindowsExplorer, Sub::WindowsStartup, Sub::WindowsDialogs]);
+        assert!(windows.starts_with(&[Sub::WindowsExplorer, Sub::WindowsStartup]), "{windows:?}");
+        for sub in [Sub::WindowsDialogs, Sub::ShortcutsGlobal, Sub::HyperMouse, Sub::Admin] {
+            assert_eq!(subs(cat_of(sub)).iter().any(|i| i.sub == sub), !cfg!(target_os = "linux"), "{sub:?}");
+        }
+    }
+
+    /// The names of the rows Linux leaves out are settings, each once (a renamed one would be shown there again, silently).
+    #[test]
+    fn the_settings_only_windows_has_are_settings() {
+        let fields = crate::settings_spec::struct_fields();
+        for (i, f) in WINDOWS_ONLY.iter().enumerate() {
+            assert!(fields.contains(f) || crate::settings_reset::is_look_field(f), "{f} is no setting");
+            assert!(!WINDOWS_ONLY[..i].contains(f), "{f} is there twice");
+            assert_eq!(drawn_here(f), !cfg!(target_os = "linux"));
+        }
+        assert!(drawn_here("show_hidden") && changed_here(Sub::FilesView, "show_hidden"));
+        assert_eq!(changed_here(Sub::DockGeneral, "dock_autohide"), !cfg!(target_os = "linux"));
     }
 
     /// Previews (design 1.7, M19): the preview pane from Files and DirectLook's pages, its two last ones as one; DirectLook's own

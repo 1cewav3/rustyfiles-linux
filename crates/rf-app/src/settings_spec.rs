@@ -1906,6 +1906,8 @@ fn said(field: &str, s: &Settings) -> Option<String> {
             DatePref::Universal => t!("Evrensel (2026-11-05 13:45)").to_string(),
         },
         "animations" => match s.animations {
+            // (as its list says it there: no setting of the system's is read)
+            AnimPref::System if cfg!(target_os = "linux") => t!("Açık").to_string(),
             AnimPref::System => t!("Windows ayarına uy").to_string(),
             AnimPref::On => t!("Açık").to_string(),
             AnimPref::Off => t!("Kapalı").to_string(),

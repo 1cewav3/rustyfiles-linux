@@ -4347,6 +4347,9 @@ pub const EN: &[(&str, &str)] = &[
     // the Windows category of the settings redesign (M14)
     ("rustyfiles ve Windows", "rustyfiles and Windows"),
     ("Dosya Gezgini'nin yerine", "Replace File Explorer"),
+    ("Varsayılan dosya yöneticisi olarak ayarla", "Set as default file manager"),
+    ("Klasör bağlantılarını rustyfiles ile açar.", "Opens folder links in rustyfiles."),
+    ("Gizlediğiniz sürücü kenar çubuğunda, Ana Sayfa'da ve adres çubuğunun sürücü listesinde görünmez; adresini yazarak yine açabilirsiniz.", "Hidden drives disappear from the sidebar, Home, and the address bar drive list. Enter a drive’s path to open it."),
     ("Klasörler, Win+E ve Dosya Gezgini rustyfiles'ta açılsın ya da Explorer kalsın", "Open folders, Win+E and File Explorer in rustyfiles, or keep Explorer"),
     ("Açılış ve arka plan", "Startup and background"),
     ("Windows ile başlatma, pencere kapanınca arka planda çalışma", "Start with Windows, keep running when the window closes"),

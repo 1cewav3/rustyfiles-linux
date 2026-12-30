@@ -34,7 +34,9 @@ use rf_core::thumbcache;
 use crate::image_cache::ImageCache;
 use crate::select_box::{Choice, select_box};
 use crate::settings::Settings;
-use crate::settings_view::{button, card, switch};
+#[cfg(windows)]
+use crate::settings_view::switch;
+use crate::settings_view::{button, card};
 use crate::t;
 use crate::theme::Palette;
 
@@ -132,9 +134,14 @@ pub fn cards(p: &Palette, s: &Settings, cx: &App) -> Vec<AnyElement> {
         choices.push(current);
         choices.sort_unstable();
     }
+    // (rustyfiles' own files of small pictures are Windows' only: on Linux every program shares the ones in ~/.cache/thumbnails)
+    #[cfg(windows)]
     let disk_on = s.thumb_disk_cache;
+    #[cfg(windows)]
     let disk_current = thumbcache::disk_limit_mb(s.thumb_disk_mb);
+    #[cfg(windows)]
     let mut disk_choices: Vec<u32> = thumbcache::DISK_CHOICES_MB.to_vec();
+    #[cfg(windows)]
     if !disk_choices.contains(&disk_current) {
         disk_choices.push(disk_current);
         disk_choices.sort_unstable();
@@ -156,6 +163,7 @@ pub fn cards(p: &Palette, s: &Settings, cx: &App) -> Vec<AnyElement> {
                     .collect()
             }),
         ),
+        #[cfg(windows)]
         card(
             p,
             L::HardDrive,
@@ -165,6 +173,7 @@ pub fn cards(p: &Palette, s: &Settings, cx: &App) -> Vec<AnyElement> {
                 crate::settings::update(cx, |s| s.thumb_disk_cache = !disk_on);
             }),
         ),
+        #[cfg(windows)]
         card(
             p,
             L::HardDrive,

@@ -15,8 +15,6 @@ use rf_ui::tokens::{self, space, typography};
 use rf_ui::{FluentBuilder as _, h_flex, v_flex};
 #[cfg(windows)]
 use gpui_platform_windows::hybrid;
-#[cfg(target_os = "linux")]
-use crate::gpui_platform_windows::hybrid;
 
 #[cfg(not(target_os = "linux"))]
 use crate::fluent_menu::{self, Item, Menu, MenuIcon};
@@ -25,9 +23,11 @@ use crate::fluent_menu::{self, Menu};
 use crate::select_box::{Choice, select_box};
 use crate::i18n::Lang;
 use crate::settings::{
-    self, AnimPref, BackdropPref, ClickPref, DatePref, DefaultView, DeletePref, DialogPlacement, FolderAnimPref, IconThemePref, IdePref, InactiveTabStyle, PlaceholderIconsPref,
-    LayoutDirection, ProgramCommands, RendererPref, Settings, StartupPref, ThemePref,
+    self, AnimPref, BackdropPref, ClickPref, DatePref, DefaultView, DeletePref, DialogPlacement, FolderAnimPref, IconThemePref, IdePref, InactiveTabStyle,
+    LayoutDirection, Settings, StartupPref, ThemePref,
 };
+#[cfg(windows)]
+use crate::settings::{PlaceholderIconsPref, ProgramCommands, RendererPref};
 use crate::settings_nav::{self as nav, Cat, Place, Sub};
 use crate::t;
 use crate::look::config::LookSettings;
@@ -1639,6 +1639,7 @@ fn detected_disks() -> Vec<(String, String, rf_win::drives::DiskKind)> {
 
 /// Settings › Advanced › Disk kinds for copying: each drive, what Windows reports, and the kind the copy engine uses (Automatic, or
 /// one chosen by hand, with a warning when it is not what Windows reports).
+#[cfg_attr(target_os = "linux", allow(dead_code))]
 fn disk_kinds(p: &Palette, s: &Settings, cx: &mut App) -> AnyElement {
     let chosen = s.copy_disk_kinds.clone();
     let pp = *p;
@@ -2523,7 +2524,7 @@ pub(crate) fn mark_found(title: String, window: &mut Window, cx: &mut App) {
 /// opens that sub-page with the row marked.
 fn related_rows(p: &Palette, sub: Sub) -> Vec<AnyElement> {
     // (a link to a page this system leaves out would open an empty page: the Dock's on Linux)
-    let links: Vec<_> = crate::settings_related::related(sub).iter().copied().filter(|&(to, _)| nav::on_this_system(to)).collect();
+    let links: Vec<_> = crate::settings_related::related(sub).iter().copied().filter(|&(to, title)| nav::on_this_system(to) && crate::settings_related::drawn_here(title)).collect();
     if links.is_empty() {
         return Vec::new();
     }
@@ -2959,6 +2960,8 @@ fn quick_search_cards(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement
             Some(t!("HyperSearch, ekranın üst kısmında açılan, yuvarlak köşeli dar bir çubuk olur")),
             sw("qs-bar", p, s.quick_search_bar, |s, v| s.quick_search_bar = v),
         ),
+        // (a program is not told on Linux that another one fills the screen: it always opens)
+        #[cfg(windows)]
         card(
             p,
             L::Maximize,
@@ -3099,6 +3102,7 @@ fn run_mode_name(m: crate::run_mode::Mode) -> &'static str {
 
 /// "How rustyfiles runs" (`run_mode`): the four set-ups people use as one choice at the top of General. Picking one sets the
 /// switches below together; they stay for fine control, and the card says "Custom" when they make no mode.
+#[cfg_attr(target_os = "linux", allow(dead_code))]
 fn run_mode_card(p: &Palette, s: &Settings) -> AnyElement {
     use crate::run_mode::Mode;
     let (now, facts, guard) = run_mode_now(s);
@@ -3767,7 +3771,8 @@ fn general(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         p,
         L::Rows3,
         t!("Her zaman klasik tarzda menü (rustyfiles)"),
-        Some(t!("Windows'un klasik menüsünü açmak yerine rustyfiles'ın kendi menüsünü (tema, HyperGlass ve animasyonlarla) çizer. Açıkken şu seçenekleri geçersiz kılar: \"Simge düğmeleri yerine satırlar\" (açık), \"Kabuk uzantılarını alt menüye taşı\" (kapalı), \"Diğer programların komutları şuradan gelsin\" (Yalnızca klasik menü) ve \"Aynı komut iki menüde de varsa klasik olanı göster\" (açık).")),
+        // (the line is about Windows' menu and the rows on its commands, which Linux does not have)
+        (!cfg!(target_os = "linux")).then_some(t!("Windows'un klasik menüsünü açmak yerine rustyfiles'ın kendi menüsünü (tema, HyperGlass ve animasyonlarla) çizer. Açıkken şu seçenekleri geçersiz kılar: \"Simge düğmeleri yerine satırlar\" (açık), \"Kabuk uzantılarını alt menüye taşı\" (kapalı), \"Diğer programların komutları şuradan gelsin\" (Yalnızca klasik menü) ve \"Aynı komut iki menüde de varsa klasik olanı göster\" (açık).")),
         sw("classic-style-menu", p, s.menu.classic_style, |s, v| s.menu.classic_style = v),
     ));
     if cfg!(windows) {
@@ -3831,6 +3836,8 @@ fn general(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
                 (t!("Rafa ekle"), m.shelf, |s, v| s.menu.shelf = v),
                 (t!("Terminalde aç"), m.terminal, |s, v| s.menu.terminal = v),
                 (t!("Gönder"), m.send_to, |s, v| s.menu.send_to = v),
+                // (printing is a verb of Windows' shell)
+                #[cfg(windows)]
                 (t!("Yazdır"), m.print, |s, v| s.menu.print = v),
                 (t!("Klasöre taşı"), m.move_to, |s, v| s.menu.move_to = v),
                 (t!("Git alt menüsü (depo başlat, klonla)"), m.git_menu, |s, v| s.menu.git_menu = v),
@@ -3867,7 +3874,10 @@ fn general(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         Some(t!("Klasördeki tüm alt klasörlerin dosyalarını tek seviyeye taşır. Ctrl+Z ile geri alınır.")),
         sw("flatten", p, s.show_flatten, |s, v| s.show_flatten = v),
     ));
+    // (these are the shell extensions' commands: a Linux desktop has none, and the menu there is rustyfiles' own from top to bottom)
+    #[cfg(windows)]
     v.push(section(p, t!("Diğer programların komutları")));
+    #[cfg(windows)]
     v.push(card(
         p,
         L::Layers,
@@ -3885,6 +3895,7 @@ fn general(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
             |s, v| s.menu.program_commands = v,
         ),
     ));
+    #[cfg(windows)]
     v.push(card(
         p,
         L::ListFilter,
@@ -3892,6 +3903,7 @@ fn general(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         Some(t!("Bazı uygulamalar (NanaZip gibi) komutlarını hem Windows 11'in yeni menüsüne hem klasik menüye ekler; menüde yalnızca biri gösterilir. Kapalıyken yeni menüdeki, açıkken klasik menüdeki kalır.")),
         sw("classic-cmds", p, s.menu.prefer_classic_commands, |s, v| s.menu.prefer_classic_commands = v),
     ));
+    #[cfg(windows)]
     v.push(card(
         p,
         L::Ellipsis,
@@ -3899,6 +3911,7 @@ fn general(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         Some(t!("Kapalıyken diğer uygulamaların öğeleri menünün sonunda listelenir.")),
         sw("shell-sub", p, s.menu.shell_submenu, |s, v| s.menu.shell_submenu = v),
     ));
+    #[cfg(windows)]
     v.push(hidden_commands_card(p, s));
     v.push(section(p, t!("Görünüm")));
     // the icon buttons' row as ordinary rows (2026-12-14)
@@ -3955,6 +3968,8 @@ fn general(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         },
         cx,
     ));
+    // (what is prepared is Windows' part of the menu: there is nothing to wait for elsewhere)
+    #[cfg(windows)]
     v.push(card(
         p,
         L::Zap,
@@ -3966,6 +3981,8 @@ fn general(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
     // Mouse and touchpad (design 1.9.3, M20): the scrolling switch, and Ctrl+wheel and the pinch from Layout and sorting, where
     // people did not look for what a mouse does
     part_at(v.len(), Sub::Scrolling);
+    // (gpui's Windows part scrolls so; its Linux part does not)
+    #[cfg(windows)]
     v.push(card(p, L::ChevronsUpDown, t!("Akıcı kaydırma"), Some(t!("Satır satır atlamak yerine kısa bir kayışla kaydırır")), sw("smooth", p, s.smooth_scroll, |s, v| s.smooth_scroll = v)));
     v.push(ctrl_wheel_card(p, s));
     v.push(card(
@@ -4018,6 +4035,7 @@ fn general(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         sw("seasonal-decor", p, s.seasonal_decor, |s, v| s.seasonal_decor = v),
     ));
     // the Dock on its own (issues 2525, 2667): the snow on the taskbar can go while the windows keep their frost
+    #[cfg(windows)]
     v.push(card(
         p,
         L::PanelBottom,
@@ -4026,6 +4044,7 @@ fn general(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         sw("seasonal-decor-no-dock", p, s.seasonal_decor_no_dock, |s, v| s.seasonal_decor_no_dock = v),
     ));
     // snow falling over the desktop (seasonal.rs): its own switch, off by default, because it moves and asks for frames
+    #[cfg(windows)]
     v.push(seasonal_snow_card(p, s, cx));
     v
 }
@@ -4105,6 +4124,7 @@ impl SnowKnob {
 /// "Snow falling on the desktop": the switch, and its four sliders under it, shown whether the switch is on or not, so
 /// the snow can be set up before it is turned on. A step applies at once (`update_live`): the desktop reads the file
 /// again once the steps settle, as the pointer blur's sliders do.
+#[cfg_attr(target_os = "linux", allow(dead_code))]
 fn seasonal_snow_card(p: &Palette, s: &Settings, cx: &mut App) -> AnyElement {
     let toggle = sw("seasonal-desktop-snow", p, s.seasonal_desktop_snow, |s, v| s.seasonal_desktop_snow = v);
     let mut rows: Vec<AnyElement> = Vec::new();
@@ -4193,12 +4213,16 @@ pub(crate) fn set_drive_hidden(s: &mut Settings, letter: char, hide: bool) {
 
 /// Which drives are listed: a button per drive letter that is there now (and per letter the setting names, there or not), pressed
 /// in while the drive is hidden.
-fn hidden_drives_card(p: &Palette, s: &Settings) -> AnyElement {
+fn hidden_drives_card(p: &Palette, s: &Settings, _cx: &mut App) -> AnyElement {
     let hidden = rf_win::drives::mask_of_letters(&s.hidden_drives);
     let by_explorer = rf_win::drives::policy_hidden();
-    let present = rf_win::drives::drive_mask();
+    #[cfg(not(target_os = "linux"))]
+    let drives = rf_win::drives::letters_of_mask(rf_win::drives::drive_mask() | hidden).into_iter().map(|letter| (letter, format!("{letter}:")));
+    // (Linux gives a drive no letter: the one it has is rustyfiles' own, and the drive is named as in the sidebar)
+    #[cfg(target_os = "linux")]
+    let drives = drive_pick(_cx).0.into_iter().map(|d| (d.letter, crate::places::drive_name(&d)));
     let mut row = h_flex().flex_wrap().gap_2().items_center().justify_end();
-    for (i, letter) in rf_win::drives::letters_of_mask(present | hidden).into_iter().enumerate() {
+    for (i, (letter, name)) in drives.enumerate() {
         let bit = rf_win::drives::letter_bit(letter).unwrap_or(0);
         let (off, forced) = (hidden & bit != 0, by_explorer & bit != 0);
         row = row.child(
@@ -4217,7 +4241,7 @@ fn hidden_drives_card(p: &Palette, s: &Settings) -> AnyElement {
                 .cursor_pointer()
                 .hover(|d| d.bg(p.pressed))
                 .child(Icon::new(if off || forced { L::EyeOff } else { L::Eye }).size(icon::SM))
-                .child(format!("{letter}:"))
+                .child(name)
                 .on_click(move |_, _, cx| settings::update(cx, move |s| set_drive_hidden(s, letter, !off))),
         );
     }
@@ -4225,7 +4249,11 @@ fn hidden_drives_card(p: &Palette, s: &Settings) -> AnyElement {
         p,
         L::HardDrive,
         t!("Gizlenen sürücüler"),
-        Some(t!("Gizlediğiniz sürücü kenar çubuğunda, Ana Sayfa'da ve adres çubuğunun sürücü listesinde görünmez; adresini yazarak yine açabilirsiniz. Explorer'ın gizlediği sürücüler burada da gizlidir.")),
+        Some(if cfg!(target_os = "linux") {
+            t!("Gizlediğiniz sürücü kenar çubuğunda, Ana Sayfa'da ve adres çubuğunun sürücü listesinde görünmez; adresini yazarak yine açabilirsiniz.")
+        } else {
+            t!("Gizlediğiniz sürücü kenar çubuğunda, Ana Sayfa'da ve adres çubuğunun sürücü listesinde görünmez; adresini yazarak yine açabilirsiniz. Explorer'ın gizlediği sürücüler burada da gizlidir.")
+        }),
         row.into_any_element(),
     )
 }
@@ -4283,6 +4311,7 @@ fn more_hidden_row(p: &Palette, bar_hidden: &[String]) -> AnyElement {
     sub(p, t!("Diğer menüsünden gizlenenler"), Some(t!("Bir komuta tıklayınca Diğer menüsünde gösterilmez; yeniden tıklayınca yine gösterilir. Çubuktan kaldırılan komutlar Diğer'e düşer.")), row.into_any_element())
 }
 
+#[cfg_attr(target_os = "linux", allow(dead_code))]
 fn hidden_commands_card(p: &Palette, s: &Settings) -> AnyElement {
     use crate::ctx_menu::CommandOrigin;
     let mut all: Vec<(String, String, Option<CommandOrigin>)> = crate::ctx_menu::seen_commands().into_iter().map(|(k, shown, o)| (k, shown, Some(o))).collect();
@@ -4509,10 +4538,11 @@ fn backdrop_card(p: &Palette, s: &Settings) -> AnyElement {
             None => {}
         }
     }
-    if !crate::settings::materials_available() && s.backdrop_in_use() != BackdropPref::Solid {
+    if cfg!(windows) && !crate::settings::materials_available() && s.backdrop_in_use() != BackdropPref::Solid {
         notes.push(t!("Bu Windows sürümünde malzeme yalnızca ana pencereye uygulanır; menüler ve açılır pencereler düz kalır.").to_string());
     }
-    if s.backdrop_in_use() == BackdropPref::Glass || crate::glass::forced() {
+    // (on Linux it is the compositor that blurs, and nothing is watched or drawn again)
+    if cfg!(windows) && (s.backdrop_in_use() == BackdropPref::Glass || crate::glass::forced()) {
         notes.push(t!("Pencerenin arkasındaki görüntüyü gerçek cam gibi büker ve buzlar. Ekranı canlı izleyip her değişiklikte yeniden çizdiği için Mica'dan daha fazla ekran kartı ve pil kullanır.").to_string());
         // Only where the windows really are hidden from screenshots: with a capture session (Windows 11 24H2 and the border-free capture
         // permission) they are not, and the line would be untrue. Before the engine has chosen (no window has glass yet) the mode is
@@ -4539,8 +4569,8 @@ fn backdrop_card(p: &Palette, s: &Settings) -> AnyElement {
         ))
         .children(notes.into_iter().map(|n| div().pl(px(56.)).pr_4().pb_3().text_xs().text_color(p.text_secondary).child(n)))
         // with Solid: ClearType text (opaque windows; Mica under it otherwise, so that a switch back is instant). Always on the page,
-        // dimmed with the other materials (it was left out, so the search did not find it: design 1.2.2)
-        .child({
+        // dimmed with the other materials (it was left out, so the search did not find it: design 1.2.2). ClearType is Windows' own
+        .children(cfg!(windows).then(|| {
             let row = sub(
                 p,
                 t!("ClearType yazı"),
@@ -4548,7 +4578,7 @@ fn backdrop_card(p: &Palette, s: &Settings) -> AnyElement {
                 sw("solid-cleartype", p, s.solid_cleartype, |s, v| s.solid_cleartype = v),
             );
             if s.backdrop_in_use() == BackdropPref::Solid { row } else { inert_with_line(p, 56., t!("Yalnızca “{x}” açıkken işe yarar.").replace("{x}", t!("Düz")), row) }
-        })
+        }))
         .into_any_element()
 }
 
@@ -4556,6 +4586,7 @@ fn backdrop_card(p: &Palette, s: &Settings) -> AnyElement {
 
 /// "Glass" (design 1.2.2, M15): three set-ups of where HyperGlass is, side by side like the run mode's (`glass_preset`), "Custom"
 /// while the rows below make none. Under it, always, the one thing glass costs that people asked about (FAQ #2: OBS, Discord calls).
+#[cfg_attr(target_os = "linux", allow(dead_code))]
 fn glass_preset_card(p: &Palette, s: &Settings) -> AnyElement {
     use crate::glass_preset::Preset;
     use crate::settings_cards::{Card, cards, glass_preview, note_line, note_pick};
@@ -4632,6 +4663,7 @@ pub(crate) fn glass_preset_select(p: &Palette, s: &Settings) -> AnyElement {
 /// The HyperGlass sliders, always on the Glass page (they were made only while the window's material was HyperGlass, so someone
 /// with Mica could not tune the Dock's glass at all, which reads them too: design 1.2.2). Dimmed, with a line, only while nothing
 /// uses HyperGlass: neither the window nor a running Dock with glass islands.
+#[cfg_attr(target_os = "linux", allow(dead_code))]
 fn hyperglass_tuning(p: &Palette, s: &Settings, cx: &mut App) -> AnyElement {
     let window = s.backdrop_in_use() == BackdropPref::Glass || crate::glass::forced();
     let unused = (!(window || crate::dock_page::draws_glass(s))).then_some(t!("Şu an HyperGlass'ı kullanan bir şey yok: pencerenin arka planı HyperGlass değil, Dock da kapalı ya da düz."));
@@ -5209,6 +5241,7 @@ fn cursor_blur_card(p: &Palette, s: &Settings, cx: &mut App) -> AnyElement {
 
 /// "Desktop selection fade": how long the desktop selection rectangle takes to fade after the button comes up.
 /// The default is KDE Kirigami's short duration (100 ms), as Plasma's rubber band uses; 0 is gone at once.
+#[cfg_attr(target_os = "linux", allow(dead_code))]
 fn selection_fade_card(p: &Palette, s: &Settings, cx: &mut App) -> AnyElement {
     let value = crate::settings::selection_fade_ms(s);
     let spec = SliderSpec {
@@ -5293,6 +5326,8 @@ fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         )),
         // Look and feel › Glass and transparency (design 1.2.2, M15): where glass is, then the window's and the menus' materials,
         // then the HyperGlass sliders (the Dock's glass rows follow from the Dock's table, `dock_page::Section::Glass`)
+        // (HyperGlass' engine is Windows' only: on Linux the material below is how much the window lets through, and that is all)
+        #[cfg(windows)]
         (ag(AppearanceGroup::Glass), glass_preset_card(p, s)),
         (ag(AppearanceGroup::Glass), backdrop_card(p, s)),
         (ag(AppearanceGroup::Glass), card(
@@ -5315,6 +5350,7 @@ fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
                 |s, v| s.menu_material = v,
             ),
         )),
+        #[cfg(windows)]
         (ag(AppearanceGroup::Glass), hyperglass_tuning(p, s, cx)),
         (ag(AppearanceGroup::Theme), accent_card(p, s)),
         (ag(AppearanceGroup::Theme), accent_parts_card(p, s, cx)),
@@ -5339,6 +5375,8 @@ fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
             Some(t!("Adres çubuğunun altında, tarayıcılardaki gibi; tarayıcıların yer imi dosyalarını (HTML) içe ve dışa aktarır")),
             sw("bookmarks-bar", p, s.bookmarks_bar, |s, v| s.bookmarks_bar = v),
         )),
+        // (rustyfiles stands in for no other program's Open and Save windows on Linux)
+        #[cfg(windows)]
         (ag(AppearanceGroup::Toolbar), card(
             p,
             L::Bookmark,
@@ -5405,19 +5443,23 @@ fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
             p,
             L::Activity,
             t!("Animasyonlar"),
-            Some(t!("Dock'un simgeleri işaretçinin altında yine büyür, yalnızca yumuşak geçiş olmadan. Büyümeyi durdurmak için: Dock'un görünüşü › Simge büyütme › Kapalı.")),
+            (!cfg!(target_os = "linux")).then_some(t!("Dock'un simgeleri işaretçinin altında yine büyür, yalnızca yumuşak geçiş olmadan. Büyümeyi durdurmak için: Dock'un görünüşü › Simge büyütme › Kapalı.")),
             dropdown(
                 "animations",
                 p,
-                s.animations,
+                // (no setting of the system's is read on Linux: the default is simply "on" there)
+                if cfg!(target_os = "linux") && s.animations == AnimPref::On { AnimPref::System } else { s.animations },
                 vec![
-                    (AnimPref::System, t!("Windows ayarına uy").into()),
+                    (AnimPref::System, if cfg!(target_os = "linux") { t!("Açık") } else { t!("Windows ayarına uy") }.into()),
+                    #[cfg(not(target_os = "linux"))]
                     (AnimPref::On, t!("Açık").into()),
                     (AnimPref::Off, t!("Kapalı").into()),
                 ],
                 |s, v| s.animations = v,
             ),
         )),
+        // (the rustyfiles desktop's selection box)
+        #[cfg(windows)]
         (ag(AppearanceGroup::Window), selection_fade_card(p, s, cx)),
         (ag(AppearanceGroup::Window), card(
             p,
@@ -5622,7 +5664,9 @@ fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         )),
         // (the style row is the heatmap's own, under its switch: it was a card beside it that did nothing with the heatmap off)
         (ag(AppearanceGroup::Files), {
-            let (pp, style, date, dialogs) = (*p, s.heatmap_style, s.heatmap_date, s.heatmap_in_dialogs);
+            let (pp, style, date) = (*p, s.heatmap_style, s.heatmap_date);
+            #[cfg(windows)]
+            let dialogs = s.heatmap_in_dialogs;
             toggle_expander(
                 "heatmap",
                 p,
@@ -5657,6 +5701,7 @@ fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
                                 |s, v| s.heatmap_date = v,
                             ),
                         )),
+                        #[cfg(windows)]
                         Kid::of(sub(
                             &pp,
                             t!("Aç ve Kaydet pencerelerinde de"),
@@ -5690,6 +5735,8 @@ fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
             sw("grid-fill-width", p, s.grid_fill_width, |s, v| { s.grid_fill_width = v; if v { s.grid_center = false; } }),
         )),
         (ag(AppearanceGroup::Files), card(p, L::MoveHorizontal, t!("Döşemeleri ortala"), None, sw("grid-center", p, s.grid_center, |s, v| { s.grid_center = v; if v { s.grid_fill_width = false; } }))),
+        // (it is put on Windows' shortcuts and windows; a Linux launcher names its icon itself)
+        #[cfg(windows)]
         (ag(AppearanceGroup::Window), card(
             p,
             L::Image,
@@ -5975,7 +6022,7 @@ fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         p,
         L::Activity,
         t!("Durum çubuğunda performans bilgisi"),
-        Some(t!("Klasörün listelenme süresi ve çizim yöntemi (GPU / CPU)")),
+        cfg!(windows).then_some(t!("Klasörün listelenme süresi ve çizim yöntemi (GPU / CPU)")),
         sw("perf-info", p, s.show_perf_info, |s, v| s.show_perf_info = v),
     )));
     v.push((ag(AppearanceGroup::Window), card(
@@ -6101,9 +6148,13 @@ fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
     // Window › Windows' own icons (design 1.2.4, M22): the three switches for Windows' own pictures meet here; they were on the
     // Sidebar, Toolbar and right-click menu pages. The File Explorer look has them anyway: there they are dimmed and say so (they
     // were left out, and people did not find them again)
+    // (they come from Windows' shell and its icon font: Linux has neither)
+    #[cfg(windows)]
     let explorer_look = s.windows_file_explorer_theme;
+    #[cfg(windows)]
     let in_explorer_look = |row: AnyElement| if explorer_look { inert_with_line(p, 50., t!("Dosya Gezgini görünümünde zaten açık."), row) } else { row };
     // the sidebar's rows and the tabs with Windows' own pictures, as the Explorer look has them (issue 1211)
+    #[cfg(windows)]
     v.push((ag(AppearanceGroup::WinIcons), in_explorer_look(card(
         p,
         L::Image,
@@ -6112,6 +6163,7 @@ fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         sw("sidebar-win-icons", p, s.sidebar_windows_icons, |s, v| s.sidebar_windows_icons = v),
     ))));
     // the toolbar's (issue 382): they do something only while the toolbar is shown
+    #[cfg(windows)]
     let toolbar_icons = card(
         p,
         L::Image,
@@ -6119,9 +6171,12 @@ fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         Some(t!("Araç çubuğunda Windows Dosya Gezgini'nin simgeleri")),
         sw("tb-win-icons", p, s.toolbar_windows_icons, |s, v| s.toolbar_windows_icons = v),
     );
+    #[cfg(windows)]
     let toolbar_icons = needs_on(p, "tb-win-icons-toolbar", s.show_toolbar || explorer_look, &crate::settings_keys::title_now(t!("Araç çubuğunu göster (Ctrl+Shift+B)"), s), toolbar_icons, |_, cx| settings::update(cx, |s| s.show_toolbar = true));
+    #[cfg(windows)]
     v.push((ag(AppearanceGroup::WinIcons), in_explorer_look(toolbar_icons)));
     // the right-click menus' without the rest of the Explorer look (issue 407)
+    #[cfg(windows)]
     v.push((ag(AppearanceGroup::WinIcons), in_explorer_look(card(
         p,
         L::Image,
@@ -6130,6 +6185,7 @@ fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         sw("menu-win-icons", p, s.menu_windows_icons, |s, v| s.menu_windows_icons = v),
     ))));
     let hidden = s.sidebar_hidden.clone();
+    #[cfg(windows)]
     let libs = s.show_libraries;
     let user_folders = s.sidebar_user_folders;
     let recent = s.sidebar_recent;
@@ -6210,6 +6266,8 @@ fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
                     settings::update(cx, |s| s.sidebar_eject_button = !eject)
                 })),
                 // phones and cameras, apart from the drives (issue 4976)
+                // (they come from Windows' portable devices)
+                #[cfg(windows)]
                 sub(&pp, t!("Cihazlar"), None, switch("sb-devices", &pp, shown("devices"), {
                     let on = shown("devices");
                     move |_, cx| settings::update(cx, |s| show_section(s, "devices", !on))
@@ -6218,6 +6276,7 @@ fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
                     let on = shown("cloud");
                     move |_, cx| settings::update(cx, |s| show_section(s, "cloud", !on))
                 })),
+                #[cfg(windows)]
                 sub(&pp, t!("Kütüphaneler"), Some(t!("Sabitlenenlerle aynı klasörleri gösterir")), switch("sb-libs", &pp, libs, move |_, cx| {
                     settings::update(cx, |s| s.show_libraries = !libs)
                 })),
@@ -6573,6 +6632,8 @@ fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
             ];
             let mut rows: Vec<AnyElement> = SECTIONS
                 .iter()
+                // (phones and cameras come from Windows' portable devices)
+                .filter(|(key, ..)| cfg!(windows) || *key != "devices")
                 .map(|&(key, id, label)| {
                     let on = !home_hidden.iter().any(|h| h == key);
                     sub(&pp, crate::i18n::t(label), None, switch(id, &pp, on, move |_, cx| settings::update(cx, |s| show_home_section(s, key, !on))))
@@ -7059,7 +7120,9 @@ pub fn group_ix(g: &str) -> usize {
 
 fn files(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
     let mut v = vec![section(p, t!("Görünüm"))];
-    let (h, sys, dot) = (s.show_hidden, s.show_system_files, s.show_dot_files);
+    let (h, dot) = (s.show_hidden, s.show_dot_files);
+    #[cfg(windows)]
+    let sys = s.show_system_files;
     let pp = *p;
     // The switch is the card's own now (design 4.4): its two rows are there whatever it says, the system files' dimmed while it is
     // off, the dot files' while it is on (with hidden items shown, a dot file is shown anyway).
@@ -7079,6 +7142,8 @@ fn files(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
                 switch("h3", &pp, dot, move |_, cx| settings::update(cx, |s| s.show_dot_files = !dot)),
             );
             vec![
+                // (no file is marked as the system's on Linux)
+                #[cfg(windows)]
                 Kid::of(sub(
                     &pp,
                     t!("Korunan işletim sistemi dosyaları da"),
@@ -7124,7 +7189,9 @@ fn files(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         cx,
     ));
     // (the shortcut row was left out while extensions were hidden, and the search did not find it then)
+    #[cfg(windows)]
     let hide_lnk = s.hide_shortcut_extensions;
+    #[cfg(windows)]
     v.push(toggle_expander(
         "extensions",
         p,
@@ -7143,6 +7210,9 @@ fn files(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         },
         cx,
     ));
+    // (the kinds of shortcut the row under it is about are Windows')
+    #[cfg(not(windows))]
+    v.push(card(p, L::FileType, t!("Dosya uzantılarını göster"), None, sw("extensions", p, s.show_extensions, |s, v| s.show_extensions = v)));
     v.push(card(
         p,
         L::Link,
@@ -7150,6 +7220,7 @@ fn files(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         Some(t!("Kısayolların simgesinin köşesindeki küçük ok, klasörlerde ve masaüstünde çizilmez")),
         sw("hide-shortcut-arrows", p, s.hide_shortcut_arrows, |s, v| s.hide_shortcut_arrows = v),
     ));
+    #[cfg(windows)]
     let placeholder_choices = || {
         vec![
             (PlaceholderIconsPref::Off, t!("Kapalı").into()),
@@ -7158,14 +7229,18 @@ fn files(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
             (PlaceholderIconsPref::All, t!("Dosyalar ve klasörler").into()),
         ]
     };
-    let (list_thumbs, badge, badge_corner, app_badge) = (s.list_thumbnails, s.video_badge, s.video_badge_corner, s.thumb_app_badge);
+    let (list_thumbs, badge, badge_corner) = (s.list_thumbnails, s.video_badge, s.video_badge_corner);
+    #[cfg(windows)]
+    let app_badge = s.thumb_app_badge;
     let sharp_pixels = s.thumb_sharp_pixels;
     let (gif_badge, gif_corner) = (s.gif_badge, s.gif_badge_corner);
     let real_size = s.thumb_real_size;
     let (waves, hover_play) = (s.sound_waves, s.sound_hover_play);
+    #[cfg(windows)]
     let (placeholder, preview_placeholder) = (s.windows_placeholder_icons, s.windows_preview_icons);
     #[cfg(windows)]
     let hide_folders = s.hide_folder_thumbnails;
+    #[cfg(windows)]
     let tile_flip = s.tile_flip;
     // The thumbnails' rows under their switch (design 1.4.1): the List layout's and the two marks were left out or stood elsewhere
     // while it was off. Windows' icons while pictures load work with thumbnails off too (they stand in for rustyfiles' own icons),
@@ -7220,6 +7295,8 @@ fn files(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
                         },
                     ),
                 )),
+                // (the pictures come from the Windows part's own video reader)
+                #[cfg(windows)]
                 Kid::of(sub(
                     &pp,
                     t!("Videoların üzerinde kaydırarak gezin"),
@@ -7227,6 +7304,8 @@ fn files(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
                     Some(t!("Izgarada işaretçiyi bir videonun kutucuğu üzerinde kaydırınca videoda ileri geri gidilir. MP4, M4V, MOV, 3GP, 3G2, MKV, WebM, TS, M2TS, MTS, AVI, MPG, MPEG, M2V, VOB ve MXF dosyalarında çalışır, WMV'de çalışmaz; Xvid ve DivX gibi eski kodlamalarda da resim gelmez.")),
                     switch("tile-flip", &pp, tile_flip, move |_, cx| settings::update(cx, |s| s.tile_flip = !tile_flip)),
                 )),
+                // (a file type has no icon of the system's on Linux, here and in the two rows about Windows' icons)
+                #[cfg(windows)]
                 Kid::of(sub(
                     &pp,
                     t!("Küçük resimlerde uygulamanın simgesi"),
@@ -7261,12 +7340,14 @@ fn files(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
                         },
                     ),
                 )),
+                #[cfg(windows)]
                 Kid::free(sub(
                     &pp,
                     t!("Yüklenirken Windows simgeleri"),
                     Some(t!("Bir öğenin kendi resmi gelene kadar ve önizleme bölmesinde, rustyfiles'ın simgeleri yerine Windows'un o türün simgesi gösterilir (klasörün, dosya türünün, kişiselleştirilmiş simgenin)")),
                     dropdown("win-icons", &pp, placeholder, placeholder_choices(), |s, v| s.windows_placeholder_icons = v),
                 )),
+                #[cfg(windows)]
                 Kid::free(sub(
                     &pp,
                     // (it read "Preview pane", the name of the preview pane's own switch: design 2.3)
@@ -7290,6 +7371,8 @@ fn files(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         },
         cx,
     ));
+    // (they are Explorer's icon overlays)
+    #[cfg(windows)]
     v.push(card(
         p,
         L::BadgeCheck,
@@ -7463,8 +7546,8 @@ fn files(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         p,
         L::Trash,
         t!("Silmeden önce sor"),
-        // (issue 7494: asked with "only for permanent" chosen, and nothing said why)
-        Some(t!("Geri dönüşüm kutusunun özelliklerinde “Silme onayı iletişim kutusunu görüntüle” işaretliyse “Yalnızca kalıcı silmede” seçiliyken kutuya taşırken de sorulur")),
+        // (issue 7494: asked with "only for permanent" chosen, and nothing said why; Linux' trash asks nothing of its own)
+        cfg!(windows).then_some(t!("Geri dönüşüm kutusunun özelliklerinde “Silme onayı iletişim kutusunu görüntüle” işaretliyse “Yalnızca kalıcı silmede” seçiliyken kutuya taşırken de sorulur")),
         dropdown(
             "confirm-del",
             p,
@@ -7577,6 +7660,8 @@ fn files(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         },
         cx,
     ));
+    // (it is Windows that mounts them)
+    #[cfg(windows)]
     v.push(card(
         p,
         L::Disc3,
@@ -7717,6 +7802,7 @@ fn files(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         Some(t!("Arama kutusu Enter beklemeden açık klasörün tamamını arar; kapalıyken yalnızca görünen klasör süzülür")),
         sw("search-as-you-type", p, s.search_as_you_type, |s, v| s.search_as_you_type = v),
     ));
+    #[cfg(windows)]
     v.push(card(
         p,
         L::Search,
@@ -7751,7 +7837,10 @@ fn files(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
     // The index's rows are there whatever its switch says (they were left out while it was off, and the search did not find them):
     // the hard drives' under the switch, the two lists as cards of their own under it (a list is no expander's child, design 4.4),
     // dimmed with a Turn on while the index is off.
+    // (on Linux the names come from the desktop's own index: there are no drives to choose for it here)
+    #[cfg(windows)]
     let (pp, hard) = (*p, s.index_hard_drives);
+    #[cfg(windows)]
     v.push(toggle_expander(
         "name-index",
         p,
@@ -7770,8 +7859,12 @@ fn files(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         },
         cx,
     ));
+    #[cfg(not(windows))]
+    v.push(card(p, L::Zap, t!("rustyfiles'ın ad dizini (hızlı)"), Some(&name_index_status()), sw("name-index", p, s.name_index, |s, v| s.name_index = v)));
     let index_on = |_: &mut Window, cx: &mut App| settings::update(cx, |s| s.name_index = true);
+    #[cfg(windows)]
     let drives = index_drives_card(p, s, cx);
+    #[cfg(windows)]
     v.push(needs_on(p, "index-drives-on", s.name_index, t!("rustyfiles'ın ad dizini (hızlı)"), drives, index_on));
     v.push(needs_on(p, "index-excluded-on", s.name_index, t!("rustyfiles'ın ad dizini (hızlı)"), index_exclusions(p, s), index_on));
     part_at(v.len(), Sub::GeneralLanguage);
@@ -7866,6 +7959,8 @@ fn files(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         Some(t!("Önizleme seçilen klasörün boyutunu kendiliğinden hesaplamaz; altındaki Boyutu hesapla düğmesine basılınca hesaplar")),
         sw("preview-folder-size", p, s.preview_folder_size_on_request, |s, v| s.preview_folder_size_on_request = v),
     ));
+    // (Everything is a Windows program)
+    #[cfg(windows)]
     v.push(card(
         p,
         L::Search,
@@ -7892,7 +7987,7 @@ fn files(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
     // Files' folder aliases: "@name" in the address box
     part_at(v.len(), Sub::AppearanceSidebar);
     v.push(section(p, t!("Sürücüler")));
-    v.push(hidden_drives_card(p, s));
+    v.push(hidden_drives_card(p, s, cx));
     if !s.hidden_places.is_empty() {
         v.push(hidden_places_card(p, s));
     }
@@ -9196,6 +9291,7 @@ pub(crate) enum SpaceOpens {
     Seer,
 }
 
+#[cfg_attr(target_os = "linux", allow(dead_code))]
 impl SpaceOpens {
     pub(crate) const ALL: [SpaceOpens; 3] = [SpaceOpens::DirectLook, SpaceOpens::QuickLook, SpaceOpens::Seer];
 
@@ -9262,7 +9358,9 @@ fn look_starts_with_windows(on: bool) {
 
 /// DirectLook (Hızlı Bakış, ayrı program) ayarları.
 fn look(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
-    use crate::settings::{LookBackdrop, LookImageTheme};
+    #[cfg(windows)]
+    use crate::settings::LookBackdrop;
+    use crate::settings::LookImageTheme;
     // DirectLook da yazabilir: sayfa her açılışta dosyadan okunur
     let l = LookSettings::load();
     let enabled = s.directlook_enabled;
@@ -9280,7 +9378,10 @@ fn look(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
     )];
     // QuickLook or Seer instead (asked on Discord): shown with DirectLook off too, as that is how it is meant to be used. One choice
     // for the two switches that were one choice (design 4.7, M27; inventory-d §1); stored as before, `SpaceOpens`
+    // (both are Windows programs, and with DirectLook alone there is nothing to choose: `workspace.rs` opens it whatever the file says)
+    #[cfg(windows)]
     let opens = SpaceOpens::of(s);
+    #[cfg(windows)]
     let space_desc = if s.space_quicklook && s.space_seer {
         t!("Ayar dosyasında iki anahtar da açık: “{x}” geçerli. Bir seçim yapınca düzelir.").replace("{x}", "QuickLook")
     } else {
@@ -9292,6 +9393,7 @@ fn look(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         })
         .to_string()
     };
+    #[cfg(windows)]
     v.push(
         shell(p)
             .child(card_body(p, L::ScanEye, t!("Boşluk şunu açsın").into(), Some(space_desc.into()), None))
@@ -9307,6 +9409,7 @@ fn look(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
             ))
             .into_any_element(),
     );
+    #[cfg(windows)]
     v.push(card(
         p,
         L::ScanEye,
@@ -9343,6 +9446,8 @@ fn look(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         )),
         switch("dl-pictures-open", p, po, move |_, cx| settings::update(cx, |s| s.look_pictures_open = !po)),
     )));
+    // (a hook on Windows' keyboard: no program hears another's keys on Wayland)
+    #[cfg(windows)]
     v.push(dl(card(
         p,
         L::Monitor,
@@ -9357,7 +9462,7 @@ fn look(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
             }
         }),
     )));
-    if l.look_system_wide && !l.look_ignore_quicklook && crate::look::system::quicklook_running() {
+    if cfg!(windows) && l.look_system_wide && !l.look_ignore_quicklook && crate::look::system::quicklook_running() {
         v.push(dl(card(
             p,
             L::TriangleAlert,
@@ -9372,6 +9477,8 @@ fn look(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
     let _ = cx;
     v.extend([
         section(p, t!("Pencere")),
+        // (Windows' materials; the preview is always opaque on Linux, and no program there can keep a window on top or off the taskbar)
+        #[cfg(windows)]
         dl(card(
             p,
             L::Layers,
@@ -9390,7 +9497,9 @@ fn look(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
                 |s, v| s.look_backdrop = v,
             ),
         )),
+        #[cfg(windows)]
         dl(card(p, L::PictureInPicture, t!("Her zaman üstte"), None, lsw("look-top", p, l.look_topmost, |s, v| s.look_topmost = v))),
+        #[cfg(windows)]
         dl(card(p, L::PanelBottom, t!("Görev çubuğunda göster"), None, lsw("look-taskbar", p, l.look_show_in_taskbar, |s, v| s.look_show_in_taskbar = v))),
         dl(card(
             p,
@@ -9661,10 +9770,15 @@ mod ext_tests {
 
 fn advanced(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
     let start_on = rf_win::dialogs::starts_with_windows();
-    // (the fork samples the two loads only while asked, and the ask lasts 30 s: every look at this page renews it)
+    // (the fork samples the two loads only while asked, and the ask lasts 30 s: every look at this page renews it. Its Linux part
+    // draws with the graphics card and has neither the choice nor the figures)
+    #[cfg(windows)]
     hybrid::watch_load(true);
+    #[cfg(windows)]
     let load = hybrid::load_snapshot();
+    #[cfg(windows)]
     let pct = |v: Option<f32>| v.map(crate::i18n::pct).unwrap_or_else(|| "—".into());
+    #[cfg(windows)]
     let live = format!(
         "{} {} · {} {} · {} {} · {} {:.1} ms · {} {}",
         t!("Şu an:"),
@@ -9685,7 +9799,9 @@ fn advanced(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
     // while rustyfiles is the default file manager: archives can be given to it too (only the
     // user can pick the default app, in Windows' own page). Otherwise the row is dimmed and says what it needs: it used to vanish,
     // and the Archives page did not say why it was not there (design 1.4.6).
+    #[cfg(windows)]
     note_as(Sub::FilesArchives);
+    #[cfg(windows)]
     let archives = {
         let row = card(
             p,
@@ -9758,6 +9874,8 @@ fn advanced(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
     ]);
     part_at(out.len(), Sub::FilesCopy);
     out.push(section(p, t!("Kopyalama motoru")));
+    // (Linux has the one engine, and no part of it asks for a disk's kind)
+    #[cfg(windows)]
     out.extend(vec![
         card(
             p,
@@ -9769,6 +9887,7 @@ fn advanced(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         disk_kinds(p, s, cx),
     ]);
     part_at(out.len(), Sub::FilesDelete);
+    #[cfg(windows)]
     out.extend(vec![
         card(
             p,
@@ -9780,6 +9899,7 @@ fn advanced(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
     ]);
     part_at(out.len(), Sub::FilesCopy);
     out.extend(vec![
+        #[cfg(windows)]
         card(
             p,
             L::SquareTerminal,
@@ -9915,6 +10035,7 @@ fn advanced(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         ),
     ]);
     part_at(out.len(), Sub::Performance);
+    #[cfg(windows)]
     out.extend(vec![
         shell(p)
             .child(card_body(
@@ -9937,6 +10058,7 @@ fn advanced(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
     part_at(out.len(), Sub::WindowsExplorer);
     // Explorer's windows are caught by the file manager's own process, so with background mode off only while a window is open: the
     // row still works then, so it stays live and says so (design 1.0, "works only while rustyfiles runs")
+    #[cfg(windows)]
     let catch_explorer = card(
         p,
         L::ExternalLink,
@@ -9944,6 +10066,7 @@ fn advanced(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         Some(t!("Bir program bir klasörü Explorer'da açınca pencere kapanır ve klasör burada açılır. Bu Bilgisayar ve Denetim Masası Explorer'da kalır.")),
         sw("catch-explorer", p, s.catch_explorer_windows, |s, v| s.catch_explorer_windows = v),
     );
+    #[cfg(windows)]
     let catch_explorer = if s.run_in_background {
         catch_explorer
     } else {
@@ -9957,8 +10080,12 @@ fn advanced(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
     let open_folders = card(
         p,
         L::AppWindow,
-        t!("Klasörler, Win+E ve Dosya Gezgini rustyfiles'ta açılsın"),
-        Some(t!("Klasörler, Win+E ve Dosya Gezgini'nin kendisi rustyfiles'ta açılır, yalnızca bu Windows kullanıcısı için. Dosya Gezgini'ni geri almak için kapatın.")),
+        if cfg!(target_os = "linux") { t!("Varsayılan dosya yöneticisi olarak ayarla") } else { t!("Klasörler, Win+E ve Dosya Gezgini rustyfiles'ta açılsın") },
+        Some(if cfg!(target_os = "linux") {
+            t!("Klasör bağlantılarını rustyfiles ile açar.")
+        } else {
+            t!("Klasörler, Win+E ve Dosya Gezgini'nin kendisi rustyfiles'ta açılır, yalnızca bu Windows kullanıcısı için. Dosya Gezgini'ni geri almak için kapatın.")
+        }),
         switch("dfm", p, dfm_on, move |window, cx| {
             // (on the one worker of these writes, so an Undo runs after the turning on it undoes)
             let done = crate::settings_risky::default_fm(if dfm_on { crate::settings_risky::Fm::Off } else { crate::settings_risky::Fm::On });
@@ -9982,7 +10109,14 @@ fn advanced(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
     } else {
         open_folders
     };
-    out.extend(vec![run_mode_card(p, s), open_folders, catch_explorer]);
+    // (the run modes are ways to live with Explorer, the taskbar and the Dock)
+    out.extend(vec![
+        #[cfg(windows)]
+        run_mode_card(p, s),
+        open_folders,
+        #[cfg(windows)]
+        catch_explorer,
+    ]);
     // (Explorer's own icon on the taskbar starts Explorer itself, which the switches above may not catch: issue 4618)
     #[cfg(windows)]
     out.push(crate::taskbar_pin::row(p, cx));
@@ -10074,6 +10208,7 @@ fn advanced(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         out.push(card(p, L::TriangleAlert, title, Some(&text), take));
     }
     part_at(out.len(), Sub::FilesArchives);
+    #[cfg(windows)]
     out.push(archives);
     // rustyfiles and Windows › Open and Save windows (design 1.1.3, M14): the switch heads an expander with what belongs to it, so
     // its rows show whatever the switch says (dimmed while it is off) and the page no longer reads as six unrelated cards
@@ -10353,7 +10488,10 @@ fn advanced(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         });
     }
     // issue 690: for the user's own scripts and launchers, read-only, off by default
+    // (`rf_win::statepipe`: a named pipe, which only Windows has)
+    #[cfg(windows)]
     part_at(out.len(), Sub::Developer);
+    #[cfg(windows)]
     out.extend([
         card(
             p,
@@ -10399,9 +10537,13 @@ fn privacy(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
     let on = |b: bool| if b { t!("Açık") } else { t!("Kapalı") };
     // (this process's copy, which every switch of it updates: `LookSettings::load` reads the file, and may write it, and this runs
     // on the interface thread at every draw of a System page and every search)
+    #[cfg(windows)]
     let wide = crate::look::config::get(cx).look_system_wide;
+    #[cfg(not(windows))]
+    let _ = cx;
     // (the page, the title its row is marked by, if it has one there, the title shown, and the state or what it does)
     let rows: Vec<(Sub, Option<&'static str>, &'static str, String)> = vec![
+        #[cfg(windows)]
         (Sub::Updates, Some("Güncellemeleri kendiliğinden denetle ve indir"), t!("Güncellemeleri kendiliğinden denetle ve indir"), format!("{} · GitHub", on(s.auto_update))),
         (Sub::Addons, None, t!("Eklenti listesi"), t!("Bir eklenti kuruluyken 6 saatte bir, eklenti mağazası açılınca da okunur").to_string()),
         // (addons_page::load_stats: the stars and downloads of each add-on's repository, asked of api.github.com when kept ones are
@@ -10420,7 +10562,9 @@ fn privacy(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
             on(false).to_string()
         }),
         (Sub::HyperSearch, Some("Chrome ve Edge yer imlerini de ara"), t!("Chrome ve Edge yer imlerini de ara"), format!("{} · {}", on(s.quick_search_bookmarks), t!("Yer imleri bu bilgisayarda okunur, hiçbir yere gönderilmez"))),
+        #[cfg(windows)]
         (Sub::Developer, Some("Betikler açık klasörleri okuyabilsin"), t!("Betikler açık klasörleri okuyabilsin"), on(s.state_api).to_string()),
+        #[cfg(windows)]
         (Sub::LookWindow, Some("Explorer ve masaüstünde de Boşluk ile önizle"), t!("Explorer ve masaüstünde de Boşluk ile önizle"), format!("{} · {}", on(wide), t!("Açıkken bir klavye kancası Boşluk tuşunu her yerde dinler"))),
     ];
     let mut out = vec![
@@ -10815,7 +10959,8 @@ fn about(p: &Palette, cx: &mut App) -> Vec<AnyElement> {
     part_at(v.len(), Sub::Updates);
     v.push(update_card(p, &s));
     // the Store edition is updated by the Store: the switches for our own updates have nothing to switch there
-    let own_updates: Vec<AnyElement> = if rf_win::package::is_packaged() {
+    // (nor on Linux, where a copy is updated by hand or by the package manager: `installer` does nothing there)
+    let own_updates: Vec<AnyElement> = if rf_win::package::is_packaged() || cfg!(target_os = "linux") {
         Vec::new()
     } else {
         vec![
@@ -10840,6 +10985,7 @@ fn about(p: &Palette, cx: &mut App) -> Vec<AnyElement> {
         ]
     };
     v.extend(own_updates);
+    #[cfg(windows)]
     v.push(skipped_update_card(p, &s));
     // The "What's new" tab after an update: its switch (on by default), and a row that opens the page of this version again when it has one
     v.push(card(
@@ -10872,6 +11018,7 @@ fn about(p: &Palette, cx: &mut App) -> Vec<AnyElement> {
 
 /// The skipped version (design 1.11): the update toast's "Skip" writes it, and nothing showed it or took it back. The row is
 /// always there, so the search finds it whatever the value; with nothing skipped it says so and has nothing to click.
+#[cfg_attr(target_os = "linux", allow(dead_code))]
 fn skipped_update_card(p: &Palette, s: &Settings) -> AnyElement {
     let control = match &s.dismissed_update {
         Some(_) => button("skipped-update-undo", p, t!("Geri al"), |_, cx| settings::update(cx, |s| s.dismissed_update = None)),
@@ -10908,6 +11055,7 @@ enum PickTarget {
     Terminal,
     TextEditor,
     Git,
+    #[cfg_attr(target_os = "linux", allow(dead_code))]
     QuickLook,
     DocxTemplate,
 }
@@ -11226,6 +11374,7 @@ fn drive_pick(cx: &mut App) -> DrivePick {
 /// The drives of the name index, one switch each (issue 736). Toggling one freezes the automatic
 /// set into the list of drives to index, so a drive that appears later is not indexed unasked —
 /// and a network drive (SMB share) only ever is when it was picked here.
+#[cfg_attr(target_os = "linux", allow(dead_code))]
 fn index_drives_card(p: &Palette, s: &Settings, cx: &mut App) -> AnyElement {
     let (drives, auto_soft, auto_hard, clouds) = drive_pick(cx);
     let auto: HashSet<String> = if s.index_hard_drives { auto_hard } else { auto_soft }.into_iter().collect();
@@ -11397,8 +11546,9 @@ fn index_names(p: &Palette, s: &Settings) -> Option<AnyElement> {
 fn index_exclusions(p: &Palette, s: &Settings) -> AnyElement {
     let defaults = rf_win::nameindex::default_excluded_names().join(", ");
     let desc = format!(
-        "{} {defaults}, Windows. {}",
+        "{} {defaults}{}. {}",
         t!("Her zaman:"),
+        if cfg!(windows) { ", Windows" } else { "" },
         t!("Bu klasörlerin içinde arama diskte yapılır. Bir klasörü sağ tıklayıp \"Aramada dizine alma\" ile de ekleyebilirsiniz.")
     );
     folder_list(
@@ -11553,10 +11703,15 @@ mod search_tests {
         let f = |title: &str, sub: Sub| Found { title: title.into(), desc: None, sub, expander: None, experimental: false, keys: String::new(), choices: Vec::new() };
         let all = vec![f("İmleç hareket bulanıklığı", Sub::HyperMouse), f("Sallayınca imleci büyüt", Sub::HyperMouse), f("Akıcı kaydırma", Sub::Scrolling), f("Klavye kısayolları", Sub::Shortcuts)];
         let titles = |q: &str| matching(all.clone(), q).into_iter().map(|f| f.title).collect::<Vec<_>>();
-        assert_eq!(titles("HyperMouse"), vec!["İmleç hareket bulanıklığı", "Sallayınca imleci büyüt"]);
-        assert_eq!(titles("hyper mouse"), vec!["İmleç hareket bulanıklığı", "Sallayınca imleci büyüt"]);
-        // the blurb of the page counts: its words find the page's settings
-        assert!(titles("sallayınca büyüyen").contains(&"İmleç hareket bulanıklığı".to_string()));
+        // (a page this system leaves out is not searched either: HyperMouse on Linux)
+        if crate::settings_nav::on_this_system(Sub::HyperMouse) {
+            assert_eq!(titles("HyperMouse"), vec!["İmleç hareket bulanıklığı", "Sallayınca imleci büyüt"]);
+            assert_eq!(titles("hyper mouse"), vec!["İmleç hareket bulanıklığı", "Sallayınca imleci büyüt"]);
+            // the blurb of the page counts: its words find the page's settings
+            assert!(titles("sallayınca büyüyen").contains(&"İmleç hareket bulanıklığı".to_string()));
+        } else {
+            assert!(titles("HyperMouse").is_empty());
+        }
         // "Mouse and touchpad" is the page's English name (M20): a setting on it is found by it and by "fare" in Turkish
         assert_eq!(titles("fare ve dokunmatik yüzey"), vec!["Akıcı kaydırma"]);
         assert!(titles("mouse").contains(&"Akıcı kaydırma".to_string()));
