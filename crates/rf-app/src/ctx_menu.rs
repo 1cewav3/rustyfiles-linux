@@ -1687,6 +1687,7 @@ impl FolderView {
                         icon(L::Files),
                         act(&me, |v, _, cx| v.select_same_type(cx)),
                     )
+                    .hint(crate::keymap_editor::menu_keys("Ctrl+S", cx))
                     .enabled(!none)),
                     ("", Item::Separator),
                     ("props", Item::action(
@@ -1856,7 +1857,7 @@ fn select_items(me: &Me, has_selection: bool, compared: bool, cx: &App) -> Vec<I
         Item::action(t!("Hiçbirini seçme"), icon(L::Square), act(me, |v, _, cx| v.select_no_items(cx))).enabled(has_selection),
         Item::action(t!("Seçimi tersine çevir"), icon(L::ArrowLeftRight), act(me, |v, _, cx| v.invert_selected_items(cx))),
         // (discussion 906)
-        Item::action(t!("Aynı türdekileri seç"), icon(L::Files), act(me, |v, _, cx| v.select_same_type(cx))).enabled(has_selection),
+        Item::action(t!("Aynı türdekileri seç"), icon(L::Files), act(me, |v, _, cx| v.select_same_type(cx))).hint(crate::keymap_editor::menu_keys("Ctrl+S", cx)).enabled(has_selection),
     ];
     if compared {
         v.push(Item::action(t!("Farklı olanları seç"), icon(L::ListChecks), act(me, |v, _, cx| v.select_compare_differences(cx))));
