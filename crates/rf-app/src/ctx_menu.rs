@@ -330,7 +330,9 @@ impl FolderView {
         // Shift held: our menu with every command (issue 833: the settings promised that, and Shift opened Windows' classic menu
         // instead), or the classic menu by Settings › Menu › "Shift+right-click opens Windows' classic menu"; always, by the other setting
         let menu_set = &cx.global::<crate::settings::Settings>().menu;
-        if (shift && menu_set.shift_classic) || menu_set.always_classic {
+        // (Windows' menu is Windows' alone: elsewhere these two settings left a right click with no menu at all, and the way back
+        // was to find the switch in Settings)
+        if cfg!(windows) && ((shift && menu_set.shift_classic) || menu_set.always_classic) {
             self.show_native_menu(background, window, cx);
             return;
         }

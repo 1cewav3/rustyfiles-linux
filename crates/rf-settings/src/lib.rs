@@ -3953,8 +3953,10 @@ pub fn folder_animation_speed() -> u8 {
 /// "Solid" background material: the palette paints an opaque window background. Also on a Windows without materials, whatever the
 /// setting says and in every process (a side process that never loads these settings asks too).
 /// Settings › Right-click menu › "rustyfiles' menu on Recent items", read by the list's selection (where there is no `App`).
+///
+/// Off Windows there is no menu of Windows' to open in its place: the recent items always have ours (they had none).
 pub fn home_recent_own_menu() -> bool {
-    HOME_RECENT_OWN_MENU.load(Ordering::Relaxed)
+    !cfg!(windows) || HOME_RECENT_OWN_MENU.load(Ordering::Relaxed)
 }
 
 /// Settings › "Windows' icons while pictures load", read where there is no `App` at hand.
