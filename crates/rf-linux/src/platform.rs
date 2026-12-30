@@ -1027,8 +1027,9 @@ pub mod dialogs {
         assert_eq!(zenity_filters(&[("All", "*.*")]), vec!["--file-filter=All | *".to_string()]);
     }
     // Starting at sign-in: an XDG autostart entry in ~/.config/autostart ("Desktop Application Autostart Specification"), which
-    // GNOME, KDE Plasma, Xfce, Cinnamon, MATE and LXQt read at sign-in. It opens a window: with no tray icon on Linux yet, a start
-    // in the background (`--background`, Windows') would leave nothing to see.
+    // GNOME, KDE Plasma, Xfce, Cinnamon, MATE and LXQt read at sign-in. It starts in the background as on Windows
+    // (`--background`: no window, the tray icon where a panel shows such icons, and the first folder opens at once). It opened
+    // a window at every sign-in while Linux had no tray icon to show for a start without one.
     const AUTOSTART_FILE: &str = "com.rustyfiles.linux.desktop";
 
     fn autostart_path() -> Option<PathBuf> {
@@ -1064,7 +1065,7 @@ pub mod dialogs {
     fn autostart_entry(exe: &Path) -> anyhow::Result<String> {
         let exec = exec_arg(exe).ok_or_else(|| anyhow::anyhow!("the program's path cannot go in an autostart entry: {}", exe.display()))?;
         Ok(format!(
-            "[Desktop Entry]\nType=Application\nName=rustyfiles\nExec={exec}\nIcon=rustyfiles\nTerminal=false\nX-GNOME-Autostart-enabled=true\n"
+            "[Desktop Entry]\nType=Application\nName=rustyfiles\nExec={exec} --background\nIcon=rustyfiles\nTerminal=false\nX-GNOME-Autostart-enabled=true\n"
         ))
     }
 
@@ -1107,7 +1108,8 @@ pub mod dialogs {
         #[test]
         fn the_entry_says_whether_it_starts_the_app() {
             let entry = autostart_entry(Path::new("/opt/rustyfiles/rustyfiles")).unwrap();
-            assert!(entry.starts_with("[Desktop Entry]\n") && entry.contains("\nExec=\"/opt/rustyfiles/rustyfiles\"\n"));
+            // (in the background: a sign-in opens no window)
+            assert!(entry.starts_with("[Desktop Entry]\n") && entry.contains("\nExec=\"/opt/rustyfiles/rustyfiles\" --background\n"));
             assert!(autostart_is_on(&entry));
             assert!(!autostart_is_on(&entry.replace("X-GNOME-Autostart-enabled=true", "X-GNOME-Autostart-enabled=false")));
             assert!(!autostart_is_on(&format!("{entry}Hidden=true\n")));
