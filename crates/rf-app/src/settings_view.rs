@@ -6345,7 +6345,8 @@ fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
                 ("preview", "tb-preview", "Önizleme paneli", false),
                 ("settings", "tb-settings", "Ayarlar", true),
             ];
-            let button_of = |key: &str| BUTTONS.iter().find(|b| b.0 == key).copied();
+            // (Share is Windows' share sheet: the toolbar leaves it out on Linux, and its switch here did nothing)
+            let button_of = |key: &str| BUTTONS.iter().find(|b| b.0 == key && !(cfg!(target_os = "linux") && key == "share")).copied();
             let shown_switch = |key: &'static str, id: &'static str, optional: bool| {
                 let shown = if optional { bar_extra.iter().any(|k| k == key) } else { !bar_hidden.iter().any(|k| k == key) };
                 switch(id, &pp, shown, move |_, cx| {
