@@ -6,11 +6,11 @@
 //! moved into `<trash>/files/`, next to a small `<trash>/info/<name>.trashinfo` file
 //! that says where it came from and when it was deleted.
 //!
-//! Only the home trash is handled here: `$XDG_DATA_HOME/Trash`, or
-//! `~/.local/share/Trash` when that variable is not set. A file on another device has
-//! its own trash at that device's top directory (`.Trash/$uid`), which this module
-//! does not do yet: such a file is moved across to the home trash instead (a copy
-//! followed by a delete), and the limitation is stated in the pull request.
+//! One [`Trash`] is one such folder: the home trash (`$XDG_DATA_HOME/Trash`, or
+//! `~/.local/share/Trash` when that variable is not set), or the trash of another drive, in
+//! that drive's top folder (`.Trash/$uid` or `.Trash-$uid`). [`Trashes`] is all of them
+//! together: it picks the one an item goes to, so that a file on a USB stick is
+//! moved on the stick and not copied into the home folder.
 //!
 //! The pure parts (escaping, the `.trashinfo` format, collision naming) need no
 //! operating system and are tested on any platform. The `Trash` type itself, which
@@ -256,11 +256,14 @@ pub fn home_trash_dir() -> Option<PathBuf> {
     home_trash_dir_from(std::env::var("XDG_DATA_HOME").ok().as_deref(), std::env::var("HOME").ok().as_deref())
 }
 
-/// The home trash: a directory holding `files/` and `info/`.
+/// A trash: a directory holding `files/` and `info/`.
 #[cfg(target_os = "linux")]
 #[derive(Debug, Clone)]
 pub struct Trash {
     root: PathBuf,
+    /// The top folder of the drive this trash is on; `None` for the home trash. The records of a drive's trash hold paths from
+    /// there, as the specification asks: the drive may be mounted elsewhere the next time.
+    top: Option<PathBuf>,
 }
 
 #[cfg(target_os = "linux")]
@@ -268,7 +271,12 @@ impl Trash {
     /// A trash at an explicit directory (tests use a temporary one, never the
     /// user's real trash).
     pub fn new(root: PathBuf) -> Self {
-        Trash { root }
+        Trash { root, top: None }
+    }
+
+    /// The trash at `root` of the drive mounted at `top`.
+    fn on_drive(top: &Path, root: PathBuf) -> Self {
+        Trash { root, top: Some(top.to_path_buf()) }
     }
 
     /// The trash from the environment (`$XDG_DATA_HOME` or `~/.local/share/Trash`).
@@ -287,6 +295,30 @@ impl Trash {
 
     pub fn info_dir(&self) -> PathBuf {
         self.root.join("info")
+    }
+
+    /// Whether `path` is inside `files/` or `info/`.
+    pub fn holds(&self, path: &Path) -> bool {
+        path.starts_with(self.files_dir()) || path.starts_with(self.info_dir())
+    }
+
+    /// The path as this trash's record of it says it.
+    fn recorded(&self, original: &Path) -> PathBuf {
+        let Some(top) = &self.top else { return original.to_path_buf() };
+        original.strip_prefix(top).unwrap_or(original).to_path_buf()
+    }
+
+    /// The path a record means. A drive comes from anywhere, so its records are not trusted: one that leads out of the drive
+    /// (`../../home/me/.profile`) would have its item written there. Such an item stays in the list, as if it was deleted from
+    /// the drive's top folder.
+    fn meant(&self, recorded: PathBuf, name: &std::ffi::OsStr) -> PathBuf {
+        let Some(top) = &self.top else { return recorded };
+        let inside = |p: &Path| p.components().all(|c| matches!(c, std::path::Component::Normal(_)));
+        let from_top = if recorded.is_absolute() { recorded.strip_prefix(top).ok().map(Path::to_path_buf) } else { Some(recorded.clone()) };
+        match from_top {
+            Some(p) if inside(&p) && p.file_name().is_some() => top.join(p),
+            _ => top.join(recorded.file_name().unwrap_or(name)),
+        }
     }
 
     /// Makes `files/` and `info/` when they are not there yet.
@@ -309,7 +341,8 @@ impl Trash {
     }
 
     fn trash_one(&self, path: &Path) -> std::io::Result<PathBuf> {
-        let original = absolute(path);
+        // (a drive's trash is chosen by where the item really is, so its record says that place and not a link that leads there)
+        let original = if self.top.is_some() { real_path(path) } else { absolute(path) };
         if original == self.root || original.starts_with(self.files_dir()) || original.starts_with(self.info_dir()) {
             return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "path is inside the trash already"));
         }
@@ -323,7 +356,7 @@ impl Trash {
         // whoever loses the create takes the next numbered name. A stale file
         // in `files/` with no info file is skipped the same way, never
         // overwritten.
-        let text = format_trashinfo(&original, &deletion_date_now());
+        let text = format_trashinfo(&self.recorded(&original), &deletion_date_now());
         let mut n = 0u32;
         let (unique, info_path) = loop {
             let candidate = trash_name(&name, n);
@@ -352,7 +385,12 @@ impl Trash {
         if let Err(e) = move_path(path, &dest) {
             // The record was made but the item did not move: take the record
             // back rather than leaving an info file no listing can explain.
-            let _ = std::fs::remove_file(&info_path);
+            // Not when the item is in the trash: a folder was copied whole from
+            // another device and then only partly removed there, and the copy
+            // is the only place that still has all of it.
+            if std::fs::symlink_metadata(&dest).is_err() {
+                let _ = std::fs::remove_file(&info_path);
+            }
             return Err(e);
         }
         Ok(dest)
@@ -390,7 +428,7 @@ impl Trash {
             };
             items.push(TrashItem {
                 name,
-                original_path: original,
+                original_path: self.meant(original, &raw_name),
                 deletion_date: date.clone(),
                 deleted_ms: deletion_date_to_unix_ms(&date),
                 size: dir_size(&trashed, &meta),
@@ -421,6 +459,12 @@ impl Trash {
         }
         if item.original_path.exists() || std::fs::symlink_metadata(&item.original_path).is_ok() {
             return Err(std::io::Error::new(std::io::ErrorKind::AlreadyExists, "a file is already at the original path"));
+        }
+        if let Some(top) = &self.top {
+            // (a link on the drive may lead out of it as well as a record can: see `meant`)
+            if item.original_path.starts_with(top) && !real_path(&item.original_path).starts_with(real_path(top)) {
+                return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "the original folder leads out of its drive"));
+            }
         }
         if let Some(parent) = item.original_path.parent() {
             if !parent.as_os_str().is_empty() {
@@ -544,6 +588,237 @@ impl Trash {
     }
 }
 
+/// The home trash and the trash of every other drive, as one.
+///
+/// Where an item goes (the specification's "trash directories"): to the home trash when it is on the same file system, else to
+/// the trash in the top folder of its drive. A drive that can have none (it is full, read-only, or its top folder is someone else's)
+/// leaves the item to the home trash, which copies it.
+#[cfg(target_os = "linux")]
+#[derive(Debug, Clone)]
+pub struct Trashes {
+    home: Option<Trash>,
+    /// The top folders of the other drives.
+    tops: Vec<PathBuf>,
+    uid: u32,
+    /// The number of the file system a path is on, the path itself and not what it links to.
+    device: fn(&Path) -> Option<u64>,
+}
+
+#[cfg(target_os = "linux")]
+impl Trashes {
+    /// `tops`: where the other drives are mounted. `uid`: whose trash it is.
+    pub fn new(home: Option<Trash>, tops: Vec<PathBuf>, uid: u32) -> Self {
+        Trashes { home, tops, uid, device: device_of }
+    }
+
+    /// The same with another way to tell drives apart (a test's drives are folders of one disk).
+    pub fn with_devices(mut self, device: fn(&Path) -> Option<u64>) -> Self {
+        self.device = device;
+        self
+    }
+
+    /// The trashes there are now: the home trash first, then each drive that has one. A drive mounted at two places counts once.
+    fn all(&self) -> Vec<Trash> {
+        use std::os::unix::fs::MetadataExt;
+        let mut out: Vec<Trash> = self.home.iter().cloned().collect();
+        let id = |t: &Trash| std::fs::symlink_metadata(t.root()).ok().map(|m| (m.dev(), m.ino()));
+        let mut seen: Vec<(u64, u64)> = out.iter().filter_map(id).collect();
+        for top in &self.tops {
+            for root in [shared_trash(top, self.uid), Some(own_trash(top, self.uid))].into_iter().flatten() {
+                let trash = Trash::on_drive(top, root);
+                if !is_ours(trash.root(), self.uid) || !is_folder(&trash.files_dir()) || !is_folder(&trash.info_dir()) {
+                    continue;
+                }
+                if let Some(id) = id(&trash).filter(|id| !seen.contains(id)) {
+                    seen.push(id);
+                    out.push(trash);
+                }
+            }
+        }
+        out
+    }
+
+    /// The trash of the drive `path` is on, made when it is not there yet. `None`: the item belongs in the home trash.
+    fn on_its_drive(&self, path: &Path) -> Option<Trash> {
+        let real = real_path(path);
+        let device = (self.device)(&real)?;
+        if let Some(home) = &self.home {
+            // (the trash may not have been made yet: the nearest folder above it that is there tells where it will be)
+            if home.root().ancestors().find_map(self.device) == Some(device) {
+                return None;
+            }
+        }
+        // the innermost of the drives above the item; a folder there can still be on another file system (a btrfs subvolume), and
+        // moving to the drive's trash would be a copy as well
+        let top = self.tops.iter().filter(|t| real.starts_with(t) && real != **t).max_by_key(|t| t.components().count())?;
+        if (self.device)(top) != Some(device) {
+            return None;
+        }
+        [shared_trash(top, self.uid), Some(own_trash(top, self.uid))].into_iter().flatten().find(|root| make_trash(root, self.uid)).map(|root| Trash::on_drive(top, root))
+    }
+
+    /// Moves `paths` into the trash each belongs in, as [`Trash::trash`] does.
+    pub fn trash(&self, paths: &[PathBuf]) -> Vec<(PathBuf, std::io::Result<PathBuf>)> {
+        paths.iter().map(|p| (p.clone(), self.trash_one(p))).collect()
+    }
+
+    fn trash_one(&self, path: &Path) -> std::io::Result<PathBuf> {
+        use std::io::ErrorKind;
+        // A drive's own top folder is no item: moving it copied all of the drive into the home folder and then deleted it here.
+        if self.tops.contains(&real_path(path)) {
+            return Err(std::io::Error::new(ErrorKind::InvalidInput, "a mounted drive cannot be moved to the trash"));
+        }
+        if self.holds(path) {
+            return Err(std::io::Error::new(ErrorKind::InvalidInput, "path is inside the trash already"));
+        }
+        if let Some(trash) = self.on_its_drive(path) {
+            match trash.trash_one(path) {
+                // (a full drive has no room for the record, and deleting is how it gets some)
+                Err(e) if matches!(e.kind(), ErrorKind::StorageFull | ErrorKind::QuotaExceeded) && self.home.is_some() => {
+                    log::warn!("trash: {} is full, {} goes to the home trash", trash.root().display(), path.display());
+                }
+                done => return done,
+            }
+        }
+        match &self.home {
+            Some(home) => home.trash_one(path),
+            None => Err(std::io::Error::new(ErrorKind::NotFound, "no home folder: the trash cannot be found")),
+        }
+    }
+
+    /// Whether `path` is in one of the trashes. Told by the path alone (it is asked for every item of a menu, and a drive may be
+    /// slow): a drive's trash has a name nothing else has.
+    pub fn holds(&self, path: &Path) -> bool {
+        self.home.as_ref().is_some_and(|t| t.holds(path)) || self.drive_trash_above(path)
+    }
+
+    fn drive_trash_above(&self, path: &Path) -> bool {
+        let uid = self.uid.to_string();
+        let own = format!(".Trash-{uid}");
+        let parts: Vec<&std::ffi::OsStr> = path.components().map(|c| c.as_os_str()).collect();
+        let inside = |rest: &[&std::ffi::OsStr]| rest.first().is_some_and(|f| *f == "files" || *f == "info");
+        (0..parts.len()).any(|i| (parts[i] == own.as_str() && inside(&parts[i + 1..])) || (parts[i] == ".Trash" && parts.get(i + 1).is_some_and(|u| *u == uid.as_str()) && inside(&parts[i + 2..])))
+    }
+
+    /// Everything in every trash, newest first. A drive whose trash cannot be read does not hide the others.
+    pub fn list(&self) -> std::io::Result<Vec<TrashItem>> {
+        let mut items = Vec::new();
+        for trash in self.all() {
+            match trash.list() {
+                Ok(more) => items.extend(more),
+                Err(e) if trash.top.is_some() => log::warn!("trash: {} cannot be read: {e}", trash.root().display()),
+                Err(e) => return Err(e),
+            }
+        }
+        items.sort_by(|a, b| b.deleted_ms.cmp(&a.deleted_ms).then(a.name.cmp(&b.name)));
+        Ok(items)
+    }
+
+    /// Puts items back, as [`Trash::restore`] does.
+    pub fn restore(&self, items: &[TrashItem]) -> Vec<(TrashItem, std::io::Result<PathBuf>)> {
+        let all = self.all();
+        let one = |item: &TrashItem| match all.iter().find(|t| item.trashed_path.starts_with(t.files_dir())) {
+            Some(trash) => trash.restore_one(item),
+            None => Err(std::io::Error::new(std::io::ErrorKind::NotFound, "the item's trash is not there (is its drive connected?)")),
+        };
+        items.iter().map(|item| (item.clone(), one(item))).collect()
+    }
+
+    /// Deletes these items for good, as [`Trash::delete`] does.
+    pub fn delete(&self, items: &[TrashItem]) -> std::io::Result<()> {
+        let mut first_err = None;
+        let mut left: Vec<&TrashItem> = items.iter().collect();
+        for trash in self.all() {
+            let (here, other): (Vec<&TrashItem>, Vec<&TrashItem>) = left.into_iter().partition(|i| i.trashed_path.starts_with(trash.files_dir()));
+            left = other;
+            if let Err(e) = trash.delete(&here.into_iter().cloned().collect::<Vec<_>>()) {
+                first_err.get_or_insert(e);
+            }
+        }
+        if !left.is_empty() {
+            first_err.get_or_insert(std::io::Error::new(std::io::ErrorKind::NotFound, "the item's trash is not there (is its drive connected?)"));
+        }
+        first_err.map_or(Ok(()), Err)
+    }
+
+    /// Empties every trash. A failure in one does not stop the rest; the first is reported.
+    pub fn empty(&self) -> std::io::Result<()> {
+        let mut first_err = None;
+        for trash in self.all() {
+            if let Err(e) = trash.empty() {
+                first_err.get_or_insert(e);
+            }
+        }
+        first_err.map_or(Ok(()), Err)
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn device_of(path: &Path) -> Option<u64> {
+    use std::os::unix::fs::MetadataExt;
+    std::fs::symlink_metadata(path).ok().map(|m| m.dev())
+}
+
+/// `$top/.Trash/$uid`: only where an administrator made `.Trash` for everybody, which the specification has checked: a real folder,
+/// not a link, with the sticky bit (without it another user could swap our folder for theirs).
+#[cfg(target_os = "linux")]
+fn shared_trash(top: &Path, uid: u32) -> Option<PathBuf> {
+    use std::os::unix::fs::PermissionsExt;
+    let shared = top.join(".Trash");
+    let meta = std::fs::symlink_metadata(&shared).ok()?;
+    (meta.is_dir() && meta.permissions().mode() & 0o1000 != 0).then(|| shared.join(uid.to_string()))
+}
+
+/// `$top/.Trash-$uid`
+#[cfg(target_os = "linux")]
+fn own_trash(top: &Path, uid: u32) -> PathBuf {
+    top.join(format!(".Trash-{uid}"))
+}
+
+/// A real folder, not a link to one.
+#[cfg(target_os = "linux")]
+fn is_folder(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok_and(|m| m.is_dir())
+}
+
+/// A real folder that belongs to `uid`: what is deleted must not land in somebody else's.
+#[cfg(target_os = "linux")]
+fn is_ours(path: &Path, uid: u32) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    std::fs::symlink_metadata(path).is_ok_and(|m| m.is_dir() && m.uid() == uid)
+}
+
+/// Makes the trash folder `root` of a drive with its `files/` and `info/`, for this user only. `false` when it cannot be had.
+#[cfg(target_os = "linux")]
+fn make_trash(root: &Path, uid: u32) -> bool {
+    use std::os::unix::fs::DirBuilderExt;
+    let make = |dir: &Path| std::fs::DirBuilder::new().mode(0o700).create(dir);
+    let new = make(root).is_ok();
+    if !is_ours(root, uid) {
+        // (a FAT drive mounted for somebody else says so of everything made on it)
+        if new {
+            let _ = std::fs::remove_dir(root);
+        }
+        return false;
+    }
+    [root.join("files"), root.join("info")].iter().all(|dir| {
+        let _ = make(dir);
+        is_folder(dir)
+    })
+}
+
+/// Where an item really is: the links above it followed, the item itself not (a link is trashed as a link). Folders that are not
+/// there any more are kept as they are named.
+#[cfg(target_os = "linux")]
+fn real_path(path: &Path) -> PathBuf {
+    let path = absolute(path);
+    let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else { return path };
+    match std::fs::canonicalize(parent) {
+        Ok(parent) => parent.join(name),
+        Err(_) => real_path(parent).join(name),
+    }
+}
+
 /// Deletes a folder of the trash for good. Nothing can be taken out of a read-only folder (Go keeps its downloads in such ones), so
 /// where that stops it, the folders in it are made writable and it is tried once more.
 #[cfg(target_os = "linux")]
@@ -627,7 +902,14 @@ fn move_path(from: &Path, to: &Path) -> std::io::Result<()> {
             // `symlink_metadata`, not `is_dir`: a link to a folder is removed
             // as a link, never as the folder it points at.
             let is_dir = std::fs::symlink_metadata(from).map(|m| m.is_dir()).unwrap_or(false);
-            if is_dir { std::fs::remove_dir_all(from) } else { std::fs::remove_file(from) }
+            if is_dir {
+                // (when this stops half way the copy stays: it has what is gone here)
+                return std::fs::remove_dir_all(from);
+            }
+            std::fs::remove_file(from).inspect_err(|_| {
+                // a file that cannot be taken away (a read-only disk) is still whole where it was: the copy is one too many
+                let _ = std::fs::remove_file(to);
+            })
         }
         Err(e) => Err(e),
     }
@@ -1197,5 +1479,262 @@ mod linux_tests {
         assert_eq!(home_trash_dir_from(None, Some("/home/sijan")), Some(PathBuf::from("/home/sijan/.local/share/Trash")));
         assert_eq!(home_trash_dir_from(None, None), None);
         assert_eq!(home_trash_dir_from(Some(""), Some("")), None);
+    }
+
+    // ---- the trash of other drives ----
+
+    /// A home trash and a drive mounted at `usb`, both folders of the test's own.
+    fn with_drive(name: &str) -> (Trashes, Trash, PathBuf, PathBuf) {
+        let (home, root) = test_trash(name);
+        let root = fs::canonicalize(root).unwrap();
+        let home = Trash::new(root.join(home.root().file_name().unwrap()));
+        let usb = root.join("usb");
+        fs::create_dir_all(&usb).unwrap();
+        let all = Trashes::new(Some(home.clone()), vec![usb.clone()], my_uid()).with_devices(by_name);
+        (all, home, usb, root)
+    }
+
+    fn my_uid() -> u32 {
+        use std::os::unix::fs::MetadataExt;
+        fs::metadata("/proc/self").unwrap().uid()
+    }
+
+    /// What is under a folder called `usb` is on another disk.
+    fn by_name(path: &Path) -> Option<u64> {
+        fs::symlink_metadata(path).ok()?;
+        Some(if path.components().any(|c| c.as_os_str() == "usb") { 2 } else { 1 })
+    }
+
+    fn trashed(all: &Trashes, path: &Path) -> PathBuf {
+        all.trash(&[path.to_path_buf()]).pop().unwrap().1.unwrap()
+    }
+
+    #[test]
+    fn a_file_on_a_drive_goes_to_the_trash_of_that_drive_and_back() {
+        use std::os::unix::ffi::OsStrExt;
+        use std::os::unix::fs::PermissionsExt;
+        let (all, home, usb, root) = with_drive("drive");
+        let own = usb.join(format!(".Trash-{}", my_uid()));
+        let odd = usb.join("My Photos").join(std::ffi::OsStr::from_bytes(b"line\nbreak 100% \xff.jpg"));
+        write_file(&odd, "photo");
+        let at = trashed(&all, &odd);
+        assert_eq!(at.parent().unwrap(), own.join("files"));
+        assert!(!odd.exists() && !home.root().exists(), "nothing goes to the home folder");
+        assert_eq!(fs::metadata(&own).unwrap().permissions().mode() & 0o777, 0o700, "nobody else can look in");
+        let record = fs::read_dir(own.join("info")).unwrap().next().unwrap().unwrap().path();
+        let text = fs::read_to_string(record).unwrap();
+        assert!(text.contains("\nPath=My%20Photos/line%0Abreak%20100%25%20%FF.jpg\n"), "the path starts at the drive's top folder: {text}");
+
+        write_file(&root.join("notes.txt"), "home");
+        assert!(trashed(&all, &root.join("notes.txt")).starts_with(home.files_dir()));
+        let items = all.list().unwrap();
+        assert_eq!(items.len(), 2, "one list for both");
+        let item = items.iter().find(|i| i.trashed_path == at).unwrap();
+        assert_eq!(item.original_path, odd);
+        assert_eq!(all.restore(std::slice::from_ref(item)).pop().unwrap().1.unwrap(), odd);
+        assert_eq!(fs::read_to_string(&odd).unwrap(), "photo");
+        assert_eq!(all.list().unwrap().len(), 1, "its record is gone");
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_drive_mounted_elsewhere_gives_its_items_back_there() {
+        let (all, _, usb, root) = with_drive("remount");
+        write_file(&usb.join("a/b.txt"), "x");
+        trashed(&all, &usb.join("a/b.txt"));
+        let moved = root.join("other");
+        fs::rename(&usb, &moved).unwrap();
+        let all = Trashes::new(None, vec![moved.clone()], my_uid());
+        let items = all.list().unwrap();
+        assert_eq!(items[0].original_path, moved.join("a/b.txt"));
+        assert!(all.restore(&items)[0].1.is_ok());
+        assert!(moved.join("a/b.txt").exists());
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn the_shared_trash_folder_is_used_only_when_it_is_safe() {
+        use std::os::unix::fs::PermissionsExt;
+        let (all, _, usb, root) = with_drive("shared");
+        let (shared, own) = (usb.join(".Trash"), usb.join(format!(".Trash-{}", my_uid())));
+        let go = |name: &str| {
+            write_file(&usb.join(name), name);
+            trashed(&all, &usb.join(name))
+        };
+        // a link, though it leads to a folder that would do
+        fs::create_dir(root.join("elsewhere")).unwrap();
+        fs::set_permissions(root.join("elsewhere"), fs::Permissions::from_mode(0o1777)).unwrap();
+        std::os::unix::fs::symlink(root.join("elsewhere"), &shared).unwrap();
+        assert!(go("1.txt").starts_with(&own));
+        // no sticky bit
+        fs::remove_file(&shared).unwrap();
+        fs::create_dir(&shared).unwrap();
+        fs::set_permissions(&shared, fs::Permissions::from_mode(0o777)).unwrap();
+        assert!(go("2.txt").starts_with(&own));
+        fs::set_permissions(&shared, fs::Permissions::from_mode(0o1777)).unwrap();
+        let third = go("3.txt");
+        assert!(third.starts_with(shared.join(my_uid().to_string())));
+        assert_eq!(all.list().unwrap().len(), 3, "both folders are listed");
+        assert!(all.holds(&third) && all.holds(&own.join("files/1.txt")));
+        assert!(!all.holds(&usb.join("files/1.txt")) && !all.holds(&usb.join(".Trash-notes/files/x")) && !all.holds(&own));
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_drive_that_cannot_have_a_trash_leaves_its_files_to_the_home_trash() {
+        let (all, home, usb, root) = with_drive("no-room");
+        let own = usb.join(format!(".Trash-{}", my_uid()));
+        // a file has the name, then a link to a folder has it
+        fs::write(&own, "in the way").unwrap();
+        write_file(&usb.join("a.txt"), "a");
+        assert!(trashed(&all, &usb.join("a.txt")).starts_with(home.files_dir()));
+        fs::remove_file(&own).unwrap();
+        fs::create_dir(root.join("elsewhere")).unwrap();
+        std::os::unix::fs::symlink(root.join("elsewhere"), &own).unwrap();
+        write_file(&usb.join("b.txt"), "b");
+        assert!(trashed(&all, &usb.join("b.txt")).starts_with(home.files_dir()));
+        assert_eq!(fs::read_dir(root.join("elsewhere")).unwrap().count(), 0, "nothing goes through the link");
+        // somebody else's drive: their folder is not used and not listed
+        let theirs = Trashes::new(Some(home.clone()), vec![usb.clone()], my_uid() + 1).with_devices(by_name);
+        write_file(&usb.join("c.txt"), "c");
+        assert!(trashed(&theirs, &usb.join("c.txt")).starts_with(home.files_dir()));
+        assert!(!usb.join(format!(".Trash-{}", my_uid() + 1)).exists(), "a folder that is not ours is not left behind");
+        let items = all.list().unwrap();
+        assert_eq!(items.len(), 3);
+        assert!(items.iter().all(|i| i.original_path.starts_with(&usb)), "they know where they came from");
+        // with no home trash either, the file stays
+        let none = Trashes::new(None, Vec::new(), my_uid());
+        write_file(&usb.join("d.txt"), "d");
+        assert!(none.trash(&[usb.join("d.txt")])[0].1.is_err());
+        assert!(usb.join("d.txt").exists());
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_restore_never_writes_over_a_file_on_a_drive() {
+        let (all, _, usb, root) = with_drive("over");
+        write_file(&usb.join("a.txt"), "old");
+        let at = trashed(&all, &usb.join("a.txt"));
+        write_file(&usb.join("a.txt"), "new");
+        let items = all.list().unwrap();
+        assert_eq!(all.restore(&items)[0].1.as_ref().unwrap_err().kind(), std::io::ErrorKind::AlreadyExists);
+        assert_eq!((fs::read_to_string(usb.join("a.txt")).unwrap(), fs::read_to_string(&at).unwrap()), ("new".into(), "old".into()));
+        assert_eq!(all.list().unwrap().len(), 1, "it is still in the trash");
+        // deleted again, both are kept
+        assert_ne!(trashed(&all, &usb.join("a.txt")), at);
+        assert_eq!(all.list().unwrap().len(), 2);
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_record_on_a_drive_cannot_have_a_file_written_outside_that_drive() {
+        let (all, _, usb, root) = with_drive("evil");
+        let own = usb.join(format!(".Trash-{}", my_uid()));
+        std::os::unix::fs::symlink(&root, usb.join("out")).unwrap();
+        for (name, path) in [("1", "../profile"), ("2", "/etc/profile"), ("3", "a/../../profile"), ("4", "out/profile"), ("5", "ok/fine")] {
+            write_file(&own.join("files").join(name), name);
+            write_file(&own.join("info").join(format!("{name}.trashinfo")), &format!("[Trash Info]\nPath={path}\nDeletionDate=2026-12-11T00:00:00\n"));
+        }
+        let items = all.list().unwrap();
+        let of = |name: &str| items.iter().find(|i| i.name == name).unwrap().clone();
+        for name in ["1", "2", "3"] {
+            assert_eq!(of(name).original_path, usb.join("profile"), "{name}");
+        }
+        assert_eq!(of("5").original_path, usb.join("ok/fine"));
+        assert!(all.restore(&[of("4")])[0].1.is_err());
+        assert!(!root.join("profile").exists());
+        assert!(all.restore(&[of("5")])[0].1.is_ok() && usb.join("ok/fine").exists());
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn deleting_for_good_and_emptying_reach_every_drive() {
+        let (all, home, usb, root) = with_drive("empty-drives");
+        for f in [usb.join("a.txt"), usb.join("b.txt"), root.join("c.txt"), root.join("d.txt")] {
+            write_file(&f, "x");
+            trashed(&all, &f);
+        }
+        let items = all.list().unwrap();
+        let some: Vec<TrashItem> = items.into_iter().filter(|i| i.name == "a.txt" || i.name == "c.txt").collect();
+        all.delete(&some).unwrap();
+        let mut left: Vec<String> = all.list().unwrap().into_iter().map(|i| i.name).collect();
+        left.sort();
+        assert_eq!(left, ["b.txt", "d.txt"]);
+        assert!(all.delete(&some).is_err(), "they are gone already");
+        all.empty().unwrap();
+        assert!(all.list().unwrap().is_empty());
+        assert_eq!(fs::read_dir(home.files_dir()).unwrap().count() + fs::read_dir(home.info_dir()).unwrap().count(), 0);
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_drive_itself_and_what_is_in_a_trash_are_refused() {
+        let (all, _, usb, root) = with_drive("itself");
+        write_file(&usb.join("a.txt"), "x");
+        assert!(all.trash(&[usb.clone()])[0].1.is_err());
+        let at = trashed(&all, &usb.join("a.txt"));
+        assert!(all.trash(&[at.clone()])[0].1.is_err());
+        assert!(at.exists());
+        // a link to the drive is an item like any other, and so is a folder that is reached through a link
+        std::os::unix::fs::symlink(&usb, root.join("stick")).unwrap();
+        write_file(&usb.join("b.txt"), "b");
+        assert!(trashed(&all, &root.join("stick/b.txt")).starts_with(&usb), "where the file is counts, not how it was reached");
+        assert!(all.list().unwrap().iter().any(|i| i.original_path == usb.join("b.txt")));
+        assert!(trashed(&all, &root.join("stick")).starts_with(root.join("Trash")));
+        assert!(usb.exists());
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_drive_mounted_at_two_places_is_listed_once() {
+        let (_, home, usb, root) = with_drive("twice");
+        let all = Trashes::new(Some(home), vec![usb.clone(), root.join("usb/."), usb.join("inner")], my_uid()).with_devices(by_name);
+        write_file(&usb.join("a.txt"), "x");
+        trashed(&all, &usb.join("a.txt"));
+        assert_eq!(all.list().unwrap().len(), 1);
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// With a folder in the memory file system as the drive, so that a move between the two is a real copy.
+    #[test]
+    fn between_two_real_file_systems_nothing_is_lost() {
+        use std::os::unix::fs::PermissionsExt;
+        let usb = PathBuf::from(format!("/dev/shm/rf-freedesktop-trash-{}", std::process::id()));
+        if fs::create_dir_all(&usb).is_err() {
+            return;
+        }
+        let (home, root) = test_trash("two-disks");
+        if device_of(&usb) == device_of(&root) {
+            fs::remove_dir_all(&usb).unwrap();
+            return;
+        }
+        let all = Trashes::new(Some(home.clone()), vec![usb.clone()], my_uid());
+        write_file(&usb.join("dir/a.txt"), "a");
+        assert!(trashed(&all, &usb.join("dir")).starts_with(&usb));
+        assert!(all.restore(&all.list().unwrap())[0].1.is_ok());
+        assert_eq!(fs::read_to_string(usb.join("dir/a.txt")).unwrap(), "a");
+        // no trash can be had there: copied to the home trash, and back
+        let own = usb.join(format!(".Trash-{}", my_uid()));
+        fs::remove_dir_all(&own).unwrap();
+        fs::write(&own, "in the way").unwrap();
+        assert!(trashed(&all, &usb.join("dir")).starts_with(home.files_dir()));
+        assert!(!usb.join("dir").exists());
+        assert!(all.restore(&all.list().unwrap())[0].1.is_ok());
+        assert_eq!(fs::read_to_string(usb.join("dir/a.txt")).unwrap(), "a");
+        if !running_as_root() {
+            // a file that may not be taken away: an error, and no second copy of it
+            fs::set_permissions(usb.join("dir"), fs::Permissions::from_mode(0o555)).unwrap();
+            assert!(all.trash(&[usb.join("dir/a.txt")])[0].1.is_err());
+            assert!(usb.join("dir/a.txt").exists() && all.list().unwrap().is_empty());
+            // a folder that is removed only in part: the whole copy stays listed
+            assert!(all.trash(&[usb.join("dir")])[0].1.is_err());
+            let kept = all.list().unwrap();
+            assert_eq!(fs::read_to_string(kept[0].trashed_path.join("a.txt")).unwrap(), "a");
+            for d in [usb.join("dir"), kept[0].trashed_path.clone()] {
+                fs::set_permissions(d, fs::Permissions::from_mode(0o755)).unwrap();
+            }
+        }
+        fs::remove_dir_all(&usb).unwrap();
+        fs::remove_dir_all(&root).unwrap();
     }
 }

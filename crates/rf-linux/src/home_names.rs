@@ -35,7 +35,8 @@ const IDLE: Duration = Duration::from_secs(5 * 60);
 const SKIPPED: &[&str] = &[".git", "node_modules", ".cache", "__pycache__"];
 
 pub(crate) fn is_skipped(name: &OsStr) -> bool {
-    SKIPPED.iter().any(|s| name == OsStr::new(s))
+    // (`.Trash-1000`: a drive's trash)
+    SKIPPED.iter().any(|s| name == OsStr::new(s)) || name.as_bytes().starts_with(b".Trash")
 }
 
 /// How far a walk goes.

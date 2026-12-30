@@ -1040,7 +1040,7 @@ pub fn delete_permanent(paths: &[PathBuf], tracker: &Tracker) -> anyhow::Result<
 
 /// Moves `paths` into `trash` (rf-core's freedesktop implementation), reporting each one like
 /// [`delete_permanent`] does and remembering where each went in `tracker.results` (the undo record).
-fn trash_into(trash: &rf_core::freedesktop_trash::Trash, paths: &[PathBuf], tracker: &Tracker) -> anyhow::Result<bool> {
+fn trash_into(trash: &rf_core::freedesktop_trash::Trashes, paths: &[PathBuf], tracker: &Tracker) -> anyhow::Result<bool> {
     let mut totals = Totals::default();
     for p in paths {
         measure(p, &mut totals);
@@ -1079,10 +1079,7 @@ pub fn delete_tracked(paths: &[PathBuf], permanent: bool, tracker: &Tracker) -> 
     if permanent {
         return delete_permanent(paths, tracker);
     }
-    let Some(trash) = rf_core::freedesktop_trash::Trash::from_env() else {
-        anyhow::bail!("no home folder: the trash cannot be found");
-    };
-    trash_into(&trash, paths, tracker)
+    trash_into(&crate::recycle::trash(), paths, tracker)
 }
 
 #[cfg(test)]
@@ -1662,7 +1659,7 @@ mod tests {
     #[test]
     fn trashing_a_file_moves_it_to_the_trash_and_records_it() {
         let d = scratch("trash");
-        let trash = rf_core::freedesktop_trash::Trash::new(d.join("Trash"));
+        let trash = rf_core::freedesktop_trash::Trashes::new(Some(rf_core::freedesktop_trash::Trash::new(d.join("Trash"))), Vec::new(), 0);
         let f = d.join("notes.txt");
         std::fs::write(&f, b"hello").unwrap();
         let t = tracker();
@@ -1685,7 +1682,7 @@ mod tests {
     #[test]
     fn a_file_that_cannot_be_trashed_is_reported_and_the_rest_goes() {
         let d = scratch("trash-fail");
-        let trash = rf_core::freedesktop_trash::Trash::new(d.join("Trash"));
+        let trash = rf_core::freedesktop_trash::Trashes::new(Some(rf_core::freedesktop_trash::Trash::new(d.join("Trash"))), Vec::new(), 0);
         let ok = d.join("ok.txt");
         std::fs::write(&ok, b"x").unwrap();
         let missing = d.join("gone.txt");

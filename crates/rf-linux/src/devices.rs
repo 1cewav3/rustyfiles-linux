@@ -282,6 +282,18 @@ fn slow_mounts_in(mountinfo: &str) -> std::collections::HashSet<PathBuf> {
     parse_mountinfo(mountinfo).into_iter().filter(|m| slow(&m.fstype)).map(|m| m.point).collect()
 }
 
+/// Where the disks are mounted that have a trash of their own (USB sticks, second disks): not the system's own mounts, whose files
+/// go to the home trash, and not shares and phones, where a look can take minutes (theirs go to the home trash as well).
+pub fn trash_tops() -> Vec<PathBuf> {
+    trash_tops_in(&read("/proc/self/mountinfo"))
+}
+
+fn trash_tops_in(mountinfo: &str) -> Vec<PathBuf> {
+    let system = |p: &Path| p == Path::new("/") || SYSTEM_MOUNTS.iter().any(|s| p == Path::new(s));
+    let disk = |m: &Mount| m.source.starts_with("/dev/") || m.fstype == "zfs";
+    parse_mountinfo(mountinfo).into_iter().filter(|m| disk(m) && !system(&m.point)).map(|m| m.point).collect()
+}
+
 fn udev(majmin: &str) -> HashMap<String, String> {
     read(format!("/run/udev/data/b{majmin}"))
         .lines()
@@ -605,6 +617,21 @@ mod tests {
         let line = |at: &str, fs: &str| format!("36 35 0:1 / {at} rw - {fs} source rw\n");
         let t = [line("/net", "cifs"), line("/phone", "fuse.jmtpfs"), line("/auto", "autofs"), line("/ntfs", "fuseblk"), line("/", "btrfs")].concat();
         assert_eq!(slow_mounts_in(&t), ["/net", "/phone", "/auto"].map(PathBuf::from).into());
+    }
+
+    #[test]
+    fn sticks_and_second_disks_have_a_trash_and_system_mounts_and_shares_do_not() {
+        let line = |at: &str, fs: &str, source: &str| format!("36 35 0:1 / {at} rw - {fs} {source} rw\n");
+        let t = [
+            line("/", "btrfs", "/dev/nvme0n1p2"),
+            line("/home", "btrfs", "/dev/nvme0n1p2"),
+            line("/boot/efi", "vfat", "/dev/nvme0n1p1"),
+            line("/run/media/u/MY\\040STICK", "exfat", "/dev/sda1"),
+            line("/mnt/windows", "fuseblk", "/dev/sdb1"),
+            line("/tmp", "tmpfs", "tmpfs"),
+            line("/net", "nfs4", "nas:/share"),
+        ];
+        assert_eq!(trash_tops_in(&t.concat()), ["/run/media/u/MY STICK", "/mnt/windows"].map(PathBuf::from));
     }
 
     #[test]

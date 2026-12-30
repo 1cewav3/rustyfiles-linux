@@ -5422,7 +5422,7 @@ pub mod psd_thumb {
 pub mod recycle {
     use std::path::{Path, PathBuf};
 
-    use rf_core::freedesktop_trash::{Trash, TrashItem};
+    use rf_core::freedesktop_trash::{Trash, TrashItem, Trashes};
 
     #[derive(Debug, Clone)]
     pub struct RecycleItem {
@@ -5442,10 +5442,10 @@ pub mod recycle {
     }
 
     /// The trash the bin works with: the home trash (`$XDG_DATA_HOME/Trash`, else
-    /// `~/.local/share/Trash`). `None` when neither variable names a folder: listing and emptying
-    /// then find an empty bin, and a delete of items says there is nothing to delete.
-    fn trash() -> Option<Trash> {
-        Trash::from_env()
+    /// `~/.local/share/Trash`; none when neither variable names a folder) and the trash of every
+    /// disk that is mounted now.
+    pub(crate) fn trash() -> Trashes {
+        Trashes::new(Trash::from_env(), crate::devices::trash_tops(), unsafe { libc::getuid() })
     }
 
     /// The key a trash item is told apart by: where the trash keeps it (`<trash>/files/<name>`),
@@ -5483,12 +5483,6 @@ pub mod recycle {
         }
     }
 
-    /// Whether `path` is one of the trash's own items (or its record): what `in_bin` asks.
-    fn in_bin_into(trash: Option<&Trash>, path: &Path) -> bool {
-        let Some(t) = trash else { return false };
-        path.starts_with(t.files_dir()) || path.starts_with(t.info_dir())
-    }
-
     pub struct ShellBin;
     impl ShellBin {
         pub fn new(_keys: &[String]) -> Self { Self }
@@ -5507,24 +5501,23 @@ pub mod recycle {
         fn delete_keys(&self, keys: &[String]) -> anyhow::Result<()> { delete_by_keys(keys) }
     }
 
-    fn list_in(trash: Option<&Trash>) -> anyhow::Result<Vec<RecycleItem>> {
-        let Some(t) = trash else { return Ok(Vec::new()) };
-        Ok(t.list()?.into_iter().map(item_of).collect())
+    fn list_in(trash: &Trashes) -> anyhow::Result<Vec<RecycleItem>> {
+        Ok(trash.list()?.into_iter().map(item_of).collect())
     }
 
     pub fn list() -> anyhow::Result<Vec<RecycleItem>> {
-        list_in(trash().as_ref())
+        list_in(&trash())
     }
 
-    fn list_keys_only_in(trash: Option<&Trash>) -> anyhow::Result<Vec<String>> {
+    fn list_keys_only_in(trash: &Trashes) -> anyhow::Result<Vec<String>> {
         Ok(list_in(trash)?.into_iter().map(|i| i.parsing_path).collect())
     }
 
     pub fn list_keys_only() -> anyhow::Result<Vec<String>> {
-        list_keys_only_in(trash().as_ref())
+        list_keys_only_in(&trash())
     }
 
-    fn attribute_survey_in(trash: Option<&Trash>) -> anyhow::Result<(usize, usize, usize, usize, usize)> {
+    fn attribute_survey_in(trash: &Trashes) -> anyhow::Result<(usize, usize, usize, usize, usize)> {
         let items = list_in(trash)?;
         let folders = items.iter().filter(|i| i.is_dir).count();
         // (what the trash says an item is comes from the item itself: there is no shell attribute that could disagree)
@@ -5532,15 +5525,14 @@ pub mod recycle {
     }
 
     pub fn attribute_survey() -> anyhow::Result<(usize, usize, usize, usize, usize)> {
-        attribute_survey_in(trash().as_ref())
+        attribute_survey_in(&trash())
     }
 
-    fn restore_in(trash: Option<&Trash>, items: &[RecycleItem]) -> anyhow::Result<()> {
+    fn restore_in(trash: &Trashes, items: &[RecycleItem]) -> anyhow::Result<()> {
         if items.is_empty() {
             return Ok(());
         }
-        let Some(t) = trash else { anyhow::bail!("no trash folder") };
-        let known = t.list()?;
+        let known = trash.list()?;
         let wanted: Vec<TrashItem> = items
             .iter()
             .map(|i| {
@@ -5551,7 +5543,7 @@ pub mod recycle {
                     .ok_or_else(|| anyhow::anyhow!("{} is not in the bin", i.parsing_path))
             })
             .collect::<anyhow::Result<_>>()?;
-        for (_, r) in t.restore(&wanted) {
+        for (_, r) in trash.restore(&wanted) {
             if let Err(e) = r {
                 return Err(e.into());
             }
@@ -5560,38 +5552,31 @@ pub mod recycle {
     }
 
     pub fn restore(items: &[RecycleItem]) -> anyhow::Result<()> {
-        restore_in(trash().as_ref(), items)
+        restore_in(&trash(), items)
     }
 
-    fn delete_by_keys_in(trash: Option<&Trash>, keys: &[String]) -> anyhow::Result<()> {
+    fn delete_by_keys_in(trash: &Trashes, keys: &[String]) -> anyhow::Result<()> {
         anyhow::ensure!(!keys.is_empty(), "no items to delete");
-        let Some(t) = trash else { anyhow::bail!("no trash folder") };
-        let wanted: Vec<TrashItem> = t
+        let wanted: Vec<TrashItem> = trash
             .list()?
             .into_iter()
             .filter(|k| keys.iter().any(|key| parsing_key(&k.trashed_path) == *key))
             .collect();
         anyhow::ensure!(!wanted.is_empty(), "no item of the bin has that key");
-        t.delete(&wanted)?;
+        trash.delete(&wanted)?;
         Ok(())
     }
 
     pub fn delete_by_keys(keys: &[String]) -> anyhow::Result<()> {
-        delete_by_keys_in(trash().as_ref(), keys)
+        delete_by_keys_in(&trash(), keys)
     }
 
-    fn empty_in(trash: Option<&Trash>) -> anyhow::Result<()> {
-        match trash {
-            Some(t) => {
-                t.empty()?;
-                Ok(())
-            }
-            None => Ok(()),
-        }
+    fn empty_in(trash: &Trashes) -> anyhow::Result<()> {
+        Ok(trash.empty()?)
     }
 
     pub fn empty(_confirm: bool) -> anyhow::Result<()> {
-        empty_in(trash().as_ref())
+        empty_in(&trash())
     }
 
     /// Empties the trash and says what was left, as the Windows side does (issue 5160's checked emptying): the count before and
@@ -5600,10 +5585,10 @@ pub mod recycle {
         struct LinuxTrash;
         impl rf_core::recycle_bin::EmptyBackend for LinuxTrash {
             fn count(&self) -> anyhow::Result<u64> {
-                Ok(info_in(trash().as_ref())?.0)
+                Ok(info_in(&trash())?.0)
             }
             fn empty(&self) -> anyhow::Result<()> {
-                empty_in(trash().as_ref())
+                empty_in(&trash())
             }
         }
         rf_core::recycle_bin::empty_through(&LinuxTrash)
@@ -5614,28 +5599,28 @@ pub mod recycle {
         rf_core::recycle_bin::delete_through(&ShellBin::new(keys), keys)
     }
 
-    fn info_in(trash: Option<&Trash>) -> anyhow::Result<(u64, u64)> {
+    fn info_in(trash: &Trashes) -> anyhow::Result<(u64, u64)> {
         let items = list_in(trash)?;
         Ok((items.len() as u64, items.iter().map(|i| i.size).sum()))
     }
 
     pub fn info() -> anyhow::Result<(u64, u64)> {
-        info_in(trash().as_ref())
+        info_in(&trash())
     }
 
     pub fn in_bin(path: &Path) -> bool {
-        in_bin_into(trash().as_ref(), path)
+        // (asked on the interface thread, for each item of a menu: the mounted disks are not read for it)
+        Trashes::new(Trash::from_env(), Vec::new(), unsafe { libc::getuid() }).holds(path)
     }
 
     /// Puts back what a delete moved to the trash (the undo of a delete): each pair is (where it
     /// was, where the trash keeps it now). A file whose old place is taken again is left in the
     /// trash and reported in `taken`, never written over. `cancel` stops between two items.
     pub fn restore_moved(pairs: &[(PathBuf, PathBuf)], cancel: &dyn Fn() -> bool) -> Restored {
-        let trash = rf_core::freedesktop_trash::Trash::from_env();
-        restore_moved_into(trash.as_ref(), pairs, cancel)
+        restore_moved_into(&trash(), pairs, cancel)
     }
 
-    fn restore_moved_into(trash: Option<&rf_core::freedesktop_trash::Trash>, pairs: &[(PathBuf, PathBuf)], cancel: &dyn Fn() -> bool) -> Restored {
+    fn restore_moved_into(trash: &Trashes, pairs: &[(PathBuf, PathBuf)], cancel: &dyn Fn() -> bool) -> Restored {
         let mut out = Restored::default();
         for (orig, bin) in pairs {
             if cancel() {
@@ -5649,23 +5634,20 @@ pub mod recycle {
                 out.taken.push((orig.clone(), bin.clone()));
                 continue;
             }
-            let r = match trash {
-                // the trash knows its record file and how to cross a file system
-                Some(t) => t
-                    .restore(&[rf_core::freedesktop_trash::TrashItem {
-                        name: bin.file_name().unwrap_or_default().to_string_lossy().into_owned(),
-                        original_path: orig.clone(),
-                        deletion_date: String::new(),
-                        deleted_ms: 0,
-                        size: 0,
-                        trashed_path: bin.clone(),
-                        is_dir: false,
-                    }])
-                    .pop()
-                    .map(|(_, r)| r)
-                    .unwrap_or_else(|| Err(std::io::Error::other("nothing to restore"))),
-                None => crate::fileops::rename_no_replace(bin, orig).map(|()| orig.clone()),
-            };
+            // the trash knows its record file and how to cross a file system
+            let r = trash
+                .restore(&[TrashItem {
+                    name: bin.file_name().unwrap_or_default().to_string_lossy().into_owned(),
+                    original_path: orig.clone(),
+                    deletion_date: String::new(),
+                    deleted_ms: 0,
+                    size: 0,
+                    trashed_path: bin.clone(),
+                    is_dir: false,
+                }])
+                .pop()
+                .map(|(_, r)| r)
+                .unwrap_or_else(|| Err(std::io::Error::other("nothing to restore")));
             match r {
                 Ok(dest) => out.done.push((dest, bin.clone())),
                 Err(e) => {
@@ -5679,14 +5661,13 @@ pub mod recycle {
 
     /// Puts the items on the clipboard; a paste restores them into its folder ([`drop_into`]).
     pub fn cut(items: &[RecycleItem]) -> anyhow::Result<()> {
-        crate::clipboard::set_files(0, &cut_paths(trash().as_ref(), items)?, crate::fileops::Transfer::Move)
+        crate::clipboard::set_files(0, &cut_paths(&trash(), items)?, crate::fileops::Transfer::Move)
     }
 
     /// Where the trash keeps `items`.
-    fn cut_paths(trash: Option<&Trash>, items: &[RecycleItem]) -> anyhow::Result<Vec<PathBuf>> {
-        let Some(t) = trash else { return Ok(Vec::new()) };
+    fn cut_paths(trash: &Trashes, items: &[RecycleItem]) -> anyhow::Result<Vec<PathBuf>> {
         let wanted: std::collections::HashSet<&str> = items.iter().map(|i| i.parsing_path.as_str()).collect();
-        Ok(t.list()?.into_iter().map(|i| i.trashed_path).filter(|p| wanted.contains(parsing_key(p).as_str())).collect())
+        Ok(trash.list()?.into_iter().map(|i| i.trashed_path).filter(|p| wanted.contains(parsing_key(p).as_str())).collect())
     }
 
     pub fn drag_out(_owner: isize, _ui_thread: u32, _keys: &[String]) -> anyhow::Result<crate::dnd::DropEffect> {
@@ -5695,12 +5676,11 @@ pub mod recycle {
     /// Restores items of the trash, given by where it keeps them, into `dir` under the names they had. A name that is taken there
     /// gets a number; nothing is written over.
     pub fn drop_into(_owner: isize, dir: &Path, bin_paths: &[PathBuf]) -> anyhow::Result<()> {
-        drop_in(trash().as_ref(), dir, bin_paths)
+        drop_in(&trash(), dir, bin_paths)
     }
 
-    fn drop_in(trash: Option<&Trash>, dir: &Path, bin_paths: &[PathBuf]) -> anyhow::Result<()> {
-        let Some(t) = trash else { anyhow::bail!("there is no trash") };
-        let listed = t.list()?;
+    fn drop_in(trash: &Trashes, dir: &Path, bin_paths: &[PathBuf]) -> anyhow::Result<()> {
+        let listed = trash.list()?;
         let mut failed = None;
         for bin in bin_paths {
             // (asked for each item: the last one restored can have taken the name)
@@ -5711,7 +5691,7 @@ pub mod recycle {
                     let name = name.to_string_lossy();
                     (2..).map(|n| dir.join(rf_core::organize::plan::numbered_name(&name, n))).find(free).expect("a free name")
                 });
-                t.restore(&[TrashItem { original_path: to, ..i.clone() }]).pop().map_or(Ok(()), |(_, r)| r.map(|_| ()))
+                trash.restore(&[TrashItem { original_path: to, ..i.clone() }]).pop().map_or(Ok(()), |(_, r)| r.map(|_| ()))
             });
             match r {
                 Some(Ok(())) => {}
@@ -5725,6 +5705,11 @@ pub mod recycle {
     #[cfg(test)]
     mod tests {
         use super::*;
+
+        /// The bin of a PC with that home trash and no other disk.
+        fn bin(home: Option<&Trash>) -> Trashes {
+            Trashes::new(home.cloned(), Vec::new(), 0)
+        }
 
         fn scratch(name: &str) -> PathBuf {
             let d = std::env::temp_dir().join(format!("rf-linux-recycle-{name}-{}", std::process::id()));
@@ -5745,24 +5730,24 @@ pub mod recycle {
             let ad = trash.trash(std::slice::from_ref(&a)).pop().unwrap().1.unwrap();
             let bd = trash.trash(std::slice::from_ref(&b)).pop().unwrap().1.unwrap();
 
-            let listed = list_in(Some(&trash)).unwrap();
+            let listed = list_in(&bin(Some(&trash))).unwrap();
             assert_eq!(listed.len(), 2);
             assert!(listed.iter().any(|i| i.parsing_path == ad.to_string_lossy()), "the trash path is the item's key");
             let a_row = listed.iter().find(|i| i.parsing_path == ad.to_string_lossy()).unwrap();
             assert_eq!(a_row.original_location, d.to_string_lossy());
             assert_eq!(a_row.name, "a.txt", "the name shown is the original one, not the trash entry's");
-            assert_eq!(list_keys_only_in(Some(&trash)).unwrap().len(), 2);
-            assert_eq!(attribute_survey_in(Some(&trash)).unwrap(), (2, 0, 0, 0, 0));
-            assert_eq!(info_in(Some(&trash)).unwrap(), (2, 5));
-            assert!(in_bin_into(Some(&trash), &ad));
-            assert!(!in_bin_into(Some(&trash), &d));
+            assert_eq!(list_keys_only_in(&bin(Some(&trash))).unwrap().len(), 2);
+            assert_eq!(attribute_survey_in(&bin(Some(&trash))).unwrap(), (2, 0, 0, 0, 0));
+            assert_eq!(info_in(&bin(Some(&trash))).unwrap(), (2, 5));
+            assert!(bin(Some(&trash)).holds(&ad));
+            assert!(!bin(Some(&trash)).holds(&d));
 
-            delete_by_keys_in(Some(&trash), &[ad.to_string_lossy().into_owned()]).unwrap();
+            delete_by_keys_in(&bin(Some(&trash)), &[ad.to_string_lossy().into_owned()]).unwrap();
             assert!(!ad.exists(), "the deleted item is gone from the trash");
-            assert_eq!(list_in(Some(&trash)).unwrap().len(), 1);
+            assert_eq!(list_in(&bin(Some(&trash))).unwrap().len(), 1);
 
-            empty_in(Some(&trash)).unwrap();
-            assert!(list_in(Some(&trash)).unwrap().is_empty());
+            empty_in(&bin(Some(&trash))).unwrap();
+            assert!(list_in(&bin(Some(&trash))).unwrap().is_empty());
             assert!(!bd.exists());
             let _ = std::fs::remove_dir_all(&d);
         }
@@ -5781,15 +5766,15 @@ pub mod recycle {
                 std::fs::write(&f, text).unwrap();
                 trash.trash(std::slice::from_ref(&f)).pop().unwrap().1.unwrap();
             }
-            let mut items = list_in(Some(&trash)).unwrap();
+            let mut items = list_in(&bin(Some(&trash))).unwrap();
             items.sort_by(|a, b| a.original_location.cmp(&b.original_location));
-            let second = cut_paths(Some(&trash), &items[1..]).unwrap();
+            let second = cut_paths(&bin(Some(&trash)), &items[1..]).unwrap();
             assert_eq!(second.len(), 1);
-            drop_in(Some(&trash), &to, &second).unwrap();
+            drop_in(&bin(Some(&trash)), &to, &second).unwrap();
             assert_eq!(std::fs::read(to.join("notes.txt")).unwrap(), b"mine", "nothing is written over");
             assert_eq!(std::fs::read(to.join("notes (2).txt")).unwrap(), b"2");
             assert_eq!(trash.list().unwrap().len(), 1, "its record is gone, the other item stays");
-            assert!(drop_in(Some(&trash), &to, &second).is_err(), "it is not there a second time");
+            assert!(drop_in(&bin(Some(&trash)), &to, &second).is_err(), "it is not there a second time");
             let _ = std::fs::remove_dir_all(&d);
         }
 
@@ -5801,8 +5786,8 @@ pub mod recycle {
             let f = d.join("notes.txt");
             std::fs::write(&f, b"hello").unwrap();
             trash.trash(std::slice::from_ref(&f)).pop().unwrap().1.unwrap();
-            let listed = list_in(Some(&trash)).unwrap();
-            restore_in(Some(&trash), &listed).unwrap();
+            let listed = list_in(&bin(Some(&trash))).unwrap();
+            restore_in(&bin(Some(&trash)), &listed).unwrap();
             assert_eq!(std::fs::read(&f).unwrap(), b"hello");
             assert!(trash.list().unwrap().is_empty(), "the record goes with it");
             let _ = std::fs::remove_dir_all(&d);
@@ -5820,17 +5805,17 @@ pub mod recycle {
             trash.trash(std::slice::from_ref(&upper)).pop().unwrap().1.unwrap();
             trash.trash(std::slice::from_ref(&lower)).pop().unwrap().1.unwrap();
 
-            let listed = list_in(Some(&trash)).unwrap();
+            let listed = list_in(&bin(Some(&trash))).unwrap();
             assert_eq!(listed.len(), 2);
             assert_ne!(listed[0].parsing_path, listed[1].parsing_path, "case variants keep different keys");
-            let keys = list_keys_only_in(Some(&trash)).unwrap();
+            let keys = list_keys_only_in(&bin(Some(&trash))).unwrap();
             assert_ne!(keys[0], keys[1]);
             let upper_row = listed.iter().find(|i| i.name == "Report.txt").unwrap().clone();
-            delete_by_keys_in(Some(&trash), std::slice::from_ref(&upper_row.parsing_path)).unwrap();
-            let left = list_in(Some(&trash)).unwrap();
+            delete_by_keys_in(&bin(Some(&trash)), std::slice::from_ref(&upper_row.parsing_path)).unwrap();
+            let left = list_in(&bin(Some(&trash))).unwrap();
             assert_eq!(left.len(), 1, "only the asked item went");
             assert_eq!(left[0].name, "report.txt");
-            restore_in(Some(&trash), &left).unwrap();
+            restore_in(&bin(Some(&trash)), &left).unwrap();
             assert_eq!(std::fs::read(&lower).unwrap(), b"lower");
             assert!(!upper.exists());
             let _ = std::fs::remove_dir_all(&d);
@@ -5850,19 +5835,19 @@ pub mod recycle {
         fn a_key_that_is_not_in_the_bin_is_an_error() {
             let d = scratch("bin-missing");
             let trash = Trash::new(d.join("Trash"));
-            assert!(delete_by_keys_in(Some(&trash), &["/no/such/item".into()]).is_err());
-            assert!(delete_by_keys_in(Some(&trash), &[]).is_err(), "nothing to delete is not a silent success");
+            assert!(delete_by_keys_in(&bin(Some(&trash)), &["/no/such/item".into()]).is_err());
+            assert!(delete_by_keys_in(&bin(Some(&trash)), &[]).is_err(), "nothing to delete is not a silent success");
             let _ = std::fs::remove_dir_all(&d);
         }
 
         #[test]
         fn no_trash_folder_is_a_quiet_empty_bin() {
-            assert!(list_in(None).unwrap().is_empty());
-            assert_eq!(info_in(None).unwrap(), (0, 0));
-            assert_eq!(attribute_survey_in(None).unwrap(), (0, 0, 0, 0, 0));
-            assert!(!in_bin_into(None, Path::new("/x")));
-            empty_in(None).unwrap();
-            restore_in(None, &[]).unwrap();
+            assert!(list_in(&bin(None)).unwrap().is_empty());
+            assert_eq!(info_in(&bin(None)).unwrap(), (0, 0));
+            assert_eq!(attribute_survey_in(&bin(None)).unwrap(), (0, 0, 0, 0, 0));
+            assert!(!bin(None).holds(Path::new("/x")));
+            empty_in(&bin(None)).unwrap();
+            restore_in(&bin(None), &[]).unwrap();
         }
 
         #[test]
@@ -5873,11 +5858,31 @@ pub mod recycle {
             std::fs::write(&f, b"hello").unwrap();
             let dest = trash.trash(std::slice::from_ref(&f)).pop().unwrap().1.unwrap();
             assert!(!f.exists() && dest.exists());
-            let r = restore_moved_into(Some(&trash), &[(f.clone(), dest.clone())], &|| false);
+            let r = restore_moved_into(&bin(Some(&trash)), &[(f.clone(), dest.clone())], &|| false);
             assert_eq!((r.done.len(), r.gone, r.taken.len()), (1, 0, 0));
             assert_eq!(std::fs::read(&f).unwrap(), b"hello");
             assert!(!dest.exists());
             assert!(trash.list().unwrap().is_empty(), "the .trashinfo record goes too");
+            let _ = std::fs::remove_dir_all(&d);
+        }
+
+        #[test]
+        fn a_file_deleted_on_a_stick_is_in_the_bin_and_undo_puts_it_back_on_the_stick() {
+            let d = scratch("undo-stick");
+            let stick = std::fs::canonicalize(&d).unwrap().join("stick");
+            std::fs::create_dir_all(&stick).unwrap();
+            let on_stick = |p: &Path| std::fs::symlink_metadata(p).ok().map(|_| p.components().any(|c| c.as_os_str() == "stick") as u64);
+            let all = Trashes::new(Some(Trash::new(d.join("Trash"))), vec![stick.clone()], unsafe { libc::getuid() }).with_devices(on_stick);
+            let f = stick.join("notes.txt");
+            std::fs::write(&f, b"hello").unwrap();
+            let dest = all.trash(std::slice::from_ref(&f)).pop().unwrap().1.unwrap();
+            assert!(dest.starts_with(&stick) && all.holds(&dest));
+            let listed = list_in(&all).unwrap();
+            assert_eq!((listed[0].name.as_str(), listed[0].original_location.as_str()), ("notes.txt", stick.to_str().unwrap()));
+            let r = restore_moved_into(&all, &[(f.clone(), dest)], &|| false);
+            assert_eq!((r.done.len(), r.gone, r.taken.len()), (1, 0, 0));
+            assert_eq!(std::fs::read(&f).unwrap(), b"hello");
+            assert!(list_in(&all).unwrap().is_empty());
             let _ = std::fs::remove_dir_all(&d);
         }
 
@@ -5889,7 +5894,7 @@ pub mod recycle {
             std::fs::write(&f, b"old").unwrap();
             let dest = trash.trash(std::slice::from_ref(&f)).pop().unwrap().1.unwrap();
             std::fs::write(&f, b"new").unwrap();
-            let r = restore_moved_into(Some(&trash), &[(f.clone(), dest.clone())], &|| false);
+            let r = restore_moved_into(&bin(Some(&trash)), &[(f.clone(), dest.clone())], &|| false);
             assert_eq!((r.done.len(), r.taken.len()), (0, 1));
             assert_eq!(std::fs::read(&f).unwrap(), b"new", "the file there is not written over");
             assert_eq!(std::fs::read(&dest).unwrap(), b"old");
@@ -5900,7 +5905,7 @@ pub mod recycle {
         fn a_missing_trash_entry_is_counted_as_gone() {
             let d = scratch("undo-gone");
             let gone = d.join("Trash/files/notes.txt");
-            let r = restore_moved_into(None, &[(d.join("notes.txt"), gone)], &|| false);
+            let r = restore_moved_into(&bin(None), &[(d.join("notes.txt"), gone)], &|| false);
             assert_eq!((r.done.len(), r.gone, r.taken.len()), (0, 1, 0));
             let _ = std::fs::remove_dir_all(&d);
         }
