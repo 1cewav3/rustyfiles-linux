@@ -1292,6 +1292,35 @@
       "summary": "Organize your Windows desktop with tabbed fences and live folder views.",
       "description": "Group file references, browse folders and search loaded items. RustyFences can hide grouped files on your personal desktop using the Windows Hidden attribute. Folder portals can change files when file operations are enabled. Settings and layouts stay on your computer. RustyFiles handles catalog updates. RustyFences sends no telemetry. Opening a network folder or running a user-selected script can access the network.",
       "usage": "Use the tray icon to create a fence, open Settings or enable Windows startup. Drop files onto a group to add references. Desktop settings control whether grouping hides desktop files. Removing the add-on clears its startup shortcut and restores the file visibility it changed. Your saved layouts stay in your profile."
+    },
+    {
+      "id": "rustyviewer",
+      "name": "rustyviewer",
+      "version": "0.2.1",
+      "license": "MIT",
+      "source": "https://github.com/imczars-exe/rustyviewer",
+      "by": "community",
+      "author": "imczars-exe",
+      "experimental": true,
+      "files": {
+        "x64": {
+          "url": "https://github.com/imczars-exe/rustyviewer/releases/download/v0.2.1/rustyviewer-0.2.1-x64.zip",
+          "sha256": "f9fd34408caa0156f5f47f6e5fe7bc05c262a7da0e6ff67df7e81345ad769a2a",
+          "size": 284867
+        }
+      },
+      "icon": "https://raw.githubusercontent.com/imczars-exe/rustyviewer/v0.2.1/assets/icono.png",
+      "summary": "A small, fast photo and video viewer",
+      "description": "Opens JPG, PNG, GIF, WebP, BMP, MP4, MKV, MOV, AVI and WebM with the codecs in Windows and follows the live appearance. No network requests, no settings, no registry changes. 10-bit H.264 and MKV with AC3 audio do not open.",
+      "usage": "Open it to browse your Pictures folder, or drop a file on the window. Removing it leaves nothing behind.",
+      "locales": {
+        "es-419": {
+          "summary": "Visor de fotos y videos pequeño y rápido"
+        },
+        "es-ES": {
+          "summary": "Visor de fotos y vídeos pequeño y rápido"
+        }
+      }
     }
   ]
 }
