@@ -259,6 +259,8 @@ pub fn on_this_system(sub: Sub) -> bool {
             sub,
             Sub::DockGeneral | Sub::DockLook | Sub::DockLeft | Sub::DockMiddle | Sub::DockRight | Sub::DockAltTab | Sub::Desktop
                 | Sub::ShortcutsGlobal | Sub::HyperMouse | Sub::WindowsDialogs | Sub::Admin
+                // (the file organizer has no engine on Linux yet: its page made rules that found nothing and never ran)
+                | Sub::Organizer
         ))
 }
 

@@ -40,8 +40,8 @@ fn offered(mut cmds: Vec<Cmd>, terminal: bool) -> Vec<Cmd> {
 
 /// The commands that do nothing on Linux: there is no administrator terminal to open (`ctx_menu::with_admin_terminal`) and no mapped
 /// drive to disconnect, and a program there cannot keep its window on top (Wayland has no request for it), which the compact view
-/// needs too.
-const WINDOWS_ONLY: [&str; 4] = ["Terminalde yönetici olarak aç", "Ağ sürücüsü bağlantısını kes…", "Her zaman üstte", "Kompakt görünüm"];
+/// needs too. And the file organizer has no engine there yet, so "Organize folder" had nothing to run.
+const WINDOWS_ONLY: [&str; 5] = ["Terminalde yönetici olarak aç", "Ağ sürücüsü bağlantısını kes…", "Her zaman üstte", "Kompakt görünüm", "Klasörü düzenle"];
 
 /// Whether the palette, and the list of shortcuts in Settings, have this command on this system.
 fn on_this_system(c: &Cmd) -> bool {
