@@ -2999,6 +2999,95 @@ fn without_name(title: &str, name: &str, mark: char) -> Option<String> {
     (from > 0).then(|| out + &title[from..])
 }
 
+/// Match hidden commands in the classic Windows menu with the same keys as the Fluent menu (issue 2081).
+pub(crate) fn native_hidden_filter(
+    prefs: &crate::settings::MenuPrefs,
+    items: &[PathBuf],
+    dir: &std::path::Path,
+) -> Option<Box<rf_win::ctxmenu::HiddenLabelFilter>> {
+    if prefs.hidden_commands.is_empty() {
+        return None;
+    }
+    let hidden: Vec<String> = prefs.hidden_commands.iter()
+        .map(|key| native_menu_key(&plain_title(rf_win::ctxmenu::readable_label(key))))
+        .collect();
+    let names = variable_names(items, dir);
+    Some(Box::new(move |raw| {
+        let (title, _, _) = rf_win::ctxmenu::parse_label(raw);
+        if title.is_empty() {
+            return false;
+        }
+        // As in is_hidden_command, also try the whole caption: its words might happen to be
+        // the selected file's name (e.g. "Include in library" for a folder called "library").
+        hidden.contains(&native_menu_key(&command_key(&title, &names).0))
+            || hidden.contains(&native_menu_key(&plain_title(&title)))
+    }))
+}
+
+/// Shell and packaged implementations sometimes use different dash glyphs and spacing (including
+/// the non-breaking spaces used by Windows). Match the same words, not substrings or a stale
+/// punctuation variant of the saved key.
+fn native_menu_key(key: &str) -> String {
+    key.chars()
+        .map(|c| match c {
+            '\u{2010}'..='\u{2014}' => '-',
+            _ => c,
+        })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+#[cfg(test)]
+mod native_hidden_filter_tests {
+    use super::{command_key, native_hidden_filter, variable_names};
+    use crate::settings::MenuPrefs;
+    use std::path::{Path, PathBuf};
+
+    #[test]
+    fn classic_native_labels_use_existing_hidden_command_keys() {
+        let dir = Path::new("C:/test-folder");
+        let items = [PathBuf::from("C:/test-folder/new.zip")];
+        let saved_names = variable_names(&[PathBuf::from("C:/test-folder/old.zip")], dir);
+        let mut prefs = MenuPrefs::default();
+        assert!(native_hidden_filter(&prefs, &items, dir).is_none());
+        prefs.hidden_commands = vec![
+            command_key("MediaInfo", &[]).0,
+            command_key("TreeSize Free...", &[]).0,
+            command_key("Compress to old.zip", &saved_names).0,
+            "move to onedrive - personal".into(),
+            "scan\u{202f}with defender".into(),
+        ];
+        let hide = native_hidden_filter(&prefs, &items, dir).unwrap();
+        assert!(hide("&MediaInfo\tCtrl+M"));
+        assert!(hide("TREESIZE FREE..."));
+        assert!(hide("Compress to new.zip"));
+        assert!(hide("Move to OneDrive \u{2013} Personal"));
+        assert!(hide("Scan with Defender..."));
+        assert!(!hide("Move to OneDrive \u{2013} Business"));
+        assert!(!hide("MediaInfo details"));
+        assert!(!hide("PowerShell 7"));
+        assert!(!hide("7-Zip"));
+        assert!(!hide(""));
+    }
+
+    #[test]
+    fn classic_native_labels_keep_whole_caption_fallback_and_legacy_names() {
+        let dir = Path::new("C:/test-folder");
+        let items = [PathBuf::from("C:/test-folder/library")];
+        let mut prefs = MenuPrefs::default();
+        prefs.hidden_commands = vec!["include in library".into(), "�� emeditor ��".into(), "restore previous versions".into()];
+        let hide = native_hidden_filter(&prefs, &items, dir).unwrap();
+        assert!(hide("Include in &library"));
+        assert!(hide("EmEditor"));
+        assert!(hide("�� EmEditor ��"));
+        assert!(hide("Restore previous versions"));
+        assert!(!hide("Open library"));
+        assert!(!hide("EmEditor settings"));
+    }
+}
+
 /// The programs' commands seen in menus since rustyfiles started (Settings › Menu lists them to be hidden): (plain name, name as
 /// shown, its menu), in plain name order.
 pub(crate) fn seen_commands() -> Vec<(String, String, CommandOrigin)> {
