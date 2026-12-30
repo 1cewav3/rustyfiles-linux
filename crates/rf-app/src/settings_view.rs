@@ -9795,7 +9795,11 @@ fn advanced(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
     let dfm_on = crate::DEFAULT_FM.load(std::sync::atomic::Ordering::Relaxed);
     let dialogs_on = crate::FILE_DIALOGS.load(std::sync::atomic::Ordering::Relaxed);
     // (only looks: the copy is made when the switch is turned on)
+    #[cfg(not(target_os = "linux"))]
     let has_dll = std::env::current_exe().is_ok_and(|e| e.with_file_name(rf_win::dialog_reg::DLL_NAME).exists());
+    // (no DLL and no switch there: the user's portals.conf decides, and what follows does something once it names rustyfiles)
+    #[cfg(target_os = "linux")]
+    let (portal, has_dll) = (crate::portal::setup(), dialogs_on);
     // while rustyfiles is the default file manager: archives can be given to it too (only the
     // user can pick the default app, in Windows' own page). Otherwise the row is dimmed and says what it needs: it used to vanish,
     // and the Archives page did not say why it was not there (design 1.4.6).
@@ -10215,6 +10219,18 @@ fn advanced(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
     part_at(out.len(), Sub::WindowsDialogs);
     // other apps' Open / Save / folder dialogs show rustyfiles (needs rustyfiles_dialog.dll)
     // (issue 4165: Smart App Control blocks the unsigned dialog DLL inside browsers, so the card says so while it is on)
+    #[cfg(target_os = "linux")]
+    let dialogs_desc = {
+        use rf_win::file_chooser::{PREFERRED_LINE, Setup, conf_to_edit};
+        match portal {
+            Setup::Chosen => t!("Programların dosya açma, kaydetme ve klasör seçme pencereleri rustyfiles ile açılır. Bunu masaüstü portalı (xdg-desktop-portal) sağlar: portalı kullanmayan programlar kendi pencerelerini açar.").to_string(),
+            Setup::NotChosen => t!("Programların Aç / Kaydet pencereleri rustyfiles ile açılsın diye {file} dosyasında [preferred] başlığının altına şu satırı ekleyin, sonra oturumu kapatıp yeniden açın: {line}")
+                .replace("{file}", &conf_to_edit().display().to_string())
+                .replace("{line}", PREFERRED_LINE),
+            Setup::NotInstalled => t!("Masaüstü portalı (xdg-desktop-portal) rustyfiles'ı tanımıyor. rustyfiles'ı .deb ya da .rpm paketinden kurun ya da iki dosyasını elle yerleştirin: docs/linux-open-save.md").to_string(),
+        }
+    };
+    #[cfg(not(target_os = "linux"))]
     let dialogs_desc: String = {
         let base = if has_dll {
             t!("Uygulamaların dosya açma, kaydetme ve klasör seçme pencereleri rustyfiles ile açılır. Pencereye kendi seçeneklerini ekleyen uygulamalarda Windows'un penceresi açılır. Açık uygulamalarda, yeniden başlatınca geçerli olur.")
@@ -10238,6 +10254,13 @@ fn advanced(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         });
     };
     let dialogs_title = t!("Aç / Kaydet pencerelerinde rustyfiles");
+    #[cfg(target_os = "linux")]
+    let dialogs_switch = if portal == rf_win::file_chooser::Setup::NotChosen {
+        button("dlg-copy-line", p, t!("Satırı kopyala"), |_, cx| cx.write_to_clipboard(ClipboardItem::new_string(rf_win::file_chooser::PREFERRED_LINE.to_string())))
+    } else {
+        div().into_any_element()
+    };
+    #[cfg(not(target_os = "linux"))]
     let dialogs_switch = switch("dlg", p, dialogs_on, move |window, cx| {
         // (without the DLL the switch does nothing, so it does not open the card either)
         if !dialogs_on && has_dll {
@@ -10253,7 +10276,10 @@ fn advanced(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
     let folders: Vec<(String, String)> = s.dialog_folders.iter().map(|(a, d)| (a.clone(), d.clone())).collect();
     // Without the DLL no "Turn on" can do anything (`set_dialogs` returns): the rows say why, with no button, instead of a line whose
     // button does nothing (review of M14).
+    #[cfg(not(target_os = "linux"))]
     let no_dll = t!("rustyfiles_dialog.dll bulunamadı: rustyfiles'ı kurulum betiğiyle kurun.");
+    #[cfg(target_os = "linux")]
+    let no_dll = t!("Diğer programların Aç / Kaydet pencereleri rustyfiles ile açılmaya başlayınca işe yarar.");
     out.push(need_expander(
         "dialogs",
         p,
@@ -10321,6 +10347,11 @@ fn advanced(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
                     switch("dialog-open-tabs", &pp, open_tabs, move |_, cx| settings::update(cx, |s| s.dialog_open_tabs = !open_tabs)),
                 )),
             ];
+            // (on Wayland the compositor places every window, and a program cannot ask for a place)
+            #[cfg(target_os = "linux")]
+            if std::env::var_os("WAYLAND_DISPLAY").is_some_and(|d| !d.is_empty()) {
+                kids.remove(2);
+            }
             // the folders some apps' Open / Save windows always start in (set with the pin button of the dialog)
             for (i, (app, dir)) in folders.into_iter().enumerate() {
                 let key = app.clone();
@@ -10396,6 +10427,7 @@ fn advanced(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
     // that opens: one card per program made the page long (the reporter: "a sub-section ... to keep the menu clean"). A program can
     // be added here too: one whose dialog fails to come up can't be added from the dialog (issue 371: FreeCAD). A list, so not a
     // child of the switch's expander (one level only, design 1.0): a card of its own that waits for the switch (D1980, I2809).
+    #[cfg(windows)]
     {
         let apps = s.dialog_windows_apps.clone();
         let pp = *p;
