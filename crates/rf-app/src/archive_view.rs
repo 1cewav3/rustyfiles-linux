@@ -1569,7 +1569,12 @@ impl Drop for Pending {
 /// made while a phone's files were pulled found an empty clipboard and did nothing, without a word. Issue 5138: the same with a
 /// large archive. Something else copied meanwhile is pasted at once.
 pub(crate) fn copy_pending() -> bool {
-    PENDING.load(std::sync::atomic::Ordering::SeqCst) > 0 && !rf_win::clipboard::can_paste()
+    // (Linux: `can_paste` is also true while nobody knows what the clipboard holds, and a paste must not go ahead on that)
+    #[cfg(target_os = "linux")]
+    let something = rf_win::clipboard::holds_something();
+    #[cfg(not(target_os = "linux"))]
+    let something = rf_win::clipboard::can_paste();
+    PENDING.load(std::sync::atomic::Ordering::SeqCst) > 0 && !something
 }
 
 /// Whether Paste is offered: there is something to paste, or a copy is still fetching it and the paste waits for that.

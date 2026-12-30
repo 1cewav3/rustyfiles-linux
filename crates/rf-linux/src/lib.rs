@@ -7,9 +7,12 @@
 #![cfg(target_os = "linux")]
 
 mod ops;
+mod clipboard_formats;
 pub mod collate;
 pub mod convert_documents;
+mod data_control;
 pub mod dbus;
+mod desktop_clipboard;
 pub mod discovery;
 pub mod editor_entries;
 pub mod terminal_entries;

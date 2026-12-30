@@ -2273,6 +2273,9 @@ pub fn main() {
             let _ = launch_tx.unbounded_send((m, ack));
         });
     }
+    // Copied files reach the other programs, and theirs can be pasted here.
+    #[cfg(target_os = "linux")]
+    rf_win::clipboard::attach_desktop();
     #[cfg(target_os = "linux")]
     if (!multi || std::env::var_os("RUSTYFILES_DBUS_FILEMANAGER1").is_some())
         && !elevated_one_shot

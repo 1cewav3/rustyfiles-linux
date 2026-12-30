@@ -670,34 +670,35 @@ pub mod clipboard {
         Text(String),
     }
 
-    // The files copied or cut are kept in this process, so Copy, Cut and Paste work between rustyfiles' own folders, tabs and
-    // windows. They are not on the desktop's clipboard yet: rf-gpui's Linux clipboard holds text and pictures only (no
-    // text/uri-list), so another program does not see them, nor do they see its files.
-    static FILES: std::sync::Mutex<Option<(Vec<PathBuf>, Transfer)>> = std::sync::Mutex::new(None);
-    static SEQUENCE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
+    // What was copied or cut here, and the way to the desktop's clipboard, are in `desktop_clipboard`.
+    use crate::desktop_clipboard as desktop;
 
-    fn files() -> std::sync::MutexGuard<'static, Option<(Vec<PathBuf>, Transfer)>> {
-        FILES.lock().unwrap_or_else(|p| p.into_inner())
-    }
-
+    /// Shares the clipboard with the other programs from now on. Called once, by a run with a window: a test or a command must not
+    /// touch the user's clipboard.
+    pub fn attach_desktop() { desktop::attach() }
     pub fn clear(_owner: isize) -> anyhow::Result<()> {
-        *files() = None;
-        SEQUENCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        desktop::clear();
         Ok(())
     }
-    pub fn sequence() -> u32 { SEQUENCE.load(std::sync::atomic::Ordering::Relaxed) }
+    pub fn sequence() -> u32 { desktop::sequence() }
     pub fn set_files(_owner: isize, paths: &[PathBuf], kind: Transfer) -> anyhow::Result<()> {
-        *files() = (!paths.is_empty()).then(|| (paths.to_vec(), kind));
-        SEQUENCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        desktop::set_files(paths, kind);
         Ok(())
     }
-    /// Nothing to hand to the desktop's clipboard on exit: the copied files stay in this process.
-    pub fn flush_on_exit() {}
-    pub fn has_files() -> bool { files().is_some() }
-    pub fn can_paste() -> bool { has_files() }
-    pub fn get_files(_owner: isize) -> anyhow::Result<Option<(Vec<PathBuf>, Transfer)>> { Ok(files().clone()) }
-    pub fn get_content(_owner: isize) -> anyhow::Result<Option<Content>> { Ok(None) }
+    /// The copied files stay on the desktop's clipboard after the program ends, where that is possible.
+    pub fn flush_on_exit() { desktop::hand_over() }
+    pub fn has_files() -> bool { desktop::has_files() }
+    /// Whether there is something to paste; also true where the desktop's clipboard has to be asked first, which can take a while.
+    pub fn can_paste() -> bool { desktop::can_paste() }
+    /// Whether something that can be pasted is known to be there, without the doubt [`can_paste`] allows.
+    pub fn holds_something() -> bool { desktop::holds_something() }
+    pub fn get_files(_owner: isize) -> anyhow::Result<Option<(Vec<PathBuf>, Transfer)>> { Ok(desktop::files()) }
+    pub fn get_content(_owner: isize) -> anyhow::Result<Option<Content>> { Ok(desktop::content()) }
     pub fn set_image(_owner: isize, _w: u32, _h: u32, _rgba: &[u8], _png: &[u8]) -> anyhow::Result<()> { Ok(()) }
+    /// Whether a paste needs the window to read the clipboard first ([`lend`]): no other way to it was found.
+    pub fn wants_window() -> bool { desktop::wants_window() }
+    /// What the window read: its type and content, or nothing.
+    pub fn lend(what: Option<(String, Vec<u8>)>) { desktop::lend(what) }
 
     #[cfg(test)]
     mod tests {
@@ -6886,7 +6887,23 @@ pub mod sta {
     pub fn run(f: impl FnOnce(isize) + Send + 'static) { std::thread::spawn(move || f(0)); }
     pub fn run_drag(f: impl FnOnce(isize) + Send + 'static) { std::thread::spawn(move || f(0)); }
     pub fn run_preview(f: impl FnOnce(isize) + Send + 'static) { std::thread::spawn(move || f(0)); }
-    pub fn run_clipboard(f: impl FnOnce(isize) + Send + 'static) { std::thread::spawn(move || f(0)); }
+    /// One thread, in the order asked: reading another program's copy can take a while, and a Ctrl+V right after a Ctrl+C must still
+    /// find what was copied.
+    pub fn run_clipboard(f: impl FnOnce(isize) + Send + 'static) {
+        type Job = Box<dyn FnOnce(isize) + Send>;
+        static JOBS: std::sync::OnceLock<std::sync::Mutex<std::sync::mpsc::Sender<Job>>> = std::sync::OnceLock::new();
+        let jobs = JOBS.get_or_init(|| {
+            let (tx, rx) = std::sync::mpsc::channel::<Job>();
+            std::thread::spawn(move || {
+                for job in rx {
+                    // (a job that fails must not end the clipboard for the rest of the run)
+                    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| job(0)));
+                }
+            });
+            std::sync::Mutex::new(tx)
+        });
+        let _ = jobs.lock().unwrap_or_else(|p| p.into_inner()).send(Box::new(f));
+    }
     pub fn run_menu(f: impl FnOnce(isize) + Send + 'static) { std::thread::spawn(move || f(0)); }
     pub fn call<R: Send + 'static>(limit: std::time::Duration, f: impl FnOnce() -> R + Send + 'static) -> Option<R> {
         let (tx, rx) = std::sync::mpsc::channel();
