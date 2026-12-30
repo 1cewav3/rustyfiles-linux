@@ -1286,8 +1286,8 @@
       "uninstall": "--uninstall",
       "icon": "https://github.com/MakotoPD/RustyFences/releases/download/v0.1.0/rustyfences.png",
       "screenshots": [
-        "https://raw.githubusercontent.com/MakotoPD/RustyFences/v0.1.0/assets/showcase/liquid-glass-dark.png",
-        "https://raw.githubusercontent.com/MakotoPD/RustyFences/v0.1.0/assets/showcase/liquid-glass-light.png"
+        "https://raw.githubusercontent.com/MakotoPD/RustyFences/8fd1df4bd74b645166a5d439eaf665cef587fb26/assets/showcase/liquid-glass-dark.png",
+        "https://raw.githubusercontent.com/MakotoPD/RustyFences/8fd1df4bd74b645166a5d439eaf665cef587fb26/assets/showcase/liquid-glass-light.png"
       ],
       "summary": "Organize your Windows desktop with tabbed fences and live folder views.",
       "description": "Group file references, browse folders and search loaded items. RustyFences can hide grouped files on your personal desktop using the Windows Hidden attribute. Folder portals can change files when file operations are enabled. Settings and layouts stay on your computer. RustyFiles handles catalog updates. RustyFences sends no telemetry. Opening a network folder or running a user-selected script can access the network.",
