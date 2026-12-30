@@ -30,6 +30,10 @@ pub mod kio;
 pub mod embedded_thumb;
 #[path = "../../rf-win/src/sftp.rs"]
 pub mod sftp;
+// FTP is this crate's own (WinINet speaks it on Windows); what sends a server's items to FTP or SFTP is the Windows build's.
+pub mod ftp;
+#[path = "../../rf-win/src/remote.rs"]
+pub mod remote;
 #[path = "../../rf-win/src/tr.rs"]
 pub mod tr;
 pub mod mpegts;
