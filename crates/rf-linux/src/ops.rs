@@ -1,7 +1,7 @@
 //! Copy, move and permanent delete on Linux, behind `fileops`, `fastcopy` and `fastdelete` (issue 2: they were stubs that
 //! failed with "not implemented"). Plain `std::fs` plus `renameat2`: there is no shell engine to hand the work to, so this is
 //! the whole engine. It keeps the contract the app relies on with the Windows engine: undo pairs in `tracker.results`,
-//! progress through `on_progress` and `bytes`, `Ok(false)` when the user cancelled, pause and the speed limit honoured,
+//! progress through `on_progress` and `bytes`, the copies checked as `verify_mode` asks, `Ok(false)` when the user cancelled, pause and the speed limit honoured,
 //! and the conflicts asked in one list through `tracker.ask`: folders merge, and every file inside that meets one of its name is in it.
 
 use std::collections::HashSet;
@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use crate::fastcopy::{Conflict, Resolve};
+use crate::fastcopy::{Conflict, NOT_VERIFIED, Resolve, VERIFYING, Verify};
 use crate::fileops::{Tracker, Transfer};
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -276,9 +276,17 @@ impl SourceVersion {
     }
 }
 
+/// One file or folder that was copied.
+struct Copied {
+    src: PathBuf,
+    dst: PathBuf,
+    /// The source as it was when its copy began.
+    version: SourceVersion,
+}
+
 /// Copies `src` (file or folder) to `dst`: a name that is free, or a file the user agreed to replace. (Folders are merged by the
 /// [`Plan`], so nothing here has to give way to an item of another kind.) `false`: cancelled.
-fn copy_tree(src: &Path, dst: &Path, run: &mut Run, mut copied: Option<&mut Vec<(PathBuf, SourceVersion)>>) -> bool {
+fn copy_tree(src: &Path, dst: &Path, run: &mut Run, mut copied: Option<&mut Vec<Copied>>) -> bool {
     if run.cancelled() {
         return false;
     }
@@ -341,7 +349,7 @@ fn copy_tree(src: &Path, dst: &Path, run: &mut Run, mut copied: Option<&mut Vec<
         }
     }
     if let Some(copied) = copied {
-        copied.push((src.to_owned(), SourceVersion::of(&md)));
+        copied.push(Copied { src: src.to_owned(), dst: dst.to_owned(), version: SourceVersion::of(&md) });
     }
     true
 }
@@ -362,12 +370,13 @@ fn rename(from: &Path, to: &Path) -> std::io::Result<()> {
     std::fs::rename(from, to)
 }
 
+const EXFAT_SUPER_MAGIC: u32 = 0x2011bab0;
+
 // The temporary file was synced before the rename. On exFAT the new directory entry
 // can still be lost on unplug (issue 5632). Flush the volume holding the destination
 // and check that the final name is still reachable before giving up the source.
 fn check_move_destination(dir: &std::fs::File, dst: &Path) -> std::io::Result<()> {
     use std::os::fd::AsRawFd;
-    const EXFAT_SUPER_MAGIC: u32 = 0x2011bab0;
     let mut fs = std::mem::MaybeUninit::<libc::statfs>::uninit();
     // SAFETY: the directory stays open and fstatfs initializes fs on success.
     unsafe {
@@ -385,6 +394,147 @@ fn check_move_destination(dir: &std::fs::File, dst: &Path) -> std::io::Result<()
     }
     std::fs::symlink_metadata(dst)?;
     Ok(())
+}
+
+/// An item that was copied and waits to be checked, or, in a move, for its originals to be removed.
+struct Waiting {
+    src: PathBuf,
+    dst: PathBuf,
+    /// Children before their folder.
+    files: Vec<Copied>,
+    /// Everything of it arrived.
+    whole: bool,
+}
+
+/// The sources whose copy does not match, as the Windows engine finds them: once everything is copied, and in a move before the first
+/// original goes. `None`: cancelled. An original of a move that was changed since its copy began is reported here, so that nothing
+/// beside it is removed either.
+fn check(kind: Transfer, waiting: &mut [Waiting], mode: Verify, run: &mut Run) -> Option<HashSet<PathBuf>> {
+    let mut bad = HashSet::new();
+    let files = |w: &Waiting| w.files.iter().filter_map(|f| f.version.file.map(|(len, ..)| len)).sum::<u64>();
+    let mut progress = Reread { done: 0, total: waiting.iter().map(files).sum::<u64>().max(1), last: None };
+    if mode == Verify::Full {
+        progress.add(0, run);
+    }
+    for item in waiting {
+        for f in &item.files {
+            let Some((len, ..)) = f.version.file else { continue };
+            if run.cancelled() {
+                return None;
+            }
+            if kind == Transfer::Move && std::fs::symlink_metadata(&f.src).is_ok_and(|m| SourceVersion::of(&m) != f.version) {
+                run.fail(&f.src, &std::io::Error::other("the source changed during the move"));
+                item.whole = false;
+                continue;
+            }
+            let before = progress.done;
+            let same = matches(kind, &f.src, &f.dst, mode, &mut progress, run).unwrap_or(false);
+            // (a comparison that Cancel cut short says nothing about the copy)
+            if run.cancelled() {
+                return None;
+            }
+            if !same {
+                log::warn!("copy: {} does not match {}", f.dst.display(), f.src.display());
+                bad.insert(f.src.clone());
+            }
+            progress.done = before + len;
+        }
+    }
+    Some(bad)
+}
+
+/// How far the check is, in bytes. (By files alone the bar would stand still for as long as one big file takes.)
+struct Reread {
+    done: u64,
+    total: u64,
+    last: Option<std::time::Instant>,
+}
+
+impl Reread {
+    fn add(&mut self, n: u64, run: &Run) {
+        self.done += n;
+        if self.last.is_none_or(|t| t.elapsed() >= Duration::from_millis(50)) {
+            self.last = Some(std::time::Instant::now());
+            let part = u128::from(self.done.min(self.total)) * 1000 / u128::from(self.total);
+            (run.tracker.on_progress)(1000, part as u32, Some(VERIFYING.to_string()));
+        }
+    }
+}
+
+/// Whether the copy `b` is what `a` is. Quick: the same size and date; where the dates differ (a drive that gives a copy a date of its
+/// own, or cannot store this one), the bytes decide, or a move there would keep every original. Full: the same bytes.
+fn matches(kind: Transfer, a: &Path, b: &Path, mode: Verify, progress: &mut Reread, run: &Run) -> std::io::Result<bool> {
+    let (ma, mb) = (std::fs::symlink_metadata(a)?, std::fs::symlink_metadata(b)?);
+    if ma.file_type().is_symlink() {
+        return Ok(mb.file_type().is_symlink() && std::fs::read_link(a)? == std::fs::read_link(b)?);
+    }
+    if !ma.is_file() || !mb.is_file() || ma.len() != mb.len() {
+        return Ok(false);
+    }
+    if mode == Verify::Quick && same_date(kind, ma.modified()?, mb.modified()?, || on_exfat(b)) {
+        return Ok(true);
+    }
+    same_bytes(a, b, progress, run)
+}
+
+/// Whether two dates are one, as far as the copy's file system can keep it: exFAT counts in 10 ms, NTFS and SMB in 100 ns. Any other
+/// difference in a move can be somebody's edit (#7400); a copy keeps its original, so there two seconds (FAT) are let pass.
+fn same_date(kind: Transfer, a: std::time::SystemTime, b: std::time::SystemTime, exfat: impl FnOnce() -> bool) -> bool {
+    let apart = a.duration_since(b).unwrap_or_else(|e| e.duration());
+    match kind {
+        Transfer::Copy => apart <= Duration::from_secs(2),
+        Transfer::Move => apart < Duration::from_nanos(100) || (apart <= Duration::from_millis(10) && exfat()),
+    }
+}
+
+fn on_exfat(p: &Path) -> bool {
+    use std::os::fd::AsRawFd;
+    let Ok(f) = std::fs::File::open(p) else { return false };
+    let mut fs = std::mem::MaybeUninit::<libc::statfs>::uninit();
+    // SAFETY: the file stays open and fstatfs initializes fs on success.
+    unsafe { libc::fstatfs(f.as_raw_fd(), fs.as_mut_ptr()) == 0 && fs.assume_init().f_type as u32 == EXFAT_SUPER_MAGIC }
+}
+
+/// Compares the bytes, those of the copy read back from the disk: what was just written is still in memory, and comparing that would
+/// say nothing about the disk. The copy was synced when it was written, so its pages are clean and the kernel drops them when asked.
+/// (`O_DIRECT` would read past them too, but it wants aligned reads and some file systems refuse it; this works on all of them. One
+/// that lives in memory, or that ignores the advice, gives the bytes it has.)
+fn same_bytes(a: &Path, b: &Path, progress: &mut Reread, run: &Run) -> std::io::Result<bool> {
+    use std::os::fd::AsRawFd;
+    let (mut fa, mut fb) = (std::fs::File::open(a)?, std::fs::File::open(b)?);
+    // SAFETY: plain calls on a file that stays open; advice that is not taken changes nothing.
+    unsafe {
+        libc::posix_fadvise(fb.as_raw_fd(), 0, 0, libc::POSIX_FADV_DONTNEED);
+        libc::posix_fadvise(fb.as_raw_fd(), 0, 0, libc::POSIX_FADV_SEQUENTIAL);
+    }
+    let (mut ba, mut bb) = (vec![0u8; 1 << 20], vec![0u8; 1 << 20]);
+    loop {
+        if run.cancelled() {
+            return Ok(false);
+        }
+        let n = fb.read(&mut bb)?;
+        if n == 0 {
+            return Ok(fa.read(&mut ba[..1])? == 0);
+        }
+        match fa.read_exact(&mut ba[..n]) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => return Ok(false),
+            Err(e) => return Err(e),
+        }
+        if ba[..n] != bb[..n] {
+            return Ok(false);
+        }
+        progress.add(n as u64, run);
+    }
+}
+
+/// Notes the items of a move that are only copied, their originals still there: Undo then removes the copies. Taken for moved, they
+/// would be moved back onto their own originals.
+fn only_copied(waiting: &[Waiting], tracker: &Tracker) {
+    for w in waiting.iter().filter(|w| w.whole) {
+        tracker.results.lock().unwrap().push((w.src.clone(), w.dst.clone()));
+        tracker.copies.lock().unwrap().insert(w.dst.clone());
+    }
 }
 
 /// One item to copy or to move: a file, a link, or a whole folder whose name is free.
@@ -577,9 +727,23 @@ pub fn transfer(kind: Transfer, sources: &[PathBuf], dest_dir: &Path, tracker: &
         run.fail(folder, e);
     }
 
-    'items: for item in &mut plan.items {
+    // the check asked for; a move that copies always makes one, since it removes the originals afterwards
+    let mode = match (tracker.verify_mode(), kind) {
+        (Verify::Off, Transfer::Move) => Verify::Quick,
+        (mode, _) => mode,
+    };
+    let mut waiting: Vec<Waiting> = Vec::new();
+    // (what a cancelled move has copied so far is there, and its originals too)
+    let stopped = |waiting: &[Waiting]| {
+        if kind == Transfer::Move {
+            only_copied(waiting, tracker);
+        }
+        Ok(false)
+    };
+
+    for item in &mut plan.items {
         if run.cancelled() {
-            return Ok(false);
+            return stopped(&waiting);
         }
         if let Err(e) = check_arrival(&item.src, &mut item.dst, item.replace) {
             run.fail(&item.dst, &e);
@@ -620,29 +784,58 @@ pub fn transfer(kind: Transfer, sources: &[PathBuf], dest_dir: &Path, tracker: &
             None
         };
         let before = run.errors.len();
-        let mut copied = Vec::new();
-        if !copy_tree(src, dst, &mut run, move_dir.is_some().then_some(&mut copied)) {
-            return Ok(false);
+        let mut files = Vec::new();
+        if !copy_tree(src, dst, &mut run, (mode != Verify::Off).then_some(&mut files)) {
+            return stopped(&waiting);
         }
-        if run.errors.len() != before {
-            continue;
-        }
-        if let Some(dir) = move_dir {
+        let mut whole = run.errors.len() == before;
+        if whole && let Some(dir) = move_dir {
             if let Err(e) = check_move_destination(&dir, dst) {
                 run.fail(dst, &e);
+                whole = false;
+            }
+        }
+        if whole && kind == Transfer::Copy {
+            tracker.results.lock().unwrap().push((src.clone(), dst.clone()));
+        }
+        if mode != Verify::Off {
+            waiting.push(Waiting { src: src.clone(), dst: dst.clone(), files, whole });
+        }
+    }
+    let mut bad = HashSet::new();
+    if !waiting.is_empty() {
+        // the bytes are all copied: left standing, their count would read as a speed of 0 while the check goes on
+        tracker.bytes.set(0, 0);
+        match check(kind, &mut waiting, mode, &mut run) {
+            Some(found) => bad = found,
+            None => return stopped(&waiting),
+        }
+    }
+    if kind == Transfer::Move {
+        'items: for (n, item) in waiting.iter().enumerate() {
+            if !item.whole {
                 continue;
             }
-            for (path, version) in copied {
+            // one file that does not match keeps its whole item
+            if item.files.iter().any(|f| bad.contains(&f.src)) {
+                only_copied(std::slice::from_ref(item), tracker);
+                continue;
+            }
+            for (i, f) in item.files.iter().enumerate() {
                 if run.cancelled() {
-                    return Ok(false);
+                    // (an item some of whose originals are gone is a moved one: Undo brings them back)
+                    if i > 0 {
+                        tracker.results.lock().unwrap().push((item.src.clone(), item.dst.clone()));
+                    }
+                    return stopped(&waiting[n + usize::from(i > 0)..]);
                 }
-                if let Err(e) = version.remove(&path) {
-                    run.fail(&path, &e);
+                if let Err(e) = f.version.remove(&f.src) {
+                    run.fail(&f.src, &e);
                     continue 'items;
                 }
             }
+            tracker.results.lock().unwrap().push((item.src.clone(), item.dst.clone()));
         }
-        tracker.results.lock().unwrap().push((src.clone(), dst.clone()));
     }
     // The merged folders the move emptied go too, innermost first; one that still holds something (skipped, failed, or saved there
     // meanwhile) stays with it.
@@ -654,9 +847,17 @@ pub fn transfer(kind: Transfer, sources: &[PathBuf], dest_dir: &Path, tracker: &
             }
         }
     }
+    let mut said = Vec::new();
     if !run.errors.is_empty() {
-        anyhow::bail!("{} item(s) failed:\n{}", run.errors.len(), run.errors.join("\n"));
+        said.push(format!("{} item(s) failed:\n{}", run.errors.len(), run.errors.join("\n")));
     }
+    if !bad.is_empty() {
+        let mut names: Vec<_> = bad.iter().filter_map(|p| p.file_name()).map(|n| n.to_string_lossy()).collect();
+        names.sort();
+        names.truncate(5);
+        said.push(format!("{}: {} ({})", crate::tr::tr(NOT_VERIFIED), bad.len(), names.join(", ")));
+    }
+    anyhow::ensure!(said.is_empty(), "{}", said.join("\n"));
     Ok(true)
 }
 
@@ -1677,5 +1878,152 @@ mod tests {
         assert!(asked.lock().unwrap().is_empty() && t.results.lock().unwrap().is_empty());
         assert_eq!((text(&d.join("Photos/a")), text(&d.join("out/Photos/a"))), ("one file".into(), "one file".into()));
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// A tracker that checks copies by `mode`, and calls `change` once everything is copied and nothing is checked yet.
+    fn checking(mode: Verify, change: impl Fn() + Send + Sync + 'static) -> Tracker {
+        let changed = std::sync::atomic::AtomicBool::new(false);
+        let mut t = tracker();
+        t.on_progress = Box::new(move |total, done, _| {
+            if done == total && !changed.swap(true, Ordering::Relaxed) {
+                change();
+            }
+        });
+        t.set_verify(mode);
+        t
+    }
+
+    /// Writes `bytes` over a file and gives it the date it had, moved on by `later`.
+    fn overwrite(p: &Path, bytes: &[u8], later: Duration) {
+        let date = std::fs::metadata(p).unwrap().modified().unwrap();
+        std::fs::write(p, bytes).unwrap();
+        std::fs::File::options().write(true).open(p).unwrap().set_modified(date + later).unwrap();
+    }
+
+    #[test]
+    fn good_copies_pass_every_check() {
+        for mode in [Verify::Off, Verify::Quick, Verify::Full] {
+            for kind in [Transfer::Copy, Transfer::Move] {
+                let d = scratch("verify-good");
+                put(&d.join("src/sub/empty"), "");
+                std::fs::write(d.join("src/big"), (0..2_500_001u32).map(|i| (i % 251) as u8).collect::<Vec<_>>()).unwrap();
+                std::os::unix::fs::symlink("nowhere", d.join("src/link")).unwrap();
+                let names = Arc::new(std::sync::Mutex::new(Vec::new()));
+                let seen = names.clone();
+                let mut t = tracker();
+                t.on_progress = Box::new(move |_, _, name| seen.lock().unwrap().extend(name));
+                t.set_verify(mode);
+                assert!(on_another_disk(|| transfer(kind, &[d.join("src")], &d.join("out"), &t)).unwrap(), "{mode:?} {kind:?}");
+                assert_eq!(all_in(&d.join("out/src")), ["big", "link", "sub/", "sub/empty"]);
+                assert_eq!(d.join("src").exists(), kind == Transfer::Copy);
+                assert_eq!(*t.results.lock().unwrap(), [(d.join("src"), d.join("out/src"))]);
+                assert!(t.copies.lock().unwrap().is_empty());
+                let shown = names.lock().unwrap().iter().any(|n| n == crate::fastcopy::VERIFYING);
+                assert_eq!(shown, mode == Verify::Full, "reading the copies back is shown as such");
+                let _ = std::fs::remove_dir_all(&d);
+            }
+        }
+    }
+
+    /// "Verify copies" did nothing here. Quick compares size and date, Full the contents.
+    #[test]
+    fn a_damaged_copy_is_reported_by_the_check_that_can_see_it() {
+        let whole: Vec<u8> = (0..1_500_001u32).map(|i| (i % 251) as u8).collect();
+        let mut damaged = whole.clone();
+        damaged[1_200_000] ^= 1;
+        let cut = whole[..1_000_000].to_vec();
+        let (same_date, day) = (Duration::ZERO, Duration::from_secs(86_400));
+        for (what, bytes, later, quick, full) in [
+            ("one byte is wrong", &damaged, same_date, true, false),
+            // (a drive that gives copies a date of its own: the bytes decide)
+            ("one byte is wrong, and the date", &damaged, day, false, false),
+            ("only the date differs", &whole, day, true, true),
+            ("it is cut short", &cut, same_date, false, false),
+        ] {
+            for (mode, passes) in [(Verify::Off, true), (Verify::Quick, quick), (Verify::Full, full)] {
+                let d = scratch("verify-bad");
+                std::fs::write(d.join("a.bin"), &whole).unwrap();
+                put(&d.join("b.txt"), "fine");
+                let (copy, bytes) = (d.join("out/a.bin"), bytes.clone());
+                let made = copy.clone();
+                let t = checking(mode, move || overwrite(&copy, &bytes, later));
+                let r = transfer(Transfer::Copy, &[d.join("a.bin"), d.join("b.txt")], &d.join("out"), &t);
+                match r {
+                    Ok(done) => assert!(done && passes, "{mode:?} let it pass that {what}"),
+                    Err(e) => {
+                        assert!(!passes, "{mode:?} refused a copy of which {what}: {e}");
+                        assert_eq!(e.to_string(), "Doğrulanamayan dosyalar: 1 (a.bin)");
+                    }
+                }
+                // (the copy stays, as on Windows, and Undo knows of it)
+                assert!(made.exists() && d.join("out/b.txt").exists());
+                assert_eq!(t.results.lock().unwrap().len(), 2);
+                let _ = std::fs::remove_dir_all(&d);
+            }
+        }
+    }
+
+    /// A move to another disk checks its copies whatever the setting is: the originals are removed afterwards.
+    #[test]
+    fn a_move_keeps_the_original_of_a_copy_that_does_not_match() {
+        for mode in [Verify::Off, Verify::Quick, Verify::Full] {
+            let d = scratch("verify-move");
+            put(&d.join("folder/a"), "original");
+            put(&d.join("folder/b"), "original");
+            put(&d.join("good"), "original");
+            let copy = d.join("out/folder/a");
+            let t = checking(mode, move || overwrite(&copy, b"damaged!", Duration::from_secs(1)));
+            let said = on_another_disk(|| transfer(Transfer::Move, &[d.join("folder"), d.join("good")], &d.join("out"), &t)).unwrap_err();
+            assert_eq!(said.to_string(), "Doğrulanamayan dosyalar: 1 (a)", "{mode:?}");
+            assert_eq!((text(&d.join("folder/a")), text(&d.join("folder/b"))), ("original".into(), "original".into()), "{mode:?}");
+            assert!(!d.join("good").exists() && d.join("out/good").exists(), "{mode:?}: the one that matches is moved");
+            // Undo removes the copy of the folder that stayed instead of moving it back onto it
+            assert_eq!(t.results.lock().unwrap().len(), 2);
+            assert_eq!(t.copies.lock().unwrap().iter().cloned().collect::<Vec<_>>(), [d.join("out/folder")]);
+            let _ = std::fs::remove_dir_all(&d);
+        }
+    }
+
+    #[test]
+    fn cancelling_the_check_of_a_move_keeps_every_original() {
+        let d = scratch("verify-cancel");
+        for name in ["a", "b"] {
+            put(&d.join(name), "original");
+        }
+        let mut t = tracker();
+        let cancel = t.cancel.clone();
+        t.on_progress = Box::new(move |_, _, name| {
+            if name.as_deref() == Some(crate::fastcopy::VERIFYING) {
+                cancel.store(true, Ordering::Relaxed);
+            }
+        });
+        t.set_verify(Verify::Full);
+        assert!(!on_another_disk(|| transfer(Transfer::Move, &[d.join("a"), d.join("b")], &d.join("out"), &t)).unwrap());
+        assert_eq!((text(&d.join("a")), text(&d.join("b"))), ("original".into(), "original".into()));
+        assert_eq!(t.results.lock().unwrap().len(), 2);
+        assert_eq!(t.copies.lock().unwrap().len(), 2, "Undo is told that these are copies only");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// A file system that rounds dates must not make every move read its files again, and an edit must not pass for rounding.
+    #[test]
+    fn only_a_date_the_disk_had_to_round_counts_as_the_same() {
+        let at = |ns| std::time::UNIX_EPOCH + Duration::from_secs(1_700_000_000) + Duration::from_nanos(ns);
+        let same = |kind, ns, exfat: bool| {
+            let (a, b) = (same_date(kind, at(ns), at(0), || exfat), same_date(kind, at(0), at(ns), || exfat));
+            assert_eq!(a, b, "whichever is the later one");
+            a
+        };
+        for (ns, copy, moved, moved_to_exfat) in [
+            (0, true, true, true),
+            (99, true, true, true),
+            (100, true, false, true),
+            (10_000_000, true, false, true),
+            (10_000_001, true, false, false),
+            (2_000_000_000, true, false, false),
+            (2_000_000_001, false, false, false),
+        ] {
+            assert_eq!((same(Transfer::Copy, ns, false), same(Transfer::Move, ns, false), same(Transfer::Move, ns, true)), (copy, moved, moved_to_exfat), "{ns} ns apart");
+        }
     }
 }

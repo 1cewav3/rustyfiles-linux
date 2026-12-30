@@ -1601,7 +1601,8 @@ pub mod fastcopy {
     use crate::fileops::{Tracker, Transfer};
 
     pub static DROP_WSL_ZONE: AtomicBool = AtomicBool::new(false);
-    pub const NOT_VERIFIED: &str = "Unverified files";
+    /// In Turkish as on Windows: `tr` finds the user's language by it.
+    pub const NOT_VERIFIED: &str = "Doğrulanamayan dosyalar";
     pub const VERIFYING: &str = "Verifying…";
 
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
