@@ -1241,7 +1241,6 @@ pub struct Workspace {
     /// another arrow opens that one's menu, as in Explorer (Discord, 2026-12-13).
     crumb_open: Option<(Option<PathBuf>, Entity<crate::fluent_menu::MenuView>)>,
     /// Counts the dialog's size changes: only the last one is kept (`set_picker`).
-    #[cfg(windows)]
     picker_size_gen: u64,
     /// Window width from the last frame (breadcrumb collapsing).
     viewport_w: f32,
@@ -1769,7 +1768,6 @@ pub(crate) fn browser_windows(cx: &App) -> Vec<AnyWindowHandle> {
 
 /// The folder shown in the active tab/pane of the most recently active non-picker rustyfiles window (issue 5544).
 /// Returns `None` when no main window is open or its active tab is not a filesystem folder (e.g. Home, Recycle Bin, cloud).
-#[cfg(windows)]
 pub(crate) fn active_folder(cx: &App) -> Option<PathBuf> {
     let open = cx.windows();
     let live_main = |h: &AnyWindowHandle, ws: &WeakEntity<Workspace>| -> Option<Entity<Workspace>> {
@@ -1805,7 +1803,6 @@ pub(crate) fn folder_in_front(cx: &App) -> Option<Entity<FolderView>> {
 
 /// The folders open in the tabs of rustyfiles' windows (not an Open / Save dialog's), each once, in the order of the windows and their
 /// tabs. Issue 226: the dialog offers them as tabs of its own, one click away.
-#[cfg(windows)]
 pub(crate) fn open_folders(cx: &App) -> Vec<PathBuf> {
     let open = cx.windows();
     let mut out: Vec<PathBuf> = Vec::new();
@@ -1823,7 +1820,7 @@ pub(crate) fn open_folders(cx: &App) -> Vec<PathBuf> {
             for v in std::iter::once(&t.left).chain(t.right.as_ref()) {
                 if let Some(p) = v.read(cx).location().path() {
                     let p = p.to_path_buf();
-                    if !out.iter().any(|o| o.as_os_str().eq_ignore_ascii_case(p.as_os_str())) {
+                    if !out.iter().any(|o| crate::picker::same_folder(o, &p)) {
                         out.push(p);
                     }
                 }
@@ -4026,7 +4023,6 @@ impl Workspace {
             open_libraries: Default::default(),
             picker: None,
             crumb_open: None,
-            #[cfg(windows)]
             picker_size_gen: 0,
             viewport_w: 1300.,
             tall_side_w: 0.,
@@ -4193,7 +4189,6 @@ impl Workspace {
         }
     }
 
-    #[cfg(windows)]
     pub(crate) fn set_picker(&mut self, session: std::rc::Rc<crate::picker::PickSession>, window: &mut Window, cx: &mut Context<Self>) {
         let (patterns, folders_only) = (session.patterns(), session.folders_only());
         for t in &mut self.tabs {
@@ -4345,7 +4340,6 @@ impl Workspace {
     }
 
     /// Open/Save dialog: another file type chosen (1-based).
-    #[cfg(windows)]
     pub(crate) fn set_pick_filter(&mut self, ix: u32, window: &mut Window, cx: &mut Context<Self>) {
         let Some(pk) = self.picker.clone() else { return };
         let before = pk.patterns();
@@ -16499,6 +16493,9 @@ impl Render for Workspace {
         // and in Alt+Tab (discussion 861, issue #4851).
         let folder_title = self.active_tab().read(cx).title(cx);
         let title = window_title_for(self.tabs[self.active].name.as_deref(), &folder_title, cx.global::<crate::settings::Settings>().hide_app_name_in_title);
+        // (another program's window: the title that program gave it)
+        #[cfg(target_os = "linux")]
+        let title = self.picker.as_ref().map_or(title, |s| crate::picker::window_title(&s.req));
         if title != self.last_title {
             window.set_window_title(&title);
             self.last_title = title;

@@ -24,6 +24,7 @@ mod devices;
 pub mod rotate_image;
 pub mod ffmpeg_audio;
 pub mod ffmpeg_video;
+pub mod file_chooser;
 mod home_names;
 mod inotify;
 pub mod indexer;

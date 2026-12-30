@@ -16,7 +16,7 @@ pub use linux_stubs::{dock, shell, video_thumb};
 #[cfg(target_os = "linux")]
 pub(crate) use linux_stubs::{
     admin_helper, convert_video_helper, cursor_blur, desktop_page, dock_page, fast_start, glass,
-    glass_watch, gpui_platform_windows, installer, picker, seer, shell_view, shellless, snip,
+    glass_watch, gpui_platform_windows, installer, seer, shell_view, shellless, snip,
     taskbar_preview, update_splash, video_thumb_helper,
 };
 
@@ -131,8 +131,9 @@ mod open_rules_page;
 mod ops;
 mod multi_rename;
 mod organizer;
-#[cfg(windows)]
 mod picker;
+#[cfg(target_os = "linux")]
+mod portal;
 mod nav_touch;
 mod ui_stall;
 mod network_menu;
@@ -1785,6 +1786,12 @@ pub fn main() {
         .format_timestamp_millis()
         .init();
     start_mark("logging");
+    // `--portal`: the desktop portal's file chooser, started by the session bus when a program first asks for a file: no window of
+    // its own, each request gets a picker (see portal)
+    #[cfg(target_os = "linux")]
+    if std::env::args().nth(1).as_deref() == Some(rf_win::file_chooser::ARG) {
+        logfile::exit(portal::run());
+    }
     // programs started from here get the variables as the user last set them (issue 3818)
     #[cfg(windows)]
     rf_win::userenv::follow();
@@ -2070,6 +2077,9 @@ pub fn main() {
                 Err(e) => log::warn!("file dialogs: {e:#}"),
             }
         }
+        #[cfg(target_os = "linux")]
+        portal::refresh_setup();
+        #[cfg(windows)]
         FILE_DIALOGS.store(rf_win::dialog_reg::is_enabled(rf_win::dialog_reg::CLASSES), std::sync::atomic::Ordering::Relaxed);
         DEFAULT_FM.store(
             rf_win::default_fm::is_enabled(rf_win::default_fm::CLASSES),
@@ -2283,9 +2293,10 @@ pub fn main() {
         && !bar_preview
         && !quick_search
         && !snip_only
-        && pick.is_none()
     {
         // Answer browsers' "Show in folder" calls on the session bus when rustyfiles is the default file manager (#5412).
+        // (a process started for a program's Open / Save window too: it is the one rustyfiles there is, stays in the notification
+        // area afterwards, and the bus found nobody behind the name then)
         let tx = ipc_tx.clone();
         rf_win::filemanager1::start(move |req| match req {
             rf_win::filemanager1::Request::ShowItems(paths) => {
@@ -2385,14 +2396,7 @@ pub fn main() {
         }
         match pick.clone() {
             // started only to answer a dialog: no main window
-            Some(pipe) => {
-                picker::begin(pipe, cx);
-                // On Linux the picker is a stub that only logs the request (issue 5411), so this
-                // process has nothing to show and ends here instead of lingering with no window.
-                // A forwarded `--pick` never reaches this site, so the running instance stays.
-                #[cfg(target_os = "linux")]
-                cx.quit();
-            }
+            Some(pipe) => picker::begin(pipe, cx),
             None if desktop_preview => {
                 let args: Vec<String> = std::env::args().skip(1).collect();
                 shell::desktop::open_preview(shell::desktop::args::parse(&args, std::env::var(shell::desktop::args::ENV_DIR).ok().as_deref()), cx)

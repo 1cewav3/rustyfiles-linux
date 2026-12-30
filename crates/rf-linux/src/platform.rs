@@ -6189,6 +6189,8 @@ pub mod shell {
     use std::path::{Path, PathBuf};
 
     pub fn ensure_com() {}
+    /// Whether the desktop knows a file type for the extension `ext` (without the dot).
+    pub fn is_known_ext(ext: &str) -> bool { !ext.is_empty() && crate::openwith::mime_for_ext(ext).is_some() }
     pub fn mark_ui_thread() {}
     pub fn own_foreground_window() -> isize { 0 }
     pub fn set_open_owner(_hwnd: isize) {}
@@ -7347,7 +7349,7 @@ pub mod window {
     pub fn raise_above_owner(_hwnd: isize) {}
     pub fn owner_chain_topmost(_hwnd: isize) -> bool { false }
     pub fn enable(_hwnd: isize) {}
-    pub fn hand_foreground(_owner: isize) {}
+    pub fn hand_foreground(_owner: isize) -> (isize, bool) { (0, false) }
     pub fn bring_to_front(_hwnd: isize) {}
     pub fn bring_to_front_quietly(_hwnd: isize) {}
     pub fn is_foreground(_hwnd: isize) -> bool { true }

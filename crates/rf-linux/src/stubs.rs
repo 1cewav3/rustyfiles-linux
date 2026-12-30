@@ -437,7 +437,8 @@ pub mod desktop_colour {
 pub mod dialog_reg {
     pub const CLASSES: &str = "";
     pub const DLL_NAME: &str = "rustyfiles_dialog.so";
-    pub fn is_enabled(_classes: &str) -> bool { false }
+    /// Whether the desktop portal gives other programs' Open / Save windows to rustyfiles. Reads the disk.
+    pub fn is_enabled(_classes: &str) -> bool { crate::file_chooser::setup() == crate::file_chooser::Setup::Chosen }
     pub fn any_ours(_classes: &str) -> bool { false }
     pub fn enable(_dll: &str, _classes: &str) -> anyhow::Result<()> { Ok(()) }
     pub fn disable(_classes: &str) -> anyhow::Result<()> { Ok(()) }
@@ -1381,6 +1382,34 @@ pub mod syncroots {
     pub fn without_root_items(pinned: Vec<SyncRoot>, roots: &[SyncRoot]) -> Vec<SyncRoot> {
         pinned.into_iter().filter(|p| !roots.iter().any(|r| r.path == p.path)).collect()
     }
+}
+
+/// (the name box and buttons of the Open / Save window for UI Automation, Windows' screen reader interface)
+pub mod picker_uia {
+    pub enum PickerUiaCmd {
+        SetName(String),
+        Accept,
+        Cancel,
+    }
+    pub struct PickerUiaConfig {
+        pub title: String,
+        pub edit_label: String,
+        pub ok_label: String,
+        pub cancel_label: String,
+        pub initial_name: String,
+    }
+    #[derive(Clone, Copy)]
+    pub enum PickerPart {
+        Name,
+        Accept,
+        Cancel,
+    }
+    pub struct PickerUiaHandle;
+    impl PickerUiaHandle {
+        pub fn set_name(&self, _name: &str) {}
+        pub fn set_bounds(&self, _part: PickerPart, _rect: (i32, i32, i32, i32)) {}
+    }
+    pub fn attach(_hwnd: isize, _cfg: PickerUiaConfig, _on_cmd: impl Fn(PickerUiaCmd) + Send + Sync + 'static) -> Option<PickerUiaHandle> { None }
 }
 
 pub mod sysparams {

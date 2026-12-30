@@ -1,0 +1,5 @@
+[portal]
+DBusName=org.freedesktop.impl.portal.desktop.rustyfiles
+Interfaces=org.freedesktop.impl.portal.FileChooser
+# (no desktop has this name: portals.conf chooses rustyfiles. Portals before 1.17 pass over a file without this key)
+UseIn=rustyfiles

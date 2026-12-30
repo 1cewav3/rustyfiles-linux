@@ -366,6 +366,11 @@ impl<'a> Reader<'a> {
         self.skip("v", MAX_VARIANT_DEPTH)
     }
 
+    /// Steps over a value of the type `sig`: what is in a variant whose signature has been read already.
+    pub(crate) fn skip_value(&mut self, sig: &str) -> Option<()> {
+        self.skip(sig, MAX_VARIANT_DEPTH)
+    }
+
     /// Steps over values of the types in `sig`. `depth`: how many variants may still be inside one another.
     fn skip(&mut self, sig: &str, depth: u8) -> Option<()> {
         let mut rest = sig;

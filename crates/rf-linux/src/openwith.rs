@@ -475,8 +475,8 @@ impl Aliases {
     }
 }
 
-/// `mime` and the types it is a kind of (`subclasses`), nearest first; every text type is also `text/plain`.
-fn with_parents(mime: &str, data: &[PathBuf], aliases: &Aliases) -> Vec<String> {
+/// The types each type is a kind of (`subclasses`), by canonical name.
+fn parents_by_type(data: &[PathBuf], aliases: &Aliases) -> HashMap<String, Vec<String>> {
     let mut parents: HashMap<String, Vec<String>> = HashMap::new();
     for d in data {
         let Ok(text) = std::fs::read_to_string(d.join("mime/subclasses")) else { continue };
@@ -491,6 +491,15 @@ fn with_parents(mime: &str, data: &[PathBuf], aliases: &Aliases) -> Vec<String> 
             }
         }
     }
+    parents
+}
+
+/// `mime` and the types it is a kind of (`subclasses`), nearest first; every text type is also `text/plain`.
+fn with_parents(mime: &str, data: &[PathBuf], aliases: &Aliases) -> Vec<String> {
+    ancestors(mime, &parents_by_type(data, aliases), aliases)
+}
+
+fn ancestors(mime: &str, parents: &HashMap<String, Vec<String>>, aliases: &Aliases) -> Vec<String> {
     let mime = aliases.canonical(mime);
     let mut out = vec![mime.to_string()];
     let mut i = 0;
@@ -506,6 +515,71 @@ fn with_parents(mime: &str, data: &[PathBuf], aliases: &Aliases) -> Vec<String> 
         out.push("text/plain".into());
     }
     out
+}
+
+/// The file name patterns of the desktop's types, for another program's file type filter that names types and not patterns.
+pub(crate) struct TypePatterns {
+    aliases: Aliases,
+    parents: HashMap<String, Vec<String>>,
+    /// Type and pattern, as `globs2` lists them.
+    globs: Vec<(String, String)>,
+}
+
+impl TypePatterns {
+    pub(crate) fn from_env() -> TypePatterns {
+        TypePatterns::read(&Dirs::from_env().data)
+    }
+
+    pub(crate) fn read(data: &[PathBuf]) -> TypePatterns {
+        let aliases = Aliases::read(data);
+        let parents = parents_by_type(data, &aliases);
+        let mut globs: Vec<(String, String)> = Vec::new();
+        for d in data {
+            let Ok(text) = std::fs::read_to_string(d.join("mime/globs2")) else { continue };
+            for line in text.lines().filter(|l| !l.starts_with('#')) {
+                let mut parts = line.splitn(4, ':').skip(1);
+                let (Some(mime), Some(glob)) = (parts.next(), parts.next()) else { continue };
+                // (`__NOGLOBS__` takes a type's patterns from the folders after this one away: it is no pattern)
+                if glob != "__NOGLOBS__" {
+                    globs.push((aliases.canonical(mime).to_string(), glob.to_string()));
+                }
+            }
+        }
+        TypePatterns { aliases, parents, globs }
+    }
+
+    /// The patterns of `mime` ("image/png", or "image/*"), the one a new file is best named with first, then those of the types that
+    /// are a kind of it: a filter for `text/plain` shows source code too, as GTK's does. Empty for a type the desktop does not know.
+    pub(crate) fn of(&self, mime: &str) -> Vec<String> {
+        let mime = mime.trim().to_ascii_lowercase();
+        if matches!(mime.as_str(), "*" | "*/*" | "all/all" | "all/allfiles" | "application/octet-stream") {
+            return vec!["*".into()];
+        }
+        let want = self.aliases.canonical(&mime);
+        let family = want.strip_suffix('*').filter(|f| f.ends_with('/'));
+        let (mut own, mut kinds) = (Vec::new(), Vec::new());
+        // (many patterns belong to one type, and its ancestors are looked for once)
+        let mut known: HashMap<&str, bool> = HashMap::new();
+        for (t, glob) in &self.globs {
+            if t == want {
+                own.push(glob.clone());
+            } else if *known.entry(t.as_str()).or_insert_with(|| match family {
+                Some(f) => t.starts_with(f),
+                None => ancestors(t, &self.parents, &self.aliases).iter().any(|a| a == want),
+            }) {
+                kinds.push(glob.clone());
+            }
+        }
+        // image/jpeg lists .jfif before .jpeg: an ending that is the type's own name comes first, else the shortest one
+        let subtype = want.rsplit('/').next().unwrap_or_default();
+        own.sort_by_key(|g| match g.strip_prefix("*.") {
+            Some(e) if e == subtype && e.len() <= 4 => 0,
+            Some(e) => e.len(),
+            None => usize::MAX,
+        });
+        own.extend(kinds);
+        own
+    }
 }
 
 /// The three lists of `mimeapps.list`, merged with the most important file first.
@@ -798,6 +872,25 @@ fn find_icon(icon: &str, data: &[PathBuf]) -> Option<ShellIcon> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_type_filter_becomes_the_patterns_of_the_type_and_its_kinds() {
+        let root = std::env::temp_dir().join(format!("rf-type-patterns-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("mime")).unwrap();
+        std::fs::write(root.join("mime/globs2"), "#c\n50:image/jpeg:*.jfif\n50:image/jpeg:*.jpeg\n50:image/jpeg:*.jpg\n50:image/png:*.png\n50:text/plain:*.txt\n50:text/x-csrc:*.c\n50:application/yaml:*.yaml\n50:text/x-kaitai:*.ksy\n50:audio/mpeg:*.mpga\n50:audio/mpeg:*.mp3\n50:image/png:__NOGLOBS__\n").unwrap();
+        std::fs::write(root.join("mime/subclasses"), "text/x-kaitai application/yaml\n").unwrap();
+        std::fs::write(root.join("mime/aliases"), "image/x-png image/png\n").unwrap();
+        let t = TypePatterns::read(&[root.clone()]);
+        std::fs::remove_dir_all(&root).unwrap();
+        assert_eq!(t.of("image/jpeg"), ["*.jpeg", "*.jpg", "*.jfif"], "the best name for a new file first");
+        assert_eq!(t.of("audio/mpeg"), ["*.mp3", "*.mpga"]);
+        assert_eq!(t.of("image/x-png"), ["*.png"], "an alias is the same type");
+        assert_eq!(t.of("image/*"), ["*.jfif", "*.jpeg", "*.jpg", "*.png"]);
+        assert_eq!(t.of("text/plain"), ["*.txt", "*.c", "*.ksy"], "every text type is plain text");
+        assert_eq!(t.of("application/yaml"), ["*.yaml", "*.ksy"]);
+        assert_eq!(t.of("*/*"), ["*"]);
+        assert!(t.of("application/x-unheard-of").is_empty());
+    }
 
     fn scratch(name: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("rf-openwith-{name}-{}", std::process::id()));

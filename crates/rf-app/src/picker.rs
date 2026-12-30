@@ -2,6 +2,8 @@
 //! app starts `rustyfiles --pick <pipe>`; we read its request from the pipe, open a normal
 //! rustyfiles window with a strip at the bottom (name, file type, OK / Cancel) and write the
 //! answer back. Opening a file in that window (double click, Enter) picks it.
+//!
+//! On Linux the request comes from the desktop portal instead (see `portal`), and the pipe is a Unix socket.
 
 use std::cell::{Cell, RefCell};
 use std::fs::File;
@@ -82,7 +84,10 @@ impl PickSession {
                 dialog_log(&format!("app picker: the foreground goes back to {top:#x} (owner {:#x}), taken: {taken}", self.req.owner));
             }
             if let Err(e) = write_msg(&mut f, &resp) {
-                log::warn!("picker answer: {e}");
+                // (the portal lets go of a request it takes back, see `taken_back`: nobody waits for this answer, and none is missed)
+                if cfg!(windows) || resp.ok {
+                    log::warn!("picker answer: {e}");
+                }
                 // the app that asked is gone (crashed, ended): it disabled its window for the
                 // dialog and can no longer enable it again; left so, that window ignored every
                 // click (a Chrome window whose print to PDF ended mid-way)
@@ -105,6 +110,7 @@ impl Drop for PickSession {
 /// Whether `pipe` is a dialog's pipe as the dialog DLL names it: `\\.\pipe\rustyfiles-pick-` and then only letters, digits and dashes.
 /// Anything else is not opened (a private security report: `--pick \\host\share\x` opened a file on another PC, sending it this user's
 /// credentials, and any local path could be opened).
+#[cfg(windows)]
 fn is_pick_pipe(pipe: &str) -> bool {
     const PREFIX: &str = r"\\.\pipe\rustyfiles-pick-";
     pipe.len() > PREFIX.len()
@@ -113,17 +119,41 @@ fn is_pick_pipe(pipe: &str) -> bool {
         && pipe[PREFIX.len()..].chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
 }
 
+#[cfg(target_os = "linux")]
+fn is_pick_pipe(pipe: &str) -> bool {
+    rf_win::file_chooser::is_pick_socket(Path::new(pipe))
+}
+
+#[cfg(windows)]
+fn open_pipe(pipe: &str) -> std::io::Result<File> {
+    std::fs::OpenOptions::new().read(true).write(true).open(pipe)
+}
+
+/// (as a `File`, which reads and writes a socket too: the rest is the same on both)
+#[cfg(target_os = "linux")]
+fn open_pipe(pipe: &str) -> std::io::Result<File> {
+    std::os::unix::net::UnixStream::connect(pipe).map(|s| File::from(std::os::fd::OwnedFd::from(s)))
+}
+
+/// Ends a process that has no window to show for the request it was started for. On Linux that is also the first rustyfiles there is
+/// (issue 5411); one that runs already and was only handed the request stays.
+fn end_without_window(pipe: &str, cx: &mut App) {
+    let only_for_this = cfg!(target_os = "linux") && std::env::args().nth(1).as_deref() == Some("--pick") && std::env::args().nth(2).as_deref() == Some(pipe);
+    if only_for_this || crate::background::one_shot() {
+        crate::last_window::settle(cx, true);
+    }
+}
+
 /// `--pick <pipe>` (or the same message from a second launch): read the request, open the window.
 pub fn begin(pipe: String, cx: &mut App) {
     if !is_pick_pipe(&pipe) {
         log::warn!("picker request: not a dialog's pipe, ignored: {pipe:?}");
-        if crate::background::one_shot() {
-            crate::last_window::settle(cx, true);
-        }
+        end_without_window(&pipe, cx);
         return;
     }
+    let asked = pipe.clone();
     let task = cx.background_spawn(async move {
-        let mut f = std::fs::OpenOptions::new().read(true).write(true).open(&pipe)?;
+        let mut f = open_pipe(&pipe)?;
         let req: Request = read_msg(&mut f)?;
         Ok::<_, std::io::Error>((f, req))
     });
@@ -137,18 +167,14 @@ pub fn begin(pipe: String, cx: &mut App) {
                 })
                 .await;
             cx.update(|cx| {
-                if !open_window(f, req, start, cx) && crate::background::one_shot() {
-                    crate::last_window::settle(cx, true);
+                if !open_window(f, req, start, cx) {
+                    end_without_window(&asked, cx);
                 }
             });
         }
         Err(e) => {
             log::warn!("picker request: {e}");
-            let _ = cx.update(|cx| {
-                if crate::background::one_shot() {
-                    crate::last_window::settle(cx, true);
-                }
-            });
+            let _ = cx.update(|cx| end_without_window(&asked, cx));
         }
     })
     .detach();
@@ -222,7 +248,8 @@ fn use_windows_dialog(ws: &mut Workspace, window: &mut Window, cx: &mut Context<
 /// The button for it, beside the pin; only when the dialog named its app.
 fn windows_dialog_button(s: &PickSession, p: &Palette, cx: &mut Context<Workspace>) -> Option<AnyElement> {
     use rf_ui::IconName as L;
-    if app_key(&s.req).is_empty() {
+    // (on Linux the user's portals.conf decides for all programs: there is no other window to hand this one to)
+    if cfg!(target_os = "linux") || app_key(&s.req).is_empty() {
         return None;
     }
     let app = s.req.app.trim().trim_end_matches(".exe").trim_end_matches(".EXE").to_string();
@@ -309,8 +336,18 @@ fn mode_title(mode: Mode) -> &'static str {
     }
 }
 
+pub(crate) fn window_title(req: &Request) -> String {
+    let base = if req.title.trim().is_empty() { mode_title(req.mode).to_string() } else { req.title.clone() };
+    // (the portal names the program by an id, "org.mozilla.firefox", and only one in a sandbox)
+    if req.app.is_empty() || cfg!(target_os = "linux") { base } else { format!("{base} — {}", req.app.trim_end_matches(".exe")) }
+}
+
 fn ok_label(req: &Request) -> SharedString {
     if !req.ok_label.trim().is_empty() {
+        // (the portal's labels have no "&" for a key: one there is an "and")
+        #[cfg(target_os = "linux")]
+        return req.ok_label.clone().into();
+        #[cfg(windows)]
         return req.ok_label.replace('&', "").into();
     }
     match req.mode {
@@ -461,6 +498,7 @@ mod size_tests {
         assert!(!keeps_windows_dialog(&file(&["FIREFOX.EXE"], &["firefox.exe"]), "firefox.exe"));
     }
 
+    #[cfg(windows)]
     #[test]
     fn only_a_dialogs_pipe_is_opened() {
         assert!(super::is_pick_pipe(r"\\.\pipe\rustyfiles-pick-1234-0-0123456789abcdef0123456789abcdef"));
@@ -651,11 +689,9 @@ fn finished_folder(mode: Mode, paths: &[PathBuf]) -> Option<PathBuf> {
 }
 
 fn open_window(pipe: File, req: Request, start: Location, cx: &mut App) -> bool {
+    #[cfg(windows)]
     crate::preview_trace::process_facts("picker: window requested");
-    let title = {
-        let base = if req.title.trim().is_empty() { mode_title(req.mode).to_string() } else { req.title.clone() };
-        if req.app.is_empty() { base } else { format!("{base} — {}", req.app.trim_end_matches(".exe")) }
-    };
+    let title = window_title(&req);
     let owner = req.owner;
     // On the monitor of the window that asked, as Windows' own dialog is (issue 1022: an app on the second monitor got its Open
     // dialog in the middle of the primary one). Without an owner, or with one whose monitor the toolkit does not list: the primary.
@@ -674,6 +710,8 @@ fn open_window(pipe: File, req: Request, start: Location, cx: &mut App) -> bool 
         display_id: display,
         window_min_size: Some(size(px(640.), px(400.))),
         window_background: crate::theme::window_material(WindowBackgroundAppearance::MicaBackdrop),
+        #[cfg(target_os = "linux")]
+        app_id: Some(crate::installer::window_app_id().into()),
         ..rf_ui::title_bar::window_options()
     };
     // the folders open in rustyfiles' own windows come along as tabs (issue 226), after the one the dialog starts in, unless that is
@@ -682,9 +720,11 @@ fn open_window(pipe: File, req: Request, start: Location, cx: &mut App) -> bool 
     let with_tabs = cx.try_global::<crate::settings::Settings>().is_none_or(|s| s.dialog_open_tabs);
     let others: Vec<PathBuf> = if with_tabs { crate::workspace::open_folders(cx) } else { Vec::new() }
         .into_iter()
-        .filter(|p| start_path.as_ref().is_none_or(|s| !s.as_os_str().eq_ignore_ascii_case(p.as_os_str())))
+        .filter(|p| start_path.as_ref().is_none_or(|s| !same_folder(s, p)))
         .take(MORE_TABS)
         .collect();
+    #[cfg(target_os = "linux")]
+    let taken_back = taken_back(&pipe);
     let pipe = RefCell::new(Some(pipe));
     let shown_hwnd = Rc::new(Cell::new(0isize));
     let sh = shown_hwnd.clone();
@@ -836,6 +876,17 @@ fn open_window(pipe: File, req: Request, start: Location, cx: &mut App) -> bool 
             return false;
         }
     };
+    #[cfg(target_os = "linux")]
+    {
+        let (handle, workspace) = (picker.0, picker.1.downgrade());
+        cx.spawn(async move |cx| {
+            if taken_back.await.is_ok() {
+                let _ = handle.update(cx, |_, window, cx| workspace.update(cx, |ws, _| cancel(ws, window)));
+            }
+        })
+        .detach();
+        answer_for_test(&picker.1, handle, cx);
+    }
     // The app that asked can go away while its dialog is up (it crashed, or was ended): its window goes with it, and the dialog
     // stayed on the screen with nobody left to answer (seen on 2026-12-04, with a test program closed under its Open dialog: two
     // such windows were still there minutes later). Windows closes a dialog with its owner; ours belongs to another process, so
@@ -917,6 +968,48 @@ fn open_window(pipe: File, req: Request, start: Location, cx: &mut App) -> bool 
     })
     .detach();
     true
+}
+
+/// Comes when the portal takes the request back: it closed it, or whoever asked is gone. It lets go of the socket then, and sends
+/// nothing over it otherwise, so a thread that reads is enough and nothing has to look again and again.
+#[cfg(target_os = "linux")]
+fn taken_back(pipe: &File) -> futures::channel::oneshot::Receiver<()> {
+    let (tx, rx) = futures::channel::oneshot::channel();
+    if let Ok(mut pipe) = pipe.try_clone() {
+        let _ = std::thread::Builder::new().name("picker-taken-back".into()).spawn(move || {
+            let _ = std::io::Read::read(&mut pipe, &mut [0u8]);
+            let _ = tx.send(());
+        });
+    }
+    rx
+}
+
+/// `RUSTYFILES_PICK_ANSWER=<path>`, in a test copy only: two seconds after the window opened, the path is in the name box and the OK
+/// button is pressed, so that the way from a program's request to its answer can be tried with nobody at the keyboard.
+#[cfg(target_os = "linux")]
+fn answer_for_test(workspace: &Entity<Workspace>, handle: impl Into<AnyWindowHandle>, cx: &mut App) {
+    let Some(path) = std::env::var("RUSTYFILES_PICK_ANSWER").ok().filter(|p| !p.is_empty()) else { return };
+    if std::env::var_os("RUSTYFILES_MULTI_INSTANCE").is_none() || std::env::var_os("RUSTYFILES_CONFIG_DIR").is_none() {
+        return;
+    }
+    let (workspace, handle) = (workspace.downgrade(), handle.into());
+    cx.spawn(async move |cx| {
+        cx.background_executor().timer(std::time::Duration::from_secs(2)).await;
+        let _ = handle.update(cx, |_, window, cx| {
+            workspace.update(cx, |ws, cx| {
+                if let Some(s) = ws.picker() {
+                    s.name.update(cx, |st, cx| st.set_value(path, window, cx));
+                    accept(ws, window, cx);
+                }
+            })
+        });
+    })
+    .detach();
+}
+
+/// Whether two paths name one folder, by their letters: whatever the capitals on Windows, where they make no difference.
+pub(crate) fn same_folder(a: &Path, b: &Path) -> bool {
+    if cfg!(windows) { a.as_os_str().eq_ignore_ascii_case(b.as_os_str()) } else { a == b }
 }
 
 /// Whether the picker's startup retry loop should keep pulling the dialog back to the front.
@@ -1197,11 +1290,23 @@ fn finish(ws: &mut Workspace, paths: Vec<PathBuf>, window: &mut Window, cx: &mut
                 st.dialog_last_folders.insert(key, dir.display().to_string());
             });
         }
-        s.answer(Response { ok: true, paths: paths.iter().map(|p| p.to_string_lossy().into_owned()).collect(), filter_index: s.filter_ix.get(), windows: false });
+        s.answer(Response { ok: true, paths: paths.iter().map(|p| answer_path(p)).collect(), filter_index: s.filter_ix.get(), windows: false });
     }
     Workspace::hide_window(window);
     Workspace::release_preview_host(window);
     window.remove_window();
+}
+
+/// A picked path as the answer has it.
+#[cfg(windows)]
+fn answer_path(p: &Path) -> String {
+    p.to_string_lossy().into_owned()
+}
+
+/// On Linux a `file://` address: the portal wants one, and a name there can be bytes that are no text.
+#[cfg(target_os = "linux")]
+fn answer_path(p: &Path) -> String {
+    rf_win::fileactions::file_uri(p)
 }
 
 pub(crate) fn cancel(ws: &mut Workspace, window: &mut Window) {
@@ -1245,6 +1350,7 @@ pub(crate) fn picked(ws: &mut Workspace, paths: Vec<PathBuf>, window: &mut Windo
 /// OK button / Enter in the name box.
 /// Whether every part of `target` after its drive or share is a name Windows allows: none of `: * ? " < > |`, and not ending in a dot
 /// or a space (File Explorer's and Windows' own dialog's rule).
+#[cfg(windows)]
 fn valid_save_target(target: &Path) -> bool {
     target.components().all(|c| match c {
         std::path::Component::Normal(n) => {
@@ -1253,6 +1359,12 @@ fn valid_save_target(target: &Path) -> bool {
         }
         _ => true,
     })
+}
+
+/// (Linux takes every name that can be typed here)
+#[cfg(target_os = "linux")]
+fn valid_save_target(_target: &Path) -> bool {
+    true
 }
 
 pub(crate) fn accept(ws: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace>) {
@@ -1421,7 +1533,7 @@ pub(crate) fn pick_address_file(ws: &mut Workspace, tab: Entity<FolderView>, pat
         AddressFileAction::Finish(target) => finish(ws, vec![target], window, cx),
         AddressFileAction::ConfirmOverwrite { target, parent, name } => {
             if let Some(parent) = parent {
-                let same_dir = tab.read(cx).current_dir().is_some_and(|d| d.as_os_str().eq_ignore_ascii_case(parent.as_os_str()));
+                let same_dir = tab.read(cx).current_dir().is_some_and(|d| same_folder(&d, &parent));
                 if same_dir {
                     if !name.is_empty() {
                         tab.update(cx, |v, cx| v.select_now(name.clone(), cx));
@@ -1645,6 +1757,7 @@ mod tests {
         assert_eq!(suggested((0..20).map(|_| ("a", false)), "A").len(), SUGGESTED);
     }
 
+    #[cfg(windows)]
     #[test]
     fn a_typed_name_can_name_a_shortcut() {
         use std::path::PathBuf;
@@ -1660,6 +1773,7 @@ mod tests {
 
     /// Issue 1315: a name Windows does not allow ("Paper title: subtitle.pdf") is refused with a word in the dialog, as Windows' own
     /// dialog does, instead of being handed to the app; the drive's colon of a full path is fine.
+    #[cfg(windows)]
     #[test]
     fn a_save_name_with_a_character_windows_refuses_is_not_taken() {
         use std::path::Path;
@@ -1698,6 +1812,7 @@ mod tests {
     }
     use std::path::{Path, PathBuf};
 
+    #[cfg(windows)]
     #[test]
     fn the_button_of_an_open_dialog_selects_unless_the_app_names_it() {
         use rustyfiles_dialog::proto::{Mode, Request};
@@ -1745,6 +1860,7 @@ mod tests {
         assert_eq!(folder_choice(false, &[], "", Some(dir)), None);
     }
 
+    #[cfg(windows)]
     #[test]
     fn names_round_trip() {
         let ps = vec![PathBuf::from(r"C:\a\bir.txt"), PathBuf::from(r"C:\a\iki dosya.txt")];
@@ -1757,6 +1873,7 @@ mod tests {
         assert_eq!(resolve(None, "x.txt"), None);
     }
 
+    #[cfg(windows)]
     #[test]
     fn address_file_action_handles_open_save_and_folder_modes() {
         use super::{AddressFileAction, address_file_action};
@@ -1933,6 +2050,14 @@ mod start_folder_tests {
             assert_eq!(chosen, Location::Path(root.clone()), "archive path {inside:?} falls back to real folder");
         }
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_picked_name_that_is_no_text_is_answered_whole() {
+        use std::os::unix::ffi::OsStrExt as _;
+        let p = Path::new("/d").join(std::ffi::OsStr::from_bytes(b"a \xff.txt"));
+        assert_eq!(super::answer_path(&p), "file:///d/a%20%FF.txt");
     }
 
     #[test]
