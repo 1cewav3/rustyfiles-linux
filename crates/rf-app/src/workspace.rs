@@ -3488,6 +3488,36 @@ pub(crate) fn tab_terminal_dir(loc: &Location) -> Option<PathBuf> {
         .then(|| p.clone())
 }
 
+/// Linux's "Connect to server…": asks for a server's address and opens it as the address bar does (GVfs for smb://, dav://,
+/// nfs:// and afp://; rustyfiles' own for sftp:// and ftp://).
+#[cfg(target_os = "linux")]
+fn connect_to_server(me: WeakEntity<Workspace>, window: &mut Window, cx: &mut App) {
+    crate::prompt::show(
+        t!("Connect to server…"),
+        Some(t!("A server's address: smb://server/share, sftp://name@server, ftp://server, dav://server/folder, nfs://server/folder").to_string()),
+        Some(("smb://".to_string(), String::new())),
+        vec![
+            crate::prompt::Button::new(t!("Bağlan"), crate::prompt::Kind::Primary, move |text, window, cx| {
+                let address = text.unwrap_or_default().trim().to_string();
+                if !server_address(&address) {
+                    return Err(t!("An address starts with smb://, sftp://, ftp://, dav://, davs://, nfs:// or afp:// and names a server").to_string());
+                }
+                let _ = me.update(cx, |ws, cx| ws.enter_address_text(address.clone(), false, window, cx));
+                Ok(())
+            }),
+            crate::prompt::Button::cancel(),
+        ],
+        window,
+        cx,
+    );
+}
+
+/// Whether `text` is the address of a server that can be opened: one of the schemes with something after it.
+#[cfg(target_os = "linux")]
+fn server_address(text: &str) -> bool {
+    rf_win::gvfs::is_uri(text) || (rf_win::ftp::is_remote(Path::new(text)) && text.split_once("://").is_some_and(|(_, rest)| !rest.trim_matches('/').is_empty()))
+}
+
 impl Workspace {
     pub(crate) fn new(
         start: WindowStart,
@@ -9170,6 +9200,7 @@ impl Workspace {
     /// Disconnect network drive, and the FTP connections. Each Windows window is started off the interface's thread.
     fn network_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         use crate::fluent_menu::{Item, Menu, MenuIcon};
+        #[cfg(not(target_os = "linux"))]
         use rf_win::network::{NetCmd, run_net_command};
         let me = cx.entity().downgrade();
         let net = Location::Shell { parsing: rf_win::shellfolder::NETWORK.to_string(), name: t!("Ağ").to_string() };
@@ -9180,6 +9211,7 @@ impl Workspace {
                 let _ = me.update(cx, |ws, cx| f(ws, loc, w, cx));
             }
         };
+        #[cfg(not(target_os = "linux"))]
         let cmd = |label: &'static str, icon: L, c: NetCmd| Item::action(label, MenuIcon::Lucide(icon), move |_, _| run_net_command(c));
         // the FTP connections the user has: network locations and pinned folders that are ftp:// addresses (read already by the
         // places' background reading, nothing is read here)
@@ -9190,6 +9222,20 @@ impl Workspace {
             .map(|(name, url)| Item::action(name, MenuIcon::Lucide(L::Server), go(|ws, l, w, cx| ws.navigate(l, w, cx), Location::Path(url))))
             .collect();
         let ftp = if ftp.is_empty() { vec![Item::action(t!("FTP bağlantısı yok"), MenuIcon::Lucide(L::Server), |_, _| {}).enabled(false)] } else { ftp };
+        // Linux: Windows' own network windows and its drive letters are not there to open: seven rows of this menu did nothing.
+        // What a Linux desktop has in their place is a server's address, which the address bar already connects.
+        #[cfg(target_os = "linux")]
+        let items = {
+            let connect = me.clone();
+            vec![
+                Item::action(t!("Aç"), MenuIcon::Lucide(L::SquareArrowOutUpRight), go(|ws, l, w, cx| ws.navigate(l, w, cx), net.clone())),
+                Item::action(t!("Yeni sekmede aç"), MenuIcon::Lucide(L::SquarePlus), go(|ws, l, w, cx| ws.open_tab_as_set(l, false, w, cx), net)),
+                Item::Separator,
+                Item::action(t!("Connect to server…"), MenuIcon::Lucide(L::Server), move |w, cx| connect_to_server(connect.clone(), w, cx)),
+                Item::sub(t!("FTP bağlantıları"), MenuIcon::Lucide(L::Globe), ftp),
+            ]
+        };
+        #[cfg(not(target_os = "linux"))]
         let items = vec![
             Item::action(t!("Aç"), MenuIcon::Lucide(L::SquareArrowOutUpRight), go(|ws, l, w, cx| ws.navigate(l, w, cx), net.clone())),
             Item::action(t!("Yeni sekmede aç"), MenuIcon::Lucide(L::SquarePlus), go(|ws, l, w, cx| ws.open_tab_as_set(l, false, w, cx), net)),
@@ -17013,9 +17059,16 @@ impl Render for Workspace {
             // (issue 46: "Clicking on map network drive crashes and closes the explorer window").
             .on_action(cx.listener(|_, _: &RestartApp, _, cx| crate::restart(cx)))
             .on_action(cx.listener(|this, _: &SaveSession, window, cx| this.save_named_session(window, cx)))
-            .on_action(cx.listener(|_, _: &MapNetworkDrive, window, _| {
-                let owner = Self::hwnd(window).unwrap_or(0);
-                std::thread::spawn(move || rf_win::network::map_drive_dialog(owner));
+            .on_action(cx.listener(|_, _: &MapNetworkDrive, window, cx| {
+                // (Linux has no drive letters to map: the command asks for a server's address there, as its Network menu does)
+                #[cfg(target_os = "linux")]
+                connect_to_server(cx.entity().downgrade(), window, cx);
+                #[cfg(not(target_os = "linux"))]
+                {
+                    let _ = cx;
+                    let owner = Self::hwnd(window).unwrap_or(0);
+                    std::thread::spawn(move || rf_win::network::map_drive_dialog(owner));
+                }
             }))
             .on_action(cx.listener(|_, _: &DisconnectNetworkDrive, window, _| {
                 let owner = Self::hwnd(window).unwrap_or(0);

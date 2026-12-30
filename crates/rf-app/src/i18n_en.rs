@@ -1574,6 +1574,10 @@ pub const EN: &[(&str, &str)] = &[
     ("Boş alanı göster", "Show the free space"),
     ("Ağ sürücüleri Ağ bölümünde", "Network drives under Network"),
     ("FTP bağlantısı yok", "No FTP connections"),
+    // Linux's Network menu (Connect to server…): English in both places, the Turkish is for the maintainer
+    ("Connect to server…", "Connect to server…"),
+    ("A server's address: smb://server/share, sftp://name@server, ftp://server, dav://server/folder, nfs://server/folder", "A server's address: smb://server/share, sftp://name@server, ftp://server, dav://server/folder, nfs://server/folder"),
+    ("An address starts with smb://, sftp://, ftp://, dav://, davs://, nfs:// or afp:// and names a server", "An address starts with smb://, sftp://, ftp://, dav://, davs://, nfs:// or afp:// and names a server"),
     ("Özellikler (Ağ ve Paylaşım Merkezi)", "Properties (Network and Sharing Center)"),
     ("Ağ bağlantıları (bağdaştırıcılar)", "Network connections (adapters)"),
     ("Windows ağ ayarları", "Windows network settings"),
