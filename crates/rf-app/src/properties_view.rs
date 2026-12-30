@@ -1376,7 +1376,8 @@ impl PropsView {
         if self.web_shortcut.is_some() {
             pages.push((Page::WebShortcut, t!("Kısayol")));
         }
-        if self.compat_exe.is_some() {
+        // (how Windows runs an old program: there is nowhere to write it on Linux, and Apply said it was done)
+        if cfg!(windows) && self.compat_exe.is_some() {
             pages.push((Page::Compat, t!("Uyumluluk")));
         }
         pages.push((Page::Security, t!("Güvenlik")));
@@ -1387,7 +1388,10 @@ impl PropsView {
             pages.push((Page::Signatures, t!("Dijital imzalar")));
         }
         if info.is_dir {
-            pages.push((Page::Sharing, t!("Paylaşım")));
+            // (Windows' network shares: the page always said "not shared" on Linux and sent the reader to Windows' window)
+            if cfg!(windows) {
+                pages.push((Page::Sharing, t!("Paylaşım")));
+            }
             if self.drive.is_none() && !is_root(path) {
                 pages.push((Page::Customize, t!("Özelleştir")));
             }
@@ -1488,8 +1492,9 @@ impl PropsView {
             }
         }
 
-        // (the attributes of an item inside an archive cannot be set: there is no file to set them on)
-        if !self.in_archive() {
+        // (the attributes of an item inside an archive cannot be set: there is no file to set them on. A Linux file has none of these:
+        // a hidden one is named with a dot, and who may write to it is on the Security page. Apply changed nothing there)
+        if cfg!(windows) && !self.in_archive() {
             out.push(self.render_attrs(p, cx));
         }
 
