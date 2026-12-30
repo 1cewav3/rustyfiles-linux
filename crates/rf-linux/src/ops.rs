@@ -2,7 +2,7 @@
 //! failed with "not implemented"). Plain `std::fs` plus `renameat2`: there is no shell engine to hand the work to, so this is
 //! the whole engine. It keeps the contract the app relies on with the Windows engine: undo pairs in `tracker.results`,
 //! progress through `on_progress` and `bytes`, `Ok(false)` when the user cancelled, pause and the speed limit honoured,
-//! and the conflicts asked in one list through `tracker.ask`.
+//! and the conflicts asked in one list through `tracker.ask`: folders merge, and every file inside that meets one of its name is in it.
 
 use std::collections::HashSet;
 use std::io::{Read, Write};
@@ -276,7 +276,8 @@ impl SourceVersion {
     }
 }
 
-/// Copies `src` (file or folder) to `dst`, merging into a folder that is there. `Ok(false)`: cancelled.
+/// Copies `src` (file or folder) to `dst`: a name that is free, or a file the user agreed to replace. (Folders are merged by the
+/// [`Plan`], so nothing here has to give way to an item of another kind.) `false`: cancelled.
 fn copy_tree(src: &Path, dst: &Path, run: &mut Run, mut copied: Option<&mut Vec<(PathBuf, SourceVersion)>>) -> bool {
     if run.cancelled() {
         return false;
@@ -289,23 +290,12 @@ fn copy_tree(src: &Path, dst: &Path, run: &mut Run, mut copied: Option<&mut Vec<
         }
     };
     if md.is_dir() {
-        let merging = dst.is_dir();
-        if !merging {
-            if exists(dst) {
-                if let Err(e) = std::fs::remove_file(dst) {
-                    run.fail(dst, &e);
-                    return true;
-                }
-            }
-            // (as closed as the source from the start, open to its owner so that it can be filled)
-            if let Err(e) = std::fs::DirBuilder::new().mode(md.mode() & 0o777 | 0o700).create(dst) {
-                run.fail(dst, &e);
-                return true;
-            }
+        // (as closed as the source from the start, open to its owner so that it can be filled)
+        if let Err(e) = std::fs::DirBuilder::new().mode(md.mode() & 0o777 | 0o700).create(dst) {
+            run.fail(dst, &e);
+            return true;
         }
         run.step(src);
-        // In a merge only children that were already here may be replaced. Take
-        // their identities before the first sibling arrives (issue 5633).
         let mut entries = Vec::new();
         match std::fs::read_dir(src) {
             Ok(rd) => for e in rd {
@@ -317,19 +307,16 @@ fn copy_tree(src: &Path, dst: &Path, run: &mut Run, mut copied: Option<&mut Vec<
                         continue;
                     }
                 };
-                let target = dst.join(e.file_name());
-                let old = if merging {
-                    std::fs::symlink_metadata(&target).ok().map(|md| (md.dev(), md.ino()))
-                } else { None };
-                entries.push((e.path(), target, old));
+                entries.push((e.path(), dst.join(e.file_name())));
             },
             Err(e) => {
                 run.fail(src, &e);
                 return true;
             }
         }
-        for (child, mut target, old) in entries {
-            if let Err(e) = check_arrival(&child, &mut target, old) {
+        for (child, mut target) in entries {
+            // The folder is new, so whatever has the name already is an earlier sibling (issue 5633).
+            if let Err(e) = check_arrival(&child, &mut target, None) {
                 run.fail(&target, &e);
                 continue;
             }
@@ -337,19 +324,13 @@ fn copy_tree(src: &Path, dst: &Path, run: &mut Run, mut copied: Option<&mut Vec<
                 return false;
             }
         }
-        // The folder's date, as its files keep theirs; last, since every item put in changes it. One that was there already has its own.
-        if !merging && let (Ok(a), Ok(m)) = (md.accessed(), md.modified()) {
+        // The folder's date, as its files keep theirs; last, since every item put in changes it.
+        if let (Ok(a), Ok(m)) = (md.accessed(), md.modified()) {
             let times = std::fs::FileTimes::new().set_accessed(a).set_modified(m);
             let _ = std::fs::File::open(dst).and_then(|f| f.set_times(times));
         }
         let _ = std::fs::set_permissions(dst, std::fs::Permissions::from_mode(md.mode() & 0o7777));
     } else {
-        if dst.is_dir() && !md.file_type().is_symlink() {
-            if let Err(e) = std::fs::remove_dir_all(dst) {
-                run.fail(dst, &e);
-                return true;
-            }
-        }
         match copy_file(src, dst, run) {
             Ok(true) => run.step(src),
             Ok(false) => return false,
@@ -365,16 +346,20 @@ fn copy_tree(src: &Path, dst: &Path, run: &mut Run, mut copied: Option<&mut Vec<
     true
 }
 
-fn remove_any(p: &Path) -> std::io::Result<()> {
-    let md = std::fs::symlink_metadata(p)?;
-    if md.is_dir() { std::fs::remove_dir_all(p) } else { std::fs::remove_file(p) }
-}
-
 /// Whether `a` and `b` are one item: the same name in the same folder, which a link to that folder (or a second mount of it) gives
 /// another path.
 fn same_place(a: &Path, b: &Path) -> bool {
     let folder = |p: &Path| p.parent().and_then(|d| std::fs::metadata(d).ok()).map(|m| (m.dev(), m.ino()));
     a == b || (a.file_name() == b.file_name() && folder(a).is_some_and(|f| folder(b) == Some(f)))
+}
+
+/// A rename, which only works inside one file system.
+fn rename(from: &Path, to: &Path) -> std::io::Result<()> {
+    #[cfg(test)]
+    if OTHER_DISK.get() {
+        return Err(std::io::Error::from_raw_os_error(libc::EXDEV));
+    }
+    std::fs::rename(from, to)
 }
 
 // The temporary file was synced before the rename. On exFAT the new directory entry
@@ -402,6 +387,116 @@ fn check_move_destination(dir: &std::fs::File, dst: &Path) -> std::io::Result<()
     Ok(())
 }
 
+/// One item to copy or to move: a file, a link, or a whole folder whose name is free.
+struct Item {
+    src: PathBuf,
+    dst: PathBuf,
+    /// The file at `dst` that the user agreed to replace (device and inode).
+    replace: Option<(u64, u64)>,
+}
+
+/// A name that is taken at the destination.
+struct Clash {
+    /// Its item's place in [`Plan::items`].
+    item: usize,
+    conflict: Conflict,
+    /// What has the name now (device and inode).
+    there: (u64, u64),
+}
+
+/// What a transfer will do, worked out before anything is written, so that every clash is in the one question.
+///
+/// WHY: only the items picked were looked at. A folder copied onto one of its name was asked about once, as a folder, and then every
+/// file of the same name inside it was written over; where a file met a folder, the whole folder was deleted for good.
+#[derive(Default)]
+struct Plan {
+    items: Vec<Item>,
+    clashes: Vec<Clash>,
+    /// Folders whose contents go into a folder that is there, parents first. A move removes them once they are empty.
+    merged: Vec<(PathBuf, SourceVersion)>,
+    /// Folders that could not be listed to their end: what was not listed does not arrive.
+    unread: Vec<(PathBuf, std::io::Error)>,
+}
+
+impl Plan {
+    /// Plans `src` to arrive as `dst`. A folder onto a folder is merged item by item, as in the Windows engine.
+    fn visit(&mut self, src: PathBuf, dst: PathBuf, tracker: &Tracker) {
+        if tracker.cancel.load(Ordering::Relaxed) {
+            return;
+        }
+        let (Ok(sm), Ok(dm)) = (std::fs::symlink_metadata(&src), std::fs::symlink_metadata(&dst)) else {
+            // the name is free (or the source is gone, which its turn reports)
+            self.items.push(Item { src, dst, replace: None });
+            return;
+        };
+        let id = |m: &std::fs::Metadata| (m.dev(), m.ino());
+        // The same item under both names (a hard link, a second mount of the folder): there is nothing to do, and a move that
+        // removed the "source" would remove the only one. (Some FUSE file systems number nothing: 0 is no inode.)
+        if sm.ino() != 0 && id(&sm) == id(&dm) {
+            return;
+        }
+        if sm.is_dir() && dm.is_dir() {
+            let mut names = Vec::new();
+            match std::fs::read_dir(&src) {
+                Ok(rd) => for e in rd {
+                    match e {
+                        Ok(e) => names.push(e.file_name()),
+                        Err(e) => self.unread.push((src.clone(), e)),
+                    }
+                },
+                Err(e) => self.unread.push((src.clone(), e)),
+            }
+            // (the order they are asked about in: the file system's own is no order at all)
+            names.sort();
+            self.merged.push((src.clone(), SourceVersion::of(&sm)));
+            for name in names {
+                self.visit(src.join(&name), dst.join(&name), tracker);
+            }
+            return;
+        }
+        let size = |m: &std::fs::Metadata| if m.is_dir() { 0 } else { m.len() };
+        let conflict = Conflict {
+            src: src.clone(),
+            dst: dst.clone(),
+            src_dir: sm.is_dir(),
+            dst_dir: dm.is_dir(),
+            src_size: size(&sm),
+            dst_size: size(&dm),
+            src_time: sm.modified().ok(),
+            dst_time: dm.modified().ok(),
+        };
+        self.clashes.push(Clash { item: self.items.len(), conflict, there: id(&dm) });
+        self.items.push(Item { src, dst, replace: None });
+    }
+
+    /// Applies the user's answers, one for each clash.
+    fn resolve(&mut self, answers: Vec<Resolve>) {
+        // Discard skipped items only once all the answers are applied, so the places stay valid (issue 5636).
+        let mut skip = vec![false; self.items.len()];
+        for (clash, answer) in std::mem::take(&mut self.clashes).into_iter().zip(answers) {
+            let (c, item) = (clash.conflict, &mut self.items[clash.item]);
+            match answer {
+                Resolve::Skip => skip[clash.item] = true,
+                Resolve::Replace if !c.mismatched() => item.replace = Some(clash.there),
+                // (numbered from there when it is taken as well)
+                Resolve::As(name) if plain_name(&name) => item.dst = c.dst.with_file_name(name),
+                // a file and a folder cannot replace each other: both are kept, as on Windows
+                Resolve::Replace | Resolve::KeepBoth | Resolve::As(_) => {
+                    let name = c.dst.file_name().unwrap_or_default().to_string_lossy();
+                    item.dst = keep_both_name(c.dst.parent().unwrap_or(Path::new(".")), &name, c.src_dir);
+                }
+            }
+        }
+        let mut skipped = skip.into_iter();
+        self.items.retain(|_| !skipped.next().unwrap());
+    }
+}
+
+/// A name that stays in the folder it is given for.
+fn plain_name(name: &str) -> bool {
+    !name.is_empty() && name != "." && name != ".." && !name.contains('/')
+}
+
 /// Copy or move `sources` into `dest_dir`. Returns like `fileops::transfer_tracked`.
 pub fn transfer(kind: Transfer, sources: &[PathBuf], dest_dir: &Path, tracker: &Tracker) -> anyhow::Result<bool> {
     std::fs::create_dir_all(dest_dir)?;
@@ -420,10 +515,7 @@ pub fn transfer(kind: Transfer, sources: &[PathBuf], dest_dir: &Path, tracker: &
         sources
     };
     // what goes where; a copy into its own folder keeps both without asking (Explorer's "- Copy")
-    let mut replacements = std::collections::HashMap::new();
-    let mut plan: Vec<(PathBuf, PathBuf)> = Vec::new();
-    let mut conflict_indices = Vec::new();
-    let mut conflicts: Vec<Conflict> = Vec::new();
+    let mut plan = Plan::default();
     for src in sources {
         let Some(name) = tracker.arriving_name(src) else { continue };
         let dst = dest_dir.join(&name);
@@ -432,74 +524,29 @@ pub fn transfer(kind: Transfer, sources: &[PathBuf], dest_dir: &Path, tracker: &
             if kind == Transfer::Move {
                 continue;
             }
-            let is_dir = src.is_dir();
-            plan.push((src.clone(), keep_both_name(dest_dir, &name.to_string_lossy(), is_dir)));
+            let dst = keep_both_name(dest_dir, &name.to_string_lossy(), src.is_dir());
+            plan.items.push(Item { src: src.clone(), dst, replace: None });
             continue;
         }
         if is_inside(dest_dir, src) {
             anyhow::bail!("cannot put a folder inside itself: {}", src.display());
         }
-        if exists(&dst) {
-            conflict_indices.push(plan.len());
-            let (sm, dm) = (std::fs::symlink_metadata(src).ok(), std::fs::symlink_metadata(&dst).ok());
-            if let Some(md) = &dm {
-                replacements.insert((src.clone(), dst.clone()), (md.dev(), md.ino()));
-            }
-            conflicts.push(Conflict {
-                src: src.clone(),
-                dst: dst.clone(),
-                src_dir: sm.as_ref().is_some_and(|m| m.is_dir()),
-                dst_dir: dm.as_ref().is_some_and(|m| m.is_dir()),
-                src_size: sm.as_ref().map_or(0, |m| m.len()),
-                dst_size: dm.as_ref().map_or(0, |m| m.len()),
-                src_time: sm.and_then(|m| m.modified().ok()),
-                dst_time: dm.and_then(|m| m.modified().ok()),
-            });
-        }
-        plan.push((src.clone(), dst));
+        plan.visit(src.clone(), dst, tracker);
     }
-    // the conflicts in one question (no question asked: the existing items are replaced, as the shell would after asking)
-    if !conflicts.is_empty() {
+    if tracker.cancel.load(Ordering::Relaxed) {
+        return Ok(false);
+    }
+    // the conflicts in one question (nobody to ask: both are kept, as in the Windows engine)
+    if !plan.clashes.is_empty() {
+        let list: Vec<Conflict> = plan.clashes.iter().map(|c| c.conflict.clone()).collect();
         let answers = match &tracker.ask {
-            Some(ask) => match ask(&conflicts) {
+            Some(ask) => match ask(&list) {
                 Some(a) => a,
                 None => return Ok(false),
             },
-            None => vec![Resolve::Replace; conflicts.len()],
+            None => vec![Resolve::KeepBoth; list.len()],
         };
-        // A conflict points at its original slot (issue 5636). Discard skipped slots only once
-        // all the answers are applied so the remaining indices stay valid.
-        let mut skip = vec![false; plan.len()];
-        for ((c, r), i) in conflicts.iter().zip(answers).zip(conflict_indices) {
-            match r {
-                Resolve::Replace => {
-                    // A folder over a folder merges. Before removing an item of a different
-                    // kind, check that it is still the one the user agreed to replace.
-                    if c.src_dir != c.dst_dir {
-                        let replace = replacements.remove(&plan[i]);
-                        let (src, dst) = &mut plan[i];
-                        check_arrival(src, dst, replace)?;
-                        if *dst == c.dst && exists(dst) {
-                            remove_any(dst)?;
-                        }
-                    }
-                }
-                Resolve::Skip => {
-                    skip[i] = true;
-                }
-                Resolve::KeepBoth => {
-                    replacements.remove(&plan[i]);
-                    let name = c.dst.file_name().unwrap_or_default().to_string_lossy().into_owned();
-                    plan[i].1 = keep_both_name(dest_dir, &name, c.src_dir);
-                }
-                Resolve::As(name) => {
-                    replacements.remove(&plan[i]);
-                    plan[i].1 = dest_dir.join(name);
-                }
-            }
-        }
-        let mut skipped = skip.into_iter();
-        plan.retain(|_| !skipped.next().unwrap());
+        plan.resolve(answers);
     }
 
     // Two sources of one name must not end at one path: the second copy would write over the
@@ -507,70 +554,65 @@ pub fn transfer(kind: Transfer, sources: &[PathBuf], dest_dir: &Path, tracker: &
     // others are kept beside it, as "Keep both" does.
     // Borrow the final paths from the plan (issue 5636). A scan here did nearly 50 million
     // path comparisons before the first of 10,000 distinct files could be copied.
-    let mut taken = HashSet::with_capacity(plan.len());
-    for (src, dst) in plan.iter_mut() {
+    let mut taken = HashSet::with_capacity(plan.items.len());
+    for Item { src, dst, replace } in plan.items.iter_mut() {
         if taken.contains(dst.as_path()) {
             let name = dst.file_name().unwrap_or_default().to_string_lossy().into_owned();
-            *dst = free_name(dest_dir, &name, src.is_dir(), &taken);
+            *dst = free_name(dst.parent().unwrap_or(Path::new(".")), &name, src.is_dir(), &taken);
+            *replace = None;
         }
         taken.insert(dst.as_path());
     }
     drop(taken);
 
     let mut totals = Totals::default();
-    for (src, _) in &plan {
-        measure(src, &mut totals);
+    for item in &plan.items {
+        measure(&item.src, &mut totals);
     }
     let mut run = Run { tracker, done_items: 0, total_items: totals.items, done_bytes: 0, total_bytes: totals.bytes, last_report: None, errors: Vec::new() };
     tracker.bytes.set(0, totals.bytes);
     (tracker.on_progress)(totals.items.max(1), 0, None);
 
-    'items: for item in &mut plan {
+    for (folder, e) in &plan.unread {
+        run.fail(folder, e);
+    }
+
+    'items: for item in &mut plan.items {
         if run.cancelled() {
             return Ok(false);
         }
-        let replace = replacements.remove(item);
-        if let Err(e) = check_arrival(&item.0, &mut item.1, replace) {
-            run.fail(&item.1, &e);
+        if let Err(e) = check_arrival(&item.src, &mut item.dst, item.replace) {
+            run.fail(&item.dst, &e);
             continue;
         }
-        let (src, dst) = &*item;
+        let (src, dst) = (&item.src, &item.dst);
         if kind == Transfer::Move {
-            // the same file system: a rename, at once (into an existing folder of the same name: merged below)
-            if !dst.is_dir() || !src.is_dir() {
-                // A file renamed over a file replaces it in one step on Linux, so a rename that
-                // fails leaves the old file as it was; only a folder where a file goes (or the
-                // other way) has to go first, or the rename cannot work at all.
-                if exists(dst) && dst.is_dir() != src.is_dir() {
-                    if let Err(e) = remove_any(dst) {
-                        run.fail(dst, &e);
-                        continue;
-                    }
+            // The same file system: a rename, at once. A file renamed over a file replaces it in one step on Linux, so a rename that
+            // fails leaves the old file as it was.
+            match rename(src, dst) {
+                Ok(()) => {
+                    let mut t = Totals::default();
+                    measure(dst, &mut t);
+                    run.drop_bytes(t.bytes);
+                    run.done_items = run.done_items.saturating_add(t.items.saturating_sub(1));
+                    run.step(dst);
+                    tracker.results.lock().unwrap().push((src.clone(), dst.clone()));
+                    continue;
                 }
-                match std::fs::rename(src, dst) {
-                    Ok(()) => {
-                        let mut t = Totals::default();
-                        measure(dst, &mut t);
-                        run.drop_bytes(t.bytes);
-                        run.done_items = run.done_items.saturating_add(t.items.saturating_sub(1));
-                        run.step(dst);
-                        tracker.results.lock().unwrap().push((src.clone(), dst.clone()));
-                        continue;
-                    }
-                    Err(e) if e.raw_os_error() == Some(libc::EXDEV) => {}
-                    Err(e) => {
-                        run.fail(src, &e);
-                        continue;
-                    }
+                Err(e) if e.raw_os_error() == Some(libc::EXDEV) => {}
+                Err(e) => {
+                    run.fail(src, &e);
+                    continue;
                 }
             }
         }
         // Open before writing so syncfs can report writeback errors from this copy.
         let move_dir = if kind == Transfer::Move {
-            match std::fs::File::open(dest_dir) {
+            let into = dst.parent().unwrap_or(dest_dir);
+            match std::fs::File::open(into) {
                 Ok(dir) => Some(dir),
                 Err(e) => {
-                    run.fail(dest_dir, &e);
+                    run.fail(into, &e);
                     continue;
                 }
             }
@@ -601,6 +643,16 @@ pub fn transfer(kind: Transfer, sources: &[PathBuf], dest_dir: &Path, tracker: &
             }
         }
         tracker.results.lock().unwrap().push((src.clone(), dst.clone()));
+    }
+    // The merged folders the move emptied go too, innermost first; one that still holds something (skipped, failed, or saved there
+    // meanwhile) stays with it.
+    if kind == Transfer::Move {
+        for (folder, version) in plan.merged.iter().rev() {
+            match version.remove(folder) {
+                Err(e) if !matches!(e.kind(), std::io::ErrorKind::DirectoryNotEmpty | std::io::ErrorKind::NotFound) => run.fail(folder, &e),
+                _ => {}
+            }
+        }
     }
     if !run.errors.is_empty() {
         anyhow::bail!("{} item(s) failed:\n{}", run.errors.len(), run.errors.join("\n"));
@@ -707,6 +759,12 @@ pub fn delete_tracked(paths: &[PathBuf], permanent: bool, tracker: &Tracker) -> 
         anyhow::bail!("no home folder: the trash cannot be found");
     };
     trash_into(&trash, paths, tracker)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Set by a test: moves go to another disk, so they copy and remove instead of renaming.
+    static OTHER_DISK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 #[cfg(test)]
@@ -874,7 +932,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
-    /// A directory merge takes the copy-and-remove path even on one filesystem.
     #[test]
     fn a_move_keeps_the_source_if_the_destination_disappears_after_copying() {
         let d = scratch("lost-destination");
@@ -888,7 +945,7 @@ mod tests {
                 std::fs::remove_dir_all(&dst).unwrap();
             }
         }), Arc::new(Default::default()));
-        assert!(transfer(Transfer::Move, std::slice::from_ref(&src), &d.join("out"), &t).is_err());
+        assert!(on_another_disk(|| transfer(Transfer::Move, std::slice::from_ref(&src), &d.join("out"), &t)).is_err());
         assert_eq!(std::fs::read(src.join("a")).unwrap(), b"original");
         assert!(t.results.lock().unwrap().is_empty());
         assert_eq!(t.failures.lock().unwrap().len(), 1);
@@ -1146,7 +1203,6 @@ mod tests {
         std::fs::remove_dir_all(d).unwrap();
     }
 
-    // Merging into an existing folder takes the same copy-and-remove path as a move to another drive.
     #[test]
     fn a_move_leaves_files_added_after_the_folder_was_read() {
         let d = scratch("move-new-file");
@@ -1162,7 +1218,7 @@ mod tests {
                 std::fs::write(&late, b"new work").unwrap();
             }
         });
-        let result = transfer(Transfer::Move, std::slice::from_ref(&src), &d.join("out"), &t);
+        let result = on_another_disk(|| transfer(Transfer::Move, std::slice::from_ref(&src), &d.join("out"), &t));
         assert_eq!(std::fs::read(dst.join("inner/item")).unwrap(), b"copied");
         assert_eq!(std::fs::read(src.join("inner/new")).unwrap(), b"new work");
         assert!(result.is_err());
@@ -1188,7 +1244,7 @@ mod tests {
                 std::fs::rename(&saved, &item).unwrap();
             }
         });
-        let result = transfer(Transfer::Move, std::slice::from_ref(&src), &d.join("out"), &t);
+        let result = on_another_disk(|| transfer(Transfer::Move, std::slice::from_ref(&src), &d.join("out"), &t));
         assert_eq!(std::fs::read(dst.join("item")).unwrap(), b"old");
         assert_eq!(std::fs::read(src.join("item")).unwrap(), b"new");
         assert!(result.is_err());
@@ -1207,12 +1263,13 @@ mod tests {
         std::fs::hard_link(src.join("inner/a"), src.join("b")).unwrap();
         std::os::unix::fs::symlink("inner/a", src.join("link")).unwrap();
         let t = tracker();
-        assert!(transfer(Transfer::Move, std::slice::from_ref(&src), &d.join("out"), &t).unwrap());
+        assert!(on_another_disk(|| transfer(Transfer::Move, std::slice::from_ref(&src), &d.join("out"), &t)).unwrap());
         assert!(!src.exists());
         assert!(dst.join("inner/empty").is_dir());
         assert_eq!(std::fs::read(dst.join("b")).unwrap(), b"data");
         assert_eq!(std::fs::read_link(dst.join("link")).unwrap(), Path::new("inner/a"));
-        assert_eq!(*t.results.lock().unwrap(), [(src, dst)]);
+        // (what arrived in the folder that was there, not that folder itself: Undo would take it away)
+        assert_eq!(*t.results.lock().unwrap(), ["b", "inner", "link"].map(|n| (src.join(n), dst.join(n))));
         std::fs::remove_dir_all(d).unwrap();
     }
 
@@ -1224,7 +1281,8 @@ mod tests {
         std::fs::write(d.join("src/a"), b"new").unwrap();
         std::fs::write(d.join("out/src/a"), b"old").unwrap();
         std::fs::write(d.join("out/src/b"), b"other").unwrap();
-        assert!(transfer(Transfer::Move, &[d.join("src")], &d.join("out"), &tracker()).unwrap());
+        let (t, _) = answering(|_| Resolve::Replace);
+        assert!(transfer(Transfer::Move, &[d.join("src")], &d.join("out"), &t).unwrap());
         assert_eq!(std::fs::read(d.join("out/src/a")).unwrap(), b"new");
         assert_eq!(std::fs::read(d.join("out/src/b")).unwrap(), b"other");
         std::fs::remove_dir_all(d).unwrap();
@@ -1398,6 +1456,226 @@ mod tests {
             "expected a mid-file progress report with partial bytes: {chunk_reports:?}"
         );
         assert_eq!(chunk_reports.last().map(|(total, done, _, b)| (*total, *done, *b)), Some((1, 1, (size, size))));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// Runs `f` with every move going to "another disk": what is moved is copied first and removed afterwards.
+    fn on_another_disk<T>(f: impl FnOnce() -> T) -> T {
+        OTHER_DISK.set(true);
+        let r = f();
+        OTHER_DISK.set(false);
+        r
+    }
+
+    /// A tracker that notes what it is asked about and answers by the incoming item's name.
+    fn answering(answer: impl Fn(&str) -> Resolve + Send + Sync + 'static) -> (Tracker, Arc<std::sync::Mutex<Vec<Conflict>>>) {
+        let asked = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen = asked.clone();
+        let mut t = tracker();
+        t.ask = Some(Box::new(move |list| {
+            seen.lock().unwrap().extend(list.iter().cloned());
+            Some(list.iter().map(|c| answer(&c.src.file_name().unwrap().to_string_lossy())).collect())
+        }));
+        (t, asked)
+    }
+
+    fn put(p: &Path, text: &str) {
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, text).unwrap();
+    }
+
+    fn text(p: &Path) -> String {
+        std::fs::read_to_string(p).unwrap_or_else(|e| format!("({:?})", e.kind()))
+    }
+
+    /// Every path under `d`, folders with a slash at their end.
+    fn all_in(d: &Path) -> Vec<String> {
+        fn walk(top: &Path, d: &Path, out: &mut Vec<String>) {
+            for e in std::fs::read_dir(d).unwrap().flatten() {
+                let name = e.path().strip_prefix(top).unwrap().to_string_lossy().into_owned();
+                if e.file_type().unwrap().is_dir() {
+                    out.push(name + "/");
+                    walk(top, &e.path(), out);
+                } else {
+                    out.push(name);
+                }
+            }
+        }
+        let mut out = Vec::new();
+        walk(d, d, &mut out);
+        out.sort();
+        out
+    }
+
+    /// Copying a folder onto one of its name asked about the folder only, and then wrote over every file of the same name inside it.
+    #[test]
+    fn merging_folders_asks_about_every_file_inside_and_follows_each_answer() {
+        for (tag, kind, other_disk) in [("copy", Transfer::Copy, false), ("move", Transfer::Move, false), ("move-away", Transfer::Move, true)] {
+            let d = scratch(&format!("merge-{tag}"));
+            let (src, dst) = (d.join("Photos"), d.join("out/Photos"));
+            for name in ["replaced", "skipped", "kept.jpg", "2019/renamed", "2019/new", "new"] {
+                put(&src.join(name), "incoming");
+            }
+            for name in ["replaced", "skipped", "kept.jpg", "2019/renamed", "2019/only there"] {
+                put(&dst.join(name), "there");
+            }
+            let (t, asked) = answering(|name| match name {
+                "replaced" => Resolve::Replace,
+                "skipped" => Resolve::Skip,
+                "renamed" => Resolve::As("typed".into()),
+                _ => Resolve::KeepBoth,
+            });
+            let run = || transfer(kind, std::slice::from_ref(&src), &d.join("out"), &t);
+            assert!(if other_disk { on_another_disk(run) } else { run() }.unwrap(), "{tag}");
+            let mut names: Vec<_> = asked.lock().unwrap().iter().map(|c| c.dst.strip_prefix(&dst).unwrap().to_string_lossy().into_owned()).collect();
+            names.sort();
+            assert_eq!(names, ["2019/renamed", "kept.jpg", "replaced", "skipped"], "{tag}: the clashing files are asked about, not the folders");
+            let there = [
+                ("replaced", "incoming"), ("skipped", "there"), ("kept.jpg", "there"), ("kept (2).jpg", "incoming"), ("new", "incoming"),
+                ("2019/renamed", "there"), ("2019/typed", "incoming"), ("2019/new", "incoming"), ("2019/only there", "there"),
+            ];
+            for (name, want) in there {
+                assert_eq!(text(&dst.join(name)), want, "{tag}: {name}");
+            }
+            assert_eq!(all_in(&dst).len(), there.len() + 1, "{tag}: {:?}", all_in(&dst));
+            // a move leaves the skipped file where it was, and the folders it emptied go
+            if kind == Transfer::Move {
+                assert_eq!(all_in(&src), ["skipped"], "{tag}");
+            } else {
+                assert_eq!(all_in(&src).len(), 7, "{tag}: a copy keeps every original");
+            }
+            // Undo takes back what arrived, never the folder that was there before
+            let made: Vec<_> = t.results.lock().unwrap().iter().map(|(_, to)| to.clone()).collect();
+            assert_eq!(made.len(), 5, "{tag}: {made:?}");
+            assert!(made.iter().all(|p| *p != dst && *p != dst.join("2019")), "{tag}: {made:?}");
+            let _ = std::fs::remove_dir_all(&d);
+        }
+    }
+
+    /// A file that met a folder of its name deleted the whole folder for good. Neither can take the other's place: both stay.
+    #[test]
+    fn a_file_never_replaces_a_folder_nor_a_folder_a_file() {
+        for (tag, kind, other_disk) in [("copy", Transfer::Copy, false), ("move", Transfer::Move, false), ("move-away", Transfer::Move, true)] {
+            let d = scratch(&format!("mismatch-{tag}"));
+            let out = d.join("out");
+            // inside a merged folder, and among the items picked
+            for at in ["Photos/album", "album"] {
+                put(&d.join(at), "a file");
+                put(&out.join(at).join("inside"), "there");
+            }
+            for at in ["Photos/notes", "notes"] {
+                put(&d.join(at).join("inside"), "incoming");
+                put(&out.join(at), "a file there");
+            }
+            let (t, asked) = answering(|_| Resolve::Replace);
+            let run = || transfer(kind, &[d.join("Photos"), d.join("album"), d.join("notes")], &out, &t);
+            assert!(if other_disk { on_another_disk(run) } else { run() }.unwrap(), "{tag}");
+            assert_eq!(asked.lock().unwrap().len(), 4, "{tag}");
+            assert!(asked.lock().unwrap().iter().all(Conflict::mismatched), "{tag}");
+            for at in ["Photos", ""] {
+                let at = out.join(at);
+                assert_eq!(text(&at.join("album/inside")), "there", "{tag}");
+                assert_eq!(text(&at.join("album (2)")), "a file", "{tag}");
+                assert_eq!(text(&at.join("notes")), "a file there", "{tag}");
+                assert_eq!(text(&at.join("notes (2)/inside")), "incoming", "{tag}");
+            }
+            let left = ["Photos", "album", "notes"].iter().filter(|n| exists(&d.join(n))).count();
+            assert_eq!(left, if kind == Transfer::Move { 0 } else { 3 }, "{tag}");
+            let _ = std::fs::remove_dir_all(&d);
+        }
+    }
+
+    #[test]
+    fn a_cancelled_question_about_a_merge_changes_nothing() {
+        for kind in [Transfer::Copy, Transfer::Move] {
+            let d = scratch("merge-cancel");
+            for (at, words) in [("Photos/a", "incoming"), ("Photos/new", "incoming"), ("out/Photos/a", "there")] {
+                put(&d.join(at), words);
+            }
+            let before = all_in(&d);
+            let mut t = tracker();
+            t.ask = Some(Box::new(|_| None));
+            assert!(!transfer(kind, &[d.join("Photos")], &d.join("out"), &t).unwrap());
+            assert_eq!(all_in(&d), before);
+            assert_eq!(text(&d.join("out/Photos/a")), "there");
+            assert!(t.results.lock().unwrap().is_empty());
+            let _ = std::fs::remove_dir_all(&d);
+        }
+    }
+
+    /// A link to a folder is not that folder: nothing is written into the place it leads to, and the link is not taken away.
+    #[test]
+    fn links_inside_a_merge_are_asked_about_as_links() {
+        for (tag, kind, other_disk) in [("copy", Transfer::Copy, false), ("move", Transfer::Move, false), ("move-away", Transfer::Move, true)] {
+            let d = scratch(&format!("merge-links-{tag}"));
+            let (src, dst) = (d.join("Photos"), d.join("out/Photos"));
+            put(&d.join("elsewhere/a"), "elsewhere");
+            put(&src.join("album/a"), "incoming");
+            put(&dst.join("file"), "there");
+            std::os::unix::fs::symlink(d.join("elsewhere"), dst.join("album")).unwrap();
+            std::os::unix::fs::symlink("gone", src.join("file")).unwrap();
+            std::os::unix::fs::symlink("gone too", src.join("link")).unwrap();
+            let (t, asked) = answering(|_| Resolve::Replace);
+            let run = || transfer(kind, std::slice::from_ref(&src), &d.join("out"), &t);
+            assert!(if other_disk { on_another_disk(run) } else { run() }.unwrap(), "{tag}");
+            assert_eq!(asked.lock().unwrap().len(), 2, "{tag}");
+            assert_eq!(text(&d.join("elsewhere/a")), "elsewhere", "{tag}");
+            assert_eq!(std::fs::read_link(dst.join("album")).unwrap(), d.join("elsewhere"), "{tag}");
+            assert_eq!(text(&dst.join("album (2)/a")), "incoming", "{tag}");
+            assert_eq!(std::fs::read_link(dst.join("file")).unwrap(), Path::new("gone"), "{tag}");
+            assert_eq!(std::fs::read_link(dst.join("link")).unwrap(), Path::new("gone too"), "{tag}");
+            assert_eq!(src.exists(), kind == Transfer::Copy, "{tag}");
+            let _ = std::fs::remove_dir_all(&d);
+        }
+    }
+
+    #[test]
+    fn a_merging_move_keeps_an_original_that_could_not_be_copied() {
+        use std::os::unix::ffi::OsStrExt;
+        let d = scratch("merge-failed");
+        let (src, dst) = (d.join("Photos"), d.join("out/Photos"));
+        put(&src.join("a"), "incoming");
+        put(&src.join("sub/b"), "incoming");
+        put(&dst.join("a"), "there");
+        // (a pipe cannot be copied)
+        std::fs::create_dir_all(dst.join("sub")).unwrap();
+        let pipe = std::ffi::CString::new(src.join("sub/pipe").as_os_str().as_bytes()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(pipe.as_ptr(), 0o600) }, 0);
+        let (t, _) = answering(|_| Resolve::Replace);
+        let said = on_another_disk(|| transfer(Transfer::Move, std::slice::from_ref(&src), &d.join("out"), &t)).unwrap_err().to_string();
+        assert!(said.contains("pipe"), "{said}");
+        assert_eq!(all_in(&src), ["sub/", "sub/pipe"], "what arrived is gone from here, the rest stays");
+        assert_eq!((text(&dst.join("a")), text(&dst.join("sub/b"))), ("incoming".into(), "incoming".into()));
+        assert_eq!(t.results.lock().unwrap().len(), 2);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// Two folders of one name merged into a third: "Replace" for both must not write one incoming file over the other.
+    #[test]
+    fn two_folders_merged_into_one_keep_both_their_files() {
+        let d = scratch("merge-two");
+        for (at, words) in [("one/Photos/a", "first"), ("two/Photos/a", "second"), ("out/Photos/a", "there")] {
+            put(&d.join(at), words);
+        }
+        let (t, asked) = answering(|_| Resolve::Replace);
+        assert!(transfer(Transfer::Move, &[d.join("one/Photos"), d.join("two/Photos")], &d.join("out"), &t).unwrap());
+        assert_eq!(asked.lock().unwrap().len(), 2);
+        assert_eq!((text(&d.join("out/Photos/a")), text(&d.join("out/Photos/a (2)"))), ("first".into(), "second".into()));
+        assert!(!d.join("one/Photos").exists() && !d.join("two/Photos").exists());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// The same file under both names (a hard link): as on Windows there is nothing to do, and a move removes nothing.
+    #[test]
+    fn a_merge_leaves_a_file_alone_that_is_the_same_one_already() {
+        let d = scratch("merge-hardlink");
+        put(&d.join("Photos/a"), "one file");
+        std::fs::create_dir_all(d.join("out/Photos")).unwrap();
+        std::fs::hard_link(d.join("Photos/a"), d.join("out/Photos/a")).unwrap();
+        let (t, asked) = answering(|_| Resolve::Replace);
+        assert!(on_another_disk(|| transfer(Transfer::Move, &[d.join("Photos")], &d.join("out"), &t)).unwrap());
+        assert!(asked.lock().unwrap().is_empty() && t.results.lock().unwrap().is_empty());
+        assert_eq!((text(&d.join("Photos/a")), text(&d.join("out/Photos/a"))), ("one file".into(), "one file".into()));
         let _ = std::fs::remove_dir_all(&d);
     }
 }
