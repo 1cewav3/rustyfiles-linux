@@ -1261,6 +1261,35 @@
         "https://raw.githubusercontent.com/zaremohammadtaha-hub/rustytouchpad/v0.4.0/assets/launcher-appearance.png",
         "https://raw.githubusercontent.com/zaremohammadtaha-hub/rustytouchpad/v0.4.0/assets/hud-volume.png"
       ]
+    },
+    {
+      "id": "rustyviewer",
+      "name": "rustyviewer",
+      "version": "0.2.1",
+      "license": "MIT",
+      "source": "https://github.com/imczars-exe/rustyviewer",
+      "by": "community",
+      "author": "imczars-exe",
+      "experimental": true,
+      "files": {
+        "x64": {
+          "url": "https://github.com/imczars-exe/rustyviewer/releases/download/v0.2.1/rustyviewer-0.2.1-x64.zip",
+          "sha256": "f9fd34408caa0156f5f47f6e5fe7bc05c262a7da0e6ff67df7e81345ad769a2a",
+          "size": 284867
+        }
+      },
+      "icon": "https://raw.githubusercontent.com/imczars-exe/rustyviewer/v0.2.1/assets/icono.png",
+      "summary": "A small, fast photo and video viewer",
+      "description": "Opens JPG, PNG, GIF, WebP, BMP, MP4, MKV, MOV, AVI and WebM with the codecs in Windows and follows the live appearance. No network requests, no settings, no registry changes. 10-bit H.264 and MKV with AC3 audio do not open.",
+      "usage": "Open it to browse your Pictures folder, or drop a file on the window. Removing it leaves nothing behind.",
+      "locales": {
+        "es-419": {
+          "summary": "Visor de fotos y videos pequeño y rápido"
+        },
+        "es-ES": {
+          "summary": "Visor de fotos y vídeos pequeño y rápido"
+        }
+      }
     }
   ]
 }
