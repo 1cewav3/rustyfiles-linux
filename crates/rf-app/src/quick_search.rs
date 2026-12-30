@@ -1321,6 +1321,16 @@ pub(crate) fn search_local(query: &str, engine: WebSearch, with_bookmarks: bool)
     search_local_with(query, engine, with_bookmarks, &[])
 }
 
+/// What Start's search shows before the files come: the place a typed path names (`C:\Tools`, `%appdata%`), as HyperSearch has it, or
+/// [`search_local_with`]. WHY: the path was looked up by HyperSearch alone, and Start offered to search the web for `%appdata%`
+/// (Discord, 2026-12-30).
+pub(crate) fn search_start(query: &str, engine: WebSearch, with_bookmarks: bool, pinned: &[rf_win::apps::App]) -> Vec<Item> {
+    if let Some(item) = direct_file_path(query) {
+        return vec![item];
+    }
+    near_paths(query).into_iter().chain(search_local_with(query, engine, with_bookmarks, pinned)).collect()
+}
+
 /// [`search_local`] with the shortcuts pinned to Start among the apps.
 pub(crate) fn search_local_with(query: &str, engine: WebSearch, with_bookmarks: bool, pinned: &[rf_win::apps::App]) -> Vec<Item> {
     let q = fold(query.trim());
@@ -3338,6 +3348,21 @@ mod tests {
         for query in ["c", ":", "1:", "cc:", "C:x", "C::"] {
             assert_eq!(super::typed_drive(query), None, "{query:?}");
         }
+    }
+
+    /// Start had only the web search for a path (Discord, 2026-12-30).
+    #[test]
+    fn start_opens_a_typed_path_too() {
+        let start = |q: &str| super::search_start(q, crate::settings::WebSearch::Google, false, &[]);
+        let root = std::path::PathBuf::from(std::env::var("SystemRoot").unwrap());
+        let found = start("%systemroot%");
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].target, Target::Path { path: root.clone(), dir: true });
+        // still being typed: the folder it is on the way to, and the web search stays
+        let near = start(r"%systemroot%\System3");
+        assert_eq!(near[0].target, Target::Path { path: root.join("System32"), dir: true });
+        assert!(near.iter().any(|i| matches!(i.target, Target::Web { .. })));
+        assert!(start("50% off").iter().all(|i| !matches!(i.target, Target::Path { .. })));
     }
 
     #[test]
