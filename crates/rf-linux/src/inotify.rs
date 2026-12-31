@@ -8,9 +8,9 @@
 //! for the watch's `debounce` (and at least every `debounce` x 5 during a burst that never pauses), then reported once, as the
 //! Windows side does.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -34,6 +34,26 @@ impl Drop for Watch {
 pub struct Burst {
     pub names: Vec<String>,
     pub rescan: bool,
+    /// A little before its first event (Unix milliseconds).
+    began_ms: i64,
+    below: Below,
+}
+
+/// What a burst was in the folders of a [`watch_tree_paths`], by the kernel's numbers for them.
+#[derive(Default)]
+struct Below {
+    /// Files that came or were written, and the folder of each.
+    files: HashSet<(i32, String)>,
+    /// Folders that were made, and the folder of each.
+    made: Vec<(i32, String)>,
+    /// Folders that were moved here or got this name, and the folder of each.
+    moved: Vec<(i32, String)>,
+    /// Folders something happened to before anyone listened.
+    missed: Vec<i32>,
+    /// Folders that went away or got another name.
+    left: Vec<i32>,
+    /// A folder came, went or got another name.
+    folders: bool,
 }
 
 /// Why a folder could not be watched, for the window to say (issue 6346).
@@ -142,14 +162,17 @@ pub struct TreeWatch {
     hub: Arc<Hub>,
     inbox: Arc<Inbox>,
     /// The folders listened to; `None` once the watch has ended.
-    folders: Arc<Mutex<Option<HashSet<i32>>>>,
+    folders: Arc<Mutex<Option<Listened>>>,
 }
+
+/// The folders of a tree by the kernel's numbers for them.
+type Listened = HashMap<i32, PathBuf>;
 
 impl Drop for TreeWatch {
     fn drop(&mut self) {
         lock(&self.inbox.gathered).stop = true;
         self.inbox.wake.notify_one();
-        for wd in lock(&self.folders).take().into_iter().flatten() {
+        for wd in lock(&self.folders).take().into_iter().flat_map(Listened::into_keys) {
             self.hub.remove(wd, &self.inbox);
         }
     }
@@ -162,48 +185,168 @@ pub fn watch_tree(dir: &Path, debounce: Duration, on_change: impl Fn() + Send + 
     let inbox = Arc::new(Inbox::default());
     let root = hub.add(&inbox, || add_watch(&hub, dir))?;
     // (from here on dropping it undoes the watch)
-    let watch = TreeWatch { hub: hub.clone(), inbox: inbox.clone(), folders: Arc::new(Mutex::new(Some(HashSet::from([root])))) };
-    listen_below(&hub, &inbox, &watch.folders, dir);
+    let watch = TreeWatch { hub: hub.clone(), inbox: inbox.clone(), folders: Arc::new(Mutex::new(Some(Listened::from([(root, dir.to_path_buf())])))) };
+    listen_below(&hub, &inbox, &watch.folders, dir, true);
     let (folders, dir) = (watch.folders.clone(), dir.to_path_buf());
     std::thread::Builder::new().name("rf-inotify-tree".into()).spawn(move || {
         deliver(&inbox, debounce, |_| {
             // (new folders first: what is written into them after this look is heard, what was before is seen by `on_change`)
-            listen_below(&hub, &inbox, &folders, &dir);
+            listen_below(&hub, &inbox, &folders, &dir, true);
             on_change();
         })
     })?;
     Ok(watch)
 }
 
-/// Listens to the folders `dir` has below it now, and no longer to the ones that are gone from there.
-fn listen_below(hub: &Arc<Hub>, inbox: &Arc<Inbox>, folders: &Mutex<Option<HashSet<i32>>>, dir: &Path) {
+/// What [`watch_tree_paths`] reports.
+#[derive(Debug, Default)]
+pub struct Arrived {
+    /// Files that came or were written.
+    pub paths: Vec<PathBuf>,
+    /// The system lost count of them, there are too many, or the folder itself is another one now: look at all of it.
+    pub rescan: bool,
+    /// The limit that keeps some folders below from being listened to: the system's setting by name, or the number of [`MAX_FOLDERS`].
+    /// Said once.
+    pub not_all: Option<String>,
+}
+
+/// More files than this in one burst: looking at the tree again is cheaper (as on Windows).
+const MAX_PATHS: usize = 2048;
+/// The folder organizer looks no deeper (`scan`), so neither does its watch.
+const MAX_DEPTH: usize = 24;
+
+/// [`watch_tree`] for the folder organizer: it tells which files came or were written, since a rule that runs by itself must leave
+/// alone what lay there before. Hidden folders and hidden files are left out, as the organizer never touches them, and nothing is
+/// reported for files that went.
+///
+/// WHY only `dir` itself is asked for here and the folders below by the watch's own thread: it is called on the interface thread, and
+/// there can be thousands of them on a slow disk.
+pub fn watch_tree_paths(dir: &Path, debounce: Duration, on_change: impl Fn(Arrived) + Send + 'static) -> anyhow::Result<TreeWatch> {
+    let hub = hub()?;
+    let inbox = Arc::new(Inbox { tree: true, ..Default::default() });
+    let root = hub.add(&inbox, || add_watch(&hub, dir))?;
+    let watch = TreeWatch { hub: hub.clone(), inbox: inbox.clone(), folders: Arc::new(Mutex::new(Some(Listened::from([(root, dir.to_path_buf())])))) };
+    let (folders, dir) = (watch.folders.clone(), dir.to_path_buf());
+    std::thread::Builder::new().name("rf-inotify-tree".into()).spawn(move || {
+        let said = std::cell::Cell::new(false);
+        let news = |why: Option<String>| why.filter(|_| !said.replace(true));
+        if let Some(why) = news(listen_below(&hub, &inbox, &folders, &dir, false)) {
+            on_change(Arrived { not_all: Some(why), ..Default::default() });
+        }
+        let root = std::cell::Cell::new(root);
+        deliver(&inbox, debounce, |b| {
+            let mut out = Arrived { rescan: b.rescan || b.below.files.len() > MAX_PATHS || b.below.left.contains(&root.get()), ..Default::default() };
+            // (first the new folders: what is written into them from now on is heard, what is in them already is looked up below)
+            if b.rescan || b.below.folders {
+                out.not_all = news(listen_below(&hub, &inbox, &folders, &dir, false));
+            }
+            {
+                let kept = lock(&folders);
+                let Some(kept) = kept.as_ref() else { return };
+                if let Some((wd, _)) = kept.iter().find(|(_, at)| **at == dir) {
+                    root.set(*wd);
+                }
+                if !out.rescan {
+                    // (by the numbers: a folder that got another name meanwhile is found under that one, one that left is not)
+                    out.paths = files_in(&b, kept, &dir);
+                    if out.paths.len() > MAX_PATHS {
+                        out.paths.clear();
+                        out.rescan = true;
+                    }
+                }
+            }
+            if out.rescan || !out.paths.is_empty() || out.not_all.is_some() {
+                on_change(out);
+            }
+        })
+    })?;
+    Ok(watch)
+}
+
+/// The files of a burst: the ones heard of, and those in new folders, which came before anyone listened there. A folder that only got
+/// another name or was moved here keeps its files to itself (as on Windows), all but the ones made or written since the burst began:
+/// a folder is often made, named and filled in one go.
+fn files_in(burst: &Burst, folders: &Listened, top: &Path) -> Vec<PathBuf> {
+    let b = &burst.below;
+    let at = |(wd, name): &(i32, String)| Some(folders.get(wd)?.join(name));
+    let mut found: BTreeSet<PathBuf> = b.files.iter().filter_map(at).collect();
+    let mut todo: Vec<(PathBuf, bool)> = b.moved.iter().filter_map(at).map(|p| (p, false)).chain(b.made.iter().filter_map(at).map(|p| (p, true))).collect();
+    let listed = |dir: &Path| std::fs::read_dir(dir).into_iter().flatten().flatten().filter(|e| !is_hidden(&e.file_name()));
+    for dir in b.missed.iter().filter_map(|wd| folders.get(wd)) {
+        found.extend(listed(dir).filter(|e| e.file_type().is_ok_and(|t| t.is_file())).map(|e| e.path()));
+    }
+    let is_new = |e: &std::fs::DirEntry| {
+        e.metadata().is_ok_and(|m| crate::organize::time_ms(m.modified()).max(crate::organize_linux::born_ms(&m)) >= burst.began_ms)
+    };
+    while let Some((dir, all)) = todo.pop() {
+        // (a link that took the name of the new folder may lead anywhere)
+        if found.len() > MAX_PATHS || depth_below(&dir, top) > MAX_DEPTH || !std::fs::symlink_metadata(&dir).is_ok_and(|m| m.is_dir()) {
+            continue;
+        }
+        for e in listed(&dir) {
+            match e.file_type() {
+                Ok(t) if t.is_dir() => todo.push((e.path(), all)),
+                Ok(t) if t.is_file() && (all || is_new(&e)) => {
+                    found.insert(e.path());
+                }
+                _ => {}
+            }
+        }
+    }
+    found.into_iter().collect()
+}
+
+fn is_hidden(name: &std::ffi::OsStr) -> bool {
+    name.as_encoded_bytes().starts_with(b".")
+}
+
+fn depth_below(dir: &Path, top: &Path) -> usize {
+    dir.strip_prefix(top).map_or(0, |p| p.components().count())
+}
+
+/// Listens to the folders `dir` has below it now, and no longer to the ones that are gone from there. `hidden`: also the hidden ones,
+/// and however deep. Returns why some are left out, if the system or [`MAX_FOLDERS`] has it so.
+fn listen_below(hub: &Arc<Hub>, inbox: &Arc<Inbox>, folders: &Mutex<Option<Listened>>, dir: &Path, hidden: bool) -> Option<String> {
     let mut kept = lock(folders);
-    let Some(before) = kept.as_mut() else { return };
-    let mut now = HashSet::new();
-    let mut todo = vec![dir.to_path_buf()];
-    while let Some(folder) = todo.pop() {
+    let before = kept.as_mut()?;
+    let mut now = Listened::new();
+    let mut not_all = None;
+    // (the nearest folders first: they are the ones that matter most when not all can be listened to)
+    let mut todo = std::collections::VecDeque::from([dir.to_path_buf()]);
+    while let Some(folder) = todo.pop_front() {
+        if lock(&inbox.gathered).stop {
+            // the watch was dropped, and whoever dropped it waits for this list: it has to name every folder there is to let go
+            before.extend(now);
+            return None;
+        }
         if now.len() >= MAX_FOLDERS {
             log::warn!("watch {}: more than {MAX_FOLDERS} folders, the rest is not watched", dir.display());
+            not_all = Some(format!("{MAX_FOLDERS}"));
             break;
         }
         match hub.add(inbox, || add_watch(hub, &folder)) {
-            Ok(wd) => now.insert(wd),
+            Ok(wd) => now.insert(wd, folder.clone()),
             Err(e) => {
                 // (a folder that went meanwhile is no matter, the limit of the system is)
-                if why(&e).limit.is_some() {
+                if let Some(limit) = why(&e).limit {
                     log::warn!("watch {}: {e:#}", dir.display());
+                    not_all = Some(limit.to_string());
                     break;
                 }
                 continue;
             }
         };
+        if !hidden && depth_below(&folder, dir) >= MAX_DEPTH {
+            continue;
+        }
         let entries = std::fs::read_dir(&folder).into_iter().flatten().flatten();
-        todo.extend(entries.filter(|e| e.file_type().is_ok_and(|t| t.is_dir())).map(|e| e.path()));
+        todo.extend(entries.filter(|e| e.file_type().is_ok_and(|t| t.is_dir()) && (hidden || !is_hidden(&e.file_name()))).map(|e| e.path()));
     }
-    for gone in before.difference(&now) {
+    for gone in before.keys().filter(|wd| !now.contains_key(wd)) {
         hub.remove(*gone, inbox);
     }
     *before = now;
+    not_all
 }
 
 /// The program's inotify instance, made with the first watch and kept. One that could not be made is tried again by the next watch.
@@ -256,7 +399,14 @@ impl Hub {
                 users.push(inbox.clone());
             }
             if f.early.contains(&wd) {
-                inbox.put(None, true);
+                if inbox.tree {
+                    inbox.put_below(|b| {
+                        b.missed.push(wd);
+                        b.folders = true;
+                    });
+                } else {
+                    inbox.put(None, true);
+                }
             }
         }
         if f.adding == 0 {
@@ -332,7 +482,7 @@ impl Hub {
         // the part file of a copy in progress is not a change to show (its rename at the end is)
         let name = Some(&*name).filter(|n| !rescan && !n.is_empty() && !n.ends_with(".rf-part"));
         for u in f.users.get(&wd).into_iter().flatten() {
-            u.put(name, rescan);
+            if u.tree { u.hear_below(wd, mask, name, rescan) } else { u.put(name, rescan) }
         }
         if ended {
             // the kernel took the folder off itself (deleted, unmounted)
@@ -345,6 +495,8 @@ impl Hub {
 /// What a watch has not reported yet. Bounded, however long its callback takes.
 #[derive(Default)]
 struct Inbox {
+    /// Of a [`watch_tree_paths`]: what happens is kept with the folder it happened in.
+    tree: bool,
     gathered: Mutex<Gathered>,
     wake: Condvar,
 }
@@ -353,6 +505,7 @@ struct Inbox {
 struct Gathered {
     names: Vec<String>,
     rescan: bool,
+    below: Below,
     /// When the first and the last event of this burst came.
     burst: Option<(Instant, Instant)>,
     stop: bool,
@@ -371,6 +524,45 @@ impl Inbox {
                 g.rescan = true;
             }
         }
+        self.came(&mut g);
+    }
+
+    /// An event of a folder of a tree. `ended`: the folder itself went away or got another name. A folder of the tree that goes is no
+    /// reason to look at all of it again: the rules would take files that lay there all along.
+    fn hear_below(&self, wd: i32, mask: u32, name: Option<&str>, ended: bool) {
+        let folder = mask & libc::IN_ISDIR != 0;
+        let comes_or_goes = mask & (libc::IN_CREATE | libc::IN_DELETE | libc::IN_MOVED_FROM | libc::IN_MOVED_TO) != 0;
+        let left = mask & (libc::IN_DELETE | libc::IN_MOVED_FROM) != 0;
+        match name.filter(|n| !n.starts_with('.')) {
+            _ if ended => self.put_below(|b| {
+                b.left.push(wd);
+                b.folders = true;
+            }),
+            Some(name) if folder && comes_or_goes => self.put_below(|b| {
+                b.folders = true;
+                if mask & libc::IN_CREATE != 0 {
+                    b.made.push((wd, name.to_string()));
+                } else if !left {
+                    b.moved.push((wd, name.to_string()));
+                }
+            }),
+            Some(name) if !folder && !left => self.put_below(|b| {
+                // (one more than is ever reported tells that there were too many)
+                if b.files.len() <= MAX_PATHS {
+                    b.files.insert((wd, name.to_string()));
+                }
+            }),
+            _ => {}
+        }
+    }
+
+    fn put_below(&self, note: impl FnOnce(&mut Below)) {
+        let mut g = lock(&self.gathered);
+        note(&mut g.below);
+        self.came(&mut g);
+    }
+
+    fn came(&self, g: &mut Gathered) {
         let now = Instant::now();
         let waiting = g.burst.is_none();
         g.burst = Some((g.burst.map_or(now, |(first, _)| first), now));
@@ -396,7 +588,10 @@ fn deliver(inbox: &Inbox, debounce: Duration, on_change: impl Fn(Burst)) {
             continue;
         }
         g.burst = None;
-        let burst = Burst { names: std::mem::take(&mut g.names), rescan: std::mem::take(&mut g.rescan) };
+        // (a disk may keep times to two seconds only)
+        let began = std::time::SystemTime::now().checked_sub(first.elapsed() + Duration::from_secs(2));
+        let began_ms = crate::organize::time_ms(Ok(began.unwrap_or(std::time::UNIX_EPOCH)));
+        let burst = Burst { began_ms, names: std::mem::take(&mut g.names), rescan: std::mem::take(&mut g.rescan), below: std::mem::take(&mut g.below) };
         drop(g);
         on_change(burst);
         g = lock(&inbox.gathered);
@@ -766,6 +961,174 @@ mod tests {
             std::fs::write(d.join(&name), b"x").unwrap();
             assert!(gather(&last.1, |n, _| n.contains(&name)).0.contains(&name), "round {round}");
         }
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// A watch as the folder organizer has it.
+    fn arrivals(d: &Path, ms: u64) -> (TreeWatch, Receiver<Arrived>) {
+        let (tx, rx) = channel();
+        let w = watch_tree_paths(d, Duration::from_millis(ms), move |a| {
+            let _ = tx.send(a);
+        })
+        .unwrap();
+        // (the folders below are entered by the watch's own thread)
+        let count = |d: &Path| {
+            let mut todo = vec![d.to_path_buf()];
+            let mut n = 0;
+            while let Some(d) = todo.pop() {
+                n += 1;
+                todo.extend(std::fs::read_dir(d).unwrap().flatten().filter(|e| e.file_type().unwrap().is_dir() && !is_hidden(&e.file_name())).map(|e| e.path()));
+            }
+            n
+        };
+        let end = Instant::now() + Duration::from_secs(5);
+        while lock(&w.folders).as_ref().unwrap().len() < count(d) && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        (w, rx)
+    }
+
+    /// Everything reported until it has been quiet for `quiet`: the files (as text, below `d`) and whether a rescan was asked for.
+    fn until_quiet(rx: &Receiver<Arrived>, d: &Path, quiet: u64) -> (Vec<String>, bool, usize) {
+        let (mut paths, mut rescan, mut bursts) = (BTreeSet::new(), false, 0);
+        let mut wait = Duration::from_secs(5);
+        while let Ok(a) = rx.recv_timeout(wait) {
+            paths.extend(a.paths.iter().map(|p| p.strip_prefix(d).unwrap().to_string_lossy().into_owned()));
+            rescan |= a.rescan;
+            bursts += 1;
+            wait = Duration::from_millis(quiet);
+        }
+        (paths.into_iter().collect(), rescan, bursts)
+    }
+
+    #[test]
+    fn a_burst_of_new_files_is_reported_once_with_their_paths() {
+        let d = scratch("arrive");
+        std::fs::create_dir_all(d.join("a/b")).unwrap();
+        std::fs::write(d.join("a/old.txt"), "x").unwrap();
+        let (_w, rx) = arrivals(&d, 400);
+        for i in 0..50 {
+            std::fs::write(d.join(format!("a/b/f{i:02}")), "x").unwrap();
+        }
+        std::fs::write(d.join("top.txt"), "x").unwrap();
+        let (files, rescan, bursts) = until_quiet(&rx, &d, 900);
+        assert_eq!((files.len(), rescan, bursts), (51, false, 1), "{files:?}");
+        assert!(files.contains(&"a/b/f49".to_string()) && files.contains(&"top.txt".to_string()));
+        assert!(!files.iter().any(|f| f.contains("old")), "what lay there before is left alone");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn what_the_organizer_never_touches_wakes_nobody() {
+        let (d, other) = (scratch("arrive-not"), scratch("arrive-other"));
+        for sub in ["a", ".git/objects", "gone"] {
+            std::fs::create_dir_all(d.join(sub)).unwrap();
+        }
+        std::fs::write(d.join("a/x.txt"), "x").unwrap();
+        std::os::unix::fs::symlink(&other, d.join("linked")).unwrap();
+        let (w, rx) = arrivals(&d, 50);
+        assert_eq!(lock(&w.folders).as_ref().unwrap().len(), 3, "the folder, a and gone");
+        std::fs::write(other.join("unrelated.txt"), "x").unwrap();
+        std::fs::write(d.join(".git/objects/aa"), "x").unwrap();
+        std::fs::write(d.join("a/.hidden"), "x").unwrap();
+        // a file or a folder that goes brings nothing new, and must not send the rules over the old files
+        std::fs::remove_file(d.join("a/x.txt")).unwrap();
+        std::fs::remove_dir(d.join("gone")).unwrap();
+        std::fs::create_dir(d.join("empty")).unwrap();
+        assert!(rx.recv_timeout(Duration::from_millis(700)).is_err());
+        assert!(!w.folders.lock().unwrap().as_ref().unwrap().values().any(|p| p.ends_with("gone")));
+        let _ = std::fs::remove_dir_all(&d);
+        let _ = std::fs::remove_dir_all(&other);
+    }
+
+    #[test]
+    fn files_in_new_folders_are_found_and_those_of_a_moved_folder_are_not() {
+        let (d, other) = (scratch("arrive-new"), scratch("arrive-from"));
+        // a folder unpacked in one go, some of it before anyone can listen there
+        let (_w, rx) = arrivals(&d, 100);
+        for i in 0..30 {
+            let sub = d.join(format!("new/{i}"));
+            std::fs::create_dir_all(&sub).unwrap();
+            std::fs::write(sub.join("f"), "x").unwrap();
+        }
+        assert_eq!(until_quiet(&rx, &d, 600).0.len(), 30);
+        std::fs::write(d.join("new/7/later"), "x").unwrap();
+        assert_eq!(until_quiet(&rx, &d, 400).0, ["new/7/later"], "the new folders are listened to from then on");
+        // an old folder moved here: its files are not new, the one just written is
+        std::fs::create_dir(other.join("album")).unwrap();
+        let old = std::fs::File::create(other.join("album/old.jpg")).unwrap();
+        old.set_modified(std::time::UNIX_EPOCH).unwrap();
+        drop(old);
+        std::thread::sleep(Duration::from_millis(2600));
+        std::fs::write(other.join("album/new.jpg"), "x").unwrap();
+        std::fs::rename(other.join("album"), d.join("album")).unwrap();
+        assert_eq!(until_quiet(&rx, &d, 400).0, ["album/new.jpg"]);
+        // under its next name it is still heard
+        std::fs::rename(d.join("album"), d.join("album 2")).unwrap();
+        while rx.recv_timeout(Duration::from_millis(400)).is_ok() {}
+        std::fs::write(d.join("album 2/more.jpg"), "x").unwrap();
+        assert_eq!(until_quiet(&rx, &d, 400).0, ["album 2/more.jpg"]);
+        let _ = std::fs::remove_dir_all(&d);
+        let _ = std::fs::remove_dir_all(&other);
+    }
+
+    #[test]
+    fn too_many_files_for_one_burst_ask_for_a_rescan() {
+        let d = scratch("arrive-many");
+        std::fs::create_dir(d.join("a")).unwrap();
+        let (_w, rx) = arrivals(&d, 300);
+        for i in 0..MAX_PATHS + 10 {
+            std::fs::write(d.join(format!("a/{i}")), "").unwrap();
+        }
+        assert!(until_quiet(&rx, &d, 900).1);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_tree_that_is_let_go_leaves_no_watch_behind() {
+        let d = scratch("arrive-stop");
+        for i in 0..200 {
+            std::fs::create_dir_all(d.join(format!("{i}/sub"))).unwrap();
+        }
+        let (w, rx) = arrivals(&d, 20);
+        let (hub, all) = (w.hub.clone(), lock(&w.folders).as_ref().unwrap().keys().copied().collect::<Vec<_>>());
+        assert_eq!(all.len(), 401);
+        drop(w);
+        assert!(all.iter().all(|wd| !lock(&hub.folders).users.contains_key(wd)));
+        std::fs::write(d.join("3/sub/late"), "x").unwrap();
+        assert!(rx.recv_timeout(Duration::from_millis(300)).is_err());
+        // dropped while its thread is still entering the folders
+        for _ in 0..20 {
+            let (tx, _rx) = channel();
+            let w = watch_tree_paths(&d, Duration::from_millis(20), move |a| {
+                let _ = tx.send(a);
+            })
+            .unwrap();
+            let inbox = w.inbox.clone();
+            drop(w);
+            assert!(!lock(&hub.folders).users.values().flatten().any(|u| Arc::ptr_eq(u, &inbox)));
+        }
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_folder_of_a_tree_that_was_missed_is_looked_at_alone() {
+        let hub = quiet_hub();
+        let inbox = Arc::new(Inbox { tree: true, ..Default::default() });
+        hub.add(&inbox, || {
+            hub.hand_on(1, libc::IN_CREATE, b"x");
+            Ok(1)
+        })
+        .unwrap();
+        assert!(!lock(&inbox.gathered).rescan);
+        assert_eq!(lock(&inbox.gathered).below.missed, [1]);
+        let d = scratch("arrive-missed");
+        std::fs::write(d.join("x"), "").unwrap();
+        let burst = Burst { names: vec![], rescan: false, began_ms: 0, below: std::mem::take(&mut lock(&inbox.gathered).below) };
+        assert_eq!(files_in(&burst, &Listened::from([(1, d.clone())]), &d), [d.join("x")]);
+        // lost events are the one reason to look at all of it
+        hub.hand_on(-1, libc::IN_Q_OVERFLOW, b"");
+        assert!(lock(&inbox.gathered).rescan);
         let _ = std::fs::remove_dir_all(&d);
     }
 }

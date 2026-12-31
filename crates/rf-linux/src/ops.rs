@@ -514,6 +514,56 @@ fn move_into_place(src: &Path, dst: &mut PathBuf, replace: Option<(u64, u64)>) -
     into_place(src, src, dst, replace)
 }
 
+/// Moves one file to exactly `to` and replaces nothing: a name that is taken is an `AlreadyExists` (the folder organizer, which
+/// numbers names itself and asks nobody). To another disk the file is copied under a passing name first; the original goes only
+/// when all of the copy is on the disk under its own name, and only if it is still the file that was copied. Whatever fails before
+/// that leaves the original where it was and no copy.
+pub(crate) fn move_file_to_free(from: &Path, to: &Path) -> std::io::Result<()> {
+    #[cfg(test)]
+    let renamed = if OTHER_DISK.get() { Err(std::io::Error::from_raw_os_error(libc::EXDEV)) } else { rename_to_free(from, to) };
+    #[cfg(not(test))]
+    let renamed = rename_to_free(from, to);
+    match renamed {
+        Err(e) if e.raw_os_error() == Some(libc::EXDEV) => {}
+        done => return done,
+    }
+    // (looked at before the copy, which can be long)
+    if exists(to) {
+        return Err(std::io::ErrorKind::AlreadyExists.into());
+    }
+    let md = std::fs::symlink_metadata(from)?;
+    if !md.is_file() {
+        return Err(std::io::Error::other(crate::tr::tr("Dosya değil")));
+    }
+    let dir = std::fs::File::open(to.parent().unwrap_or(Path::new(".")))?;
+    let tracker = Tracker::new(Box::new(|_, _, _| {}), Default::default());
+    let mut run = Run { tracker: &tracker, done_items: 0, total_items: 1, done_bytes: 0, total_bytes: md.len(), last_report: None, errors: Vec::new(), refused: Vec::new(), said: Vec::new() };
+    let source = std::fs::File::open(from)?;
+    let (tmp, part) = create_part(to)?;
+    let id = |m: std::fs::Metadata| (m.dev(), m.ino());
+    let ours = part.metadata().map(id);
+    if let Err(e) = write_part(from, source, part, &md, &mut run).and_then(|_| rename_to_free(&tmp, to)) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
+    }
+    let gone = check_move_destination(&dir, to)
+        // (the new name has to be on the disk as well before the only other copy goes)
+        .and_then(|()| reached_the_disk(dir.sync_all()))
+        .and_then(|()| SourceVersion::of(&md).remove(from));
+    match gone {
+        Ok(()) => Ok(()),
+        // someone else took the original away meanwhile: the copy is the only one there is now
+        Err(_) if !exists(from) => Ok(()),
+        Err(e) => {
+            // (only the copy made here, not something that took its place)
+            if ours.is_ok_and(|ours| std::fs::symlink_metadata(to).map(id).is_ok_and(|now| now == ours)) {
+                let _ = std::fs::remove_file(to);
+            }
+            Err(e)
+        }
+    }
+}
+
 const EXFAT_SUPER_MAGIC: u32 = 0x2011bab0;
 
 // The temporary file was synced before the rename. On exFAT the new directory entry
@@ -1227,7 +1277,7 @@ pub fn delete_permanent(paths: &[PathBuf], tracker: &Tracker) -> anyhow::Result<
 
 /// Moves `paths` into `trash` (rf-core's freedesktop implementation), reporting each one like
 /// [`delete_permanent`] does and remembering where each went in `tracker.results` (the undo record).
-fn trash_into(trash: &rf_core::freedesktop_trash::Trashes, paths: &[PathBuf], tracker: &Tracker) -> anyhow::Result<bool> {
+pub(crate) fn trash_into(trash: &rf_core::freedesktop_trash::Trashes, paths: &[PathBuf], tracker: &Tracker) -> anyhow::Result<bool> {
     let mut totals = Totals::default();
     for p in paths {
         measure(p, &mut totals);
@@ -1278,7 +1328,7 @@ pub fn delete_tracked(paths: &[PathBuf], permanent: bool, tracker: &Tracker) -> 
 #[cfg(test)]
 thread_local! {
     /// Set by a test: moves go to another disk, so they copy and remove instead of renaming.
-    static OTHER_DISK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    pub(crate) static OTHER_DISK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// Set by a test: the destination's file system has no links, as FAT and exFAT.
     static NO_LINKS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// Set by a test: what the destination's disk says of its room, `(free, total)`.

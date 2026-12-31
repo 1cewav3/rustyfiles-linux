@@ -25,8 +25,12 @@ pub fn is_partial_download(name: &str) -> bool {
 }
 
 /// A path as text for comparing: backslashes, no `\\?\` prefix, no trailing separator (except
-/// of a drive root), case and Turkish i-letters folded.
+/// of a drive root), case and Turkish i-letters folded. (On Linux names keep their letters, see [`norm_exact`].)
 pub fn norm(p: &Path) -> String {
+    #[cfg(target_os = "linux")]
+    if p.has_root() {
+        return norm_exact(p);
+    }
     let mut s = p.to_string_lossy().replace('/', "\\");
     if let Some(r) = s.strip_prefix(r"\\?\UNC\") {
         s = format!(r"\\{r}");
@@ -37,6 +41,27 @@ pub fn norm(p: &Path) -> String {
         s.pop();
     }
     fold_case(&s)
+}
+
+/// [`norm`] of a path on Linux, where every byte of a name counts.
+///
+/// WHY: `Downloads` and `downloads` are two folders there, and folding the letters made them one: the rules of the one took the files
+/// of the other. A backslash is a letter like any other, and a name can hold bytes that are no text. Both are written behind
+/// a NUL, which no path contains, so that two names never give the same text and a backslash never passes for the end of a folder's name.
+#[cfg(target_os = "linux")]
+fn norm_exact(p: &Path) -> String {
+    use std::fmt::Write;
+    let mut s = String::new();
+    for c in p.components().filter(|c| !matches!(c, std::path::Component::RootDir)) {
+        s.push('\\');
+        for chunk in c.as_os_str().as_encoded_bytes().utf8_chunks() {
+            s.push_str(&chunk.valid().replace('\\', "\0s"));
+            for b in chunk.invalid() {
+                let _ = write!(s, "\0x{b:02x}");
+            }
+        }
+    }
+    if s.is_empty() { "\\".to_string() } else { s }
 }
 
 /// Is `child` the same place as `parent` or somewhere below it? Both from [`norm`].
@@ -84,9 +109,15 @@ impl Refusal {
         match self {
             Refusal::NotAbsolute => T!("İzlenecek klasörü seçin"),
             Refusal::DriveRoot => T!("Bir sürücünün kökü düzenlenemez: daha belirli bir klasör seçin"),
+            #[cfg(target_os = "linux")]
+            Refusal::ProgramFiles => T!("Sistemin klasörleri düzenlenemez"),
+            #[cfg(target_os = "linux")]
+            Refusal::AppData => T!("Uygulamaların ayar ve veri klasörleri düzenlenemez"),
             Refusal::WindowsFolder => T!("Windows klasörü düzenlenemez"),
+            #[cfg(not(target_os = "linux"))]
             Refusal::ProgramFiles => T!("Program Files klasörleri düzenlenemez"),
             Refusal::UserProfile => T!("Kullanıcı klasörünün kendisi düzenlenemez: İndirilenler gibi bir alt klasör seçin"),
+            #[cfg(not(target_os = "linux"))]
             Refusal::AppData => T!("AppData klasörü düzenlenemez: uygulamaların ayarları orada durur"),
             Refusal::AppOwn => T!("rustyfiles'ın kendi ayar ve veri klasörü düzenlenemez"),
         }
@@ -122,6 +153,22 @@ impl ProtectedPaths {
                 && !app_data.contains(&p)
             {
                 app_data.push(p);
+            }
+        }
+        #[cfg(target_os = "linux")]
+        {
+            let home = var("HOME");
+            // what Program Files and the Windows folder are: programs and the system itself
+            program_files.extend(["/usr", "/bin", "/sbin", "/lib", "/lib64", "/etc", "/boot", "/dev", "/proc", "/sys"].map(PathBuf::from));
+            // what AppData is: the settings and the data of programs (the trash is there too)
+            for (n, usual) in [("XDG_CONFIG_HOME", ".config"), ("XDG_DATA_HOME", ".local/share"), ("XDG_STATE_HOME", ".local/state"), ("XDG_CACHE_HOME", ".cache")] {
+                let usual = home.as_ref().map(|h| h.join(usual));
+                for p in [var(n).filter(|p| p.is_absolute()), usual].into_iter().flatten() {
+                    // (one that was put above the home folder would close all of it)
+                    if !app_data.contains(&p) && !home.as_ref().is_some_and(|h| h.starts_with(&p)) {
+                        app_data.push(p);
+                    }
+                }
             }
         }
         let user_profile = var(if cfg!(windows) { "USERPROFILE" } else { "HOME" });
@@ -276,6 +323,38 @@ mod tests {
         // the folder that holds it only when the rule takes its subfolders too
         let p = ProtectedPaths { user_profile: Some("/home/me".into()), ..ProtectedPaths::default() };
         assert_eq!((p.refuse(Path::new("/home"), false), p.refuse(Path::new("/home"), true)), (None, Some(Refusal::UserProfile)));
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn two_folders_whose_names_differ_only_in_case_stay_two() {
+        let n = |s: &str| norm(Path::new(s));
+        assert_ne!(n("/home/me/Downloads"), n("/home/me/downloads"));
+        assert_eq!(n("/home/me/Downloads/"), n("/home//me/./Downloads"));
+        assert!(is_inside(&n("/home/me/Downloads/a/b"), &n("/home/me/Downloads")));
+        assert!(!is_inside(&n("/home/me/Downloads2"), &n("/home/me/Downloads")));
+        assert!(is_inside(&n("/home/me"), &n("/")));
+        // a backslash is part of a name
+        assert!(!is_inside(&n(r"/home/me/Downloads\old/a"), &n("/home/me/Downloads")));
+        assert_ne!(n(r"/home/a\b"), n("/home/a/b"));
+        // and so are bytes that are no text
+        use std::os::unix::ffi::OsStrExt;
+        let raw = |b: &[u8]| norm(Path::new(std::ffi::OsStr::from_bytes(b)));
+        assert_ne!(raw(b"/caf\xe9"), raw(b"/caf\xe8"));
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn system_and_settings_folders_are_refused_on_linux() {
+        let home = PathBuf::from(std::env::var_os("HOME").unwrap());
+        let p = ProtectedPaths::from_env();
+        assert_eq!(p.refuse(Path::new("/etc"), false), Some(Refusal::ProgramFiles));
+        assert_eq!(p.refuse(Path::new("/usr/share/icons"), false), Some(Refusal::ProgramFiles));
+        assert_eq!(p.refuse(&home.join(".config/some-app"), false), Some(Refusal::AppData));
+        // the trash of the home folder is no place for a rule's files
+        assert_eq!(p.refuse_dest(&home.join(".local/share/Trash/files")), Some(Refusal::AppData));
+        assert_eq!((p.refuse(&home.join("Downloads"), true), p.refuse_dest(&home.join("Pictures/2026"))), (None, None));
+        assert_eq!(p.refuse(Path::new("/run/media/me/USB"), true), None);
     }
 
     #[test]

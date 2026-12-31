@@ -23,8 +23,12 @@ use crate::rename;
 /// extended-length prefix the move engine adds. Its own engine takes such paths
 /// (rf_win::organize::long_path), so Explorer's 260-character limit is not the organizer's
 /// (issue 2649).
+#[cfg(not(target_os = "linux"))]
 pub const MAX_PATH_UNITS: usize = 32_767 - 8 - 1;
-/// The longest file name NTFS takes (UTF-16 units).
+/// The longest path a call takes on Linux, in bytes: 4096 with the NUL at its end.
+#[cfg(target_os = "linux")]
+pub const MAX_PATH_UNITS: usize = 4095;
+/// The longest file name NTFS takes (UTF-16 units), and the longest Linux' file systems take (bytes).
 pub const MAX_NAME_UNITS: usize = 255;
 /// How far the numbering of a name goes before the file is given up.
 const MAX_CLASH: u32 = 9999;
@@ -69,10 +73,16 @@ pub enum SkipReason {
 impl SkipReason {
     pub fn text(self) -> &'static str {
         match self {
+            #[cfg(target_os = "linux")]
+            SkipReason::InvalidName => T!("Şablonun ürettiği ad geçerli bir dosya adı değil"),
+            #[cfg(target_os = "linux")]
+            SkipReason::ProtectedDest => T!("Hedef klasör korunuyor (sistemin, uygulamaların ayarlarının ya da rustyfiles'ın klasörü)"),
+            #[cfg(not(target_os = "linux"))]
             SkipReason::InvalidName => T!("Şablonun ürettiği ad geçerli bir Windows adı değil"),
             SkipReason::PathTooLong => T!("Yeni yol çok uzun"),
             SkipReason::NoDate => T!("Dosyanın tarihi bilinmiyor"),
             SkipReason::TooManyClashes => T!("Aynı adlı çok fazla dosya var"),
+            #[cfg(not(target_os = "linux"))]
             SkipReason::ProtectedDest => T!("Hedef klasör korunuyor (Windows, Program Files, AppData ya da uygulamanın klasörü)"),
         }
     }
@@ -128,14 +138,16 @@ impl<'a> PlanContext<'a> {
     }
 }
 
+/// How long a text is as the file system counts it: a name of 130 Turkish or Cyrillic letters fits on Windows, but not on
+/// Linux once a number is added.
 fn units(s: &str) -> usize {
-    s.encode_utf16().count()
+    if cfg!(target_os = "linux") { s.len() } else { s.encode_utf16().count() }
 }
 
 fn truncate_units(s: &str, budget: usize) -> &str {
     let mut used = 0;
     for (i, c) in s.char_indices() {
-        used += c.len_utf16();
+        used += if cfg!(target_os = "linux") { c.len_utf8() } else { c.len_utf16() };
         if used > budget {
             return &s[..i];
         }
@@ -972,5 +984,99 @@ mod tests {
         let p = run(&[r], &facts, &[]);
         assert_eq!(p.steps.len(), 20_000);
         assert!(t.elapsed() < std::time::Duration::from_secs(5), "{:?}", t.elapsed());
+    }
+
+    /// The tests above with Linux' paths, where they say something of their own there.
+    #[cfg(target_os = "linux")]
+    mod on_linux {
+        use super::*;
+
+        const DL: &str = "/home/ali/Downloads";
+        const PICS: &str = "/home/ali/Pictures";
+
+        fn rule(id: u32, name: &str, conditions: Vec<Condition>, action: Action) -> Rule {
+            Rule { folder: PathBuf::from(DL), ..super::rule(id, name, conditions, action) }
+        }
+
+        fn run(rules: &[Rule], facts: &[FileFact], existing: &[&str]) -> Plan {
+            let exists = |p: &Path| existing.iter().any(|e| Path::new(e) == p);
+            let protected = ProtectedPaths { user_profile: Some("/home/ali".into()), app_data: vec!["/home/ali/.config".into()], ..ProtectedPaths::default() };
+            let mut ctx = PlanContext::new(T0 + 40 * DAY_MS, classify, &exists, &protected);
+            ctx.offset_secs = Some(0);
+            plan(rules, facts, &ctx)
+        }
+
+        fn dests(p: &Plan) -> Vec<String> {
+            moved(p).into_iter().map(|(_, d)| d).collect()
+        }
+
+        #[test]
+        fn the_first_rule_that_matches_decides_and_dates_make_folders() {
+            let mut off = rule(1, "off", vec![], Action::Recycle);
+            off.enabled = false;
+            off.conditions = vec![ext(&["jpg"])];
+            let rules = [
+                off,
+                rule(2, "pictures", vec![ext(&["jpg"])], Action::MoveToTemplate { template: format!("{PICS}/{{year}}/{{month}}") }),
+                rule(3, "rest", vec![], Action::MoveTo { folder: PathBuf::from("Rest") }),
+            ];
+            let p = run(&rules, &[file(DL, "a.JPG"), file(DL, "b.txt")], &[]);
+            assert_eq!(dests(&p), [format!("{PICS}/2024/03/a.JPG"), format!("{DL}/Rest/b.txt")]);
+        }
+
+        #[test]
+        fn a_backslash_makes_no_folder_level() {
+            let r = rule(1, "r", vec![], Action::MoveToTemplate { template: format!(r"{PICS}/{{year}}\{{month}}") });
+            let p = run(&[r], &[file(DL, "a.jpg")], &[]);
+            assert!(p.steps.is_empty());
+            assert!(matches!(p.unusable[0].2, Unusable::Problem(RuleProblem::BadTemplate)));
+        }
+
+        #[test]
+        fn taken_names_are_numbered_and_names_that_differ_in_case_are_free() {
+            let mut r = rule(1, "r", vec![], Action::MoveTo { folder: PathBuf::from(PICS) });
+            r.subfolders = true;
+            let old = format!("{DL}/old");
+            let p = run(&[r], &[file(DL, "a.jpg"), file(&old, "a.jpg"), file(DL, "A.jpg")], &[&format!("{PICS}/a.jpg")]);
+            assert_eq!(dests(&p), [format!("{PICS}/a (2).jpg"), format!("{PICS}/a (3).jpg"), format!("{PICS}/A.jpg")]);
+        }
+
+        #[test]
+        fn a_folder_whose_name_differs_only_in_case_is_another_folder() {
+            let r = rule(1, "r", vec![], Action::MoveTo { folder: PathBuf::from(PICS) });
+            let p = run(&[r], &[file("/home/ali/downloads", "a.jpg")], &[]);
+            assert!(p.steps.is_empty());
+            // and a rule may move files from the one to the other
+            let r = rule(1, "r", vec![], Action::MoveTo { folder: PathBuf::from("/home/ali/downloads") });
+            assert_eq!(dests(&run(&[r], &[file(DL, "a.jpg")], &[])), ["/home/ali/downloads/a.jpg"]);
+        }
+
+        #[test]
+        fn a_rule_that_would_take_its_own_result_makes_no_step() {
+            let mut r = rule(1, "r", vec![ext(&["jpg"])], Action::MoveTo { folder: PathBuf::from("Pictures") });
+            assert_eq!(run(std::slice::from_ref(&r), &[file(DL, "a.jpg")], &[]).steps.len(), 1, "the folder below is not looked at");
+            r.subfolders = true;
+            let p = run(&[r], &[file(DL, "a.jpg")], &[]);
+            assert!(p.steps.is_empty() && p.loops.len() == 1);
+            let r = rule(1, "r", vec![Condition::Name { op: NameOp::Contains, text: "img".into() }], Action::Rename { template: "new_{name}.{ext}".into() });
+            let p = run(&[r], &[file(DL, "IMG_1.jpg")], &[]);
+            assert!(p.steps.is_empty() && p.loops.len() == 1);
+        }
+
+        #[test]
+        fn a_file_in_place_and_a_protected_destination_make_no_step() {
+            let r = rule(1, "r", vec![], Action::MoveTo { folder: PathBuf::from("/home/ali/./Downloads/") });
+            assert_eq!(run(&[r], &[file(DL, "a.jpg")], &[]).in_place, 1);
+            let r = rule(1, "r", vec![], Action::MoveTo { folder: PathBuf::from("/home/ali/.config/app") });
+            assert_eq!(run(&[r], &[file(DL, "a.jpg")], &[]).skipped[0].reason, SkipReason::ProtectedDest);
+        }
+
+        #[test]
+        fn a_numbered_name_fits_in_255_bytes() {
+            let name = format!("{}.jpg", "ğ".repeat(125));
+            assert_eq!(name.len(), 254);
+            let n = numbered_name(&name, 2);
+            assert!(n.len() <= 255 && n.ends_with("ğ (2).jpg"), "{} bytes", n.len());
+        }
     }
 }

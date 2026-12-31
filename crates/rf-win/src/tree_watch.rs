@@ -19,6 +19,8 @@ pub struct TreeChanges {
     pub paths: Vec<PathBuf>,
     /// The paths can't be told (events were lost, too many): look at the whole tree again.
     pub rescan: bool,
+    /// Why some folders below are not watched (rf-linux: the system's limit). Windows watches a tree as one, so there it is never set.
+    pub not_all: Option<String>,
 }
 
 /// More changed paths than this in one burst: looking at the tree again is cheaper.

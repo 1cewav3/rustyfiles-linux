@@ -7,7 +7,7 @@
 //! wait to be looked at again, one timer.
 
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -81,6 +81,8 @@ struct Msg {
     paths: Vec<PathBuf>,
     rescan: bool,
     attempt: u8,
+    /// Why the watcher does not hear of every folder below (Linux: the system limits how many may be watched).
+    not_all: Option<String>,
 }
 
 /// What waits to be looked at in one folder.
@@ -165,18 +167,18 @@ pub fn sync(cx: &mut App) {
         let Some(tx) = tx.clone() else { break };
         let tx = Mutex::new(tx);
         let (key, folder) = (w.key.clone(), w.folder.clone());
-        let send = move |paths: Vec<PathBuf>, rescan: bool| {
-            let _ = tx.lock().unwrap().unbounded_send(Msg { key: key.clone(), paths, rescan, attempt: 0 });
+        let send = move |paths: Vec<PathBuf>, rescan: bool, not_all: Option<String>| {
+            let _ = tx.lock().unwrap().unbounded_send(Msg { key: key.clone(), paths, rescan, attempt: 0, not_all });
         };
         if w.tree {
-            match rf_win::tree_watch::watch_tree(&w.folder, SETTLE, move |c| send(c.paths, c.rescan)) {
+            match rf_win::tree_watch::watch_tree(&w.folder, SETTLE, move |c| send(c.paths, c.rescan, c.not_all)) {
                 Ok(t) => watches.push(Watch { _dir: None, _tree: Some(t) }),
-                Err(e) => log::warn!("organizer: cannot watch {}: {e:#}", w.folder.display()),
+                Err(e) => cannot_watch(&w.folder, &e, cx),
             }
         } else {
-            match rf_win::watch::watch_dir_changes(&w.folder, SETTLE, move |c| send(c.names.iter().map(|n| folder.join(n)).collect(), c.rescan)) {
+            match rf_win::watch::watch_dir_changes(&w.folder, SETTLE, move |c| send(c.names.iter().map(|n| folder.join(n)).collect(), c.rescan, None)) {
                 Ok(d) => watches.push(Watch { _dir: Some(d), _tree: None }),
-                Err(e) => log::warn!("organizer: cannot watch {}: {e:#}", w.folder.display()),
+                Err(e) => cannot_watch(&w.folder, &e, cx),
             }
         }
     }
@@ -187,15 +189,46 @@ pub fn sync(cx: &mut App) {
     });
 }
 
+fn cannot_watch(folder: &Path, e: &anyhow::Error, cx: &mut App) {
+    log::warn!("organizer: cannot watch {}: {e:#}", folder.display());
+    // On Linux it is most often the system's limit on watched folders, which the person can raise once its name is known.
+    #[cfg(target_os = "linux")]
+    {
+        let why = rf_win::watch::why(e);
+        let error = why.limit.map_or(why.error.clone(), |setting| format!("{setting}, {}", why.error));
+        say_not_watched(folder, t!("“{name}” izlenemiyor: {error}. Kuralları kendiliğinden çalışmaz.").replace("{error}", &error), cx);
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = cx;
+}
+
+/// A line in the Status Center, once per folder and session: the rules of the folder do not run by themselves everywhere, and nothing
+/// else would say so. `{name}` in `msg` is the folder's.
+fn say_not_watched(folder: &Path, msg: String, cx: &mut App) {
+    static TOLD: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+    {
+        let mut told = TOLD.lock().unwrap();
+        if told.iter().any(|t| t == folder) {
+            return;
+        }
+        told.push(folder.to_path_buf());
+    }
+    // (put in last: a folder may be named like a placeholder)
+    let msg = msg.replace("{name}", &rf_core::history::display_name(folder));
+    crate::status_center::start(cx, t!("Dosya düzenleyici").to_string(), move |_| anyhow::bail!("{msg}"));
+}
+
 fn on_msg(msg: Msg, cx: &mut App) {
     if !cx.has_global::<Auto>() {
         return;
     }
     let key = msg.key.clone();
-    let a = cx.global_mut::<Auto>();
-    if !a.wants.iter().any(|w| w.key == key) {
-        return;
+    let Some(folder) = cx.global::<Auto>().wants.iter().find(|w| w.key == key).map(|w| w.folder.clone()) else { return };
+    if let Some(limit) = &msg.not_all {
+        let text = t!("“{name}” klasörünün tümü izlenemiyor: klasör izleme sınırına ({setting}) ulaşıldı. Alt klasörlerin bazılarında kurallar kendiliğinden çalışmaz.");
+        say_not_watched(&folder, text.replace("{setting}", limit), cx);
     }
+    let a = cx.global_mut::<Auto>();
     a.pending.entry(key.clone()).or_default().merge(msg);
     if !a.running.contains(&key) {
         kick(&key, cx);
@@ -306,7 +339,7 @@ fn done(key: &str, cx: &mut App) {
 fn retry_later(key: String, paths: Vec<PathBuf>, rescan: bool, after: Duration, attempt: u8, cx: &mut App) {
     cx.spawn(async move |cx| {
         cx.background_executor().timer(after).await;
-        cx.update(|cx| on_msg(Msg { key, paths, rescan, attempt }, cx));
+        cx.update(|cx| on_msg(Msg { key, paths, rescan, attempt, not_all: None }, cx));
     })
     .detach();
 }
@@ -319,15 +352,25 @@ mod tests {
     use rf_core::organize::{Action, Condition, ProtectedPaths, Rule};
     use std::path::PathBuf;
 
+    /// A path of these tests as the system they run on writes it: `C:\Users\Ali\Downloads` is `/home/ali/Downloads` on Linux,
+    /// where a path with a drive letter is no full path and every rule here was refused for that alone.
+    fn at(windows: &str) -> String {
+        if cfg!(windows) {
+            return windows.to_string();
+        }
+        let p = windows.replace(r"C:\Users\Ali", "/home/ali").replace(r"C:\Windows", "/usr").replace(r"C:\", "/");
+        p.replace(r"D:\", "/mnt/d/").replace(r"E:\", "/mnt/e/").replace('\\', "/")
+    }
+
     fn rule(id: u32, folder: &str, auto: bool, sub: bool) -> Rule {
         Rule {
             id,
             name: format!("r{id}"),
-            folder: PathBuf::from(folder),
+            folder: PathBuf::from(at(folder)),
             subfolders: sub,
             auto,
             conditions: vec![Condition::Extension { list: vec!["jpg".into()] }],
-            action: Action::MoveTo { folder: PathBuf::from(r"D:\Resimler") },
+            action: Action::MoveTo { folder: PathBuf::from(at(r"D:\Resimler")) },
             ..Rule::default()
         }
     }
@@ -341,7 +384,7 @@ mod tests {
     }
 
     fn prot() -> ProtectedPaths {
-        ProtectedPaths { user_profile: Some(PathBuf::from(r"C:\Users\Ali")), windows: Some(PathBuf::from(r"C:\Windows")), ..ProtectedPaths::default() }
+        ProtectedPaths { user_profile: Some(PathBuf::from(at(r"C:\Users\Ali"))), windows: Some(PathBuf::from(at(r"C:\Windows"))), ..ProtectedPaths::default() }
     }
 
     #[test]
@@ -365,7 +408,7 @@ mod tests {
             vec![rule(1, r"C:\", true, false), rule(2, r"C:\Windows\Temp", true, false), rule(3, r"C:\Users\Ali", true, false), rule(4, "Downloads", true, false), rule(5, r"C:\Users\Ali\Desktop", true, false)],
         );
         let w = wanted(&f, &prot(), &yes);
-        assert_eq!(w.iter().map(|w| w.folder.to_string_lossy().into_owned()).collect::<Vec<_>>(), [r"C:\Users\Ali\Desktop"]);
+        assert_eq!(w.iter().map(|w| w.folder.to_string_lossy().into_owned()).collect::<Vec<_>>(), [at(r"C:\Users\Ali\Desktop")]);
         // a folder that is not there cannot be watched
         let no = |_: &std::path::Path| false;
         assert!(wanted(&f, &prot(), &no).is_empty());
@@ -382,14 +425,19 @@ mod tests {
             true,
             vec![
                 rule(1, r"C:\Users\Ali\Downloads", true, false),
-                rule(2, r"c:\users\ali\downloads\", true, true),
+                // (the same folder written another way; in other letters too on Windows, where those do not count)
+                rule(2, if cfg!(windows) { r"c:\users\ali\downloads\" } else { r"C:\Users\Ali\Downloads\" }, true, true),
                 rule(3, r"D:\Gelen", true, false),
                 rule(4, r"D:\Gelen", false, true),
             ],
         );
         let w = wanted(&f, &prot(), &yes);
         assert_eq!(w.len(), 2);
+        #[cfg(windows)]
         assert_eq!(w.iter().map(|w| (w.key.as_str(), w.tree)).collect::<Vec<_>>(), [(r"c:\users\ali\downloads", true), (r"d:\gelen", false)]);
+        // (the keys are Linux' own, see `rf_core::organize::safety::norm`)
+        #[cfg(not(windows))]
+        assert_eq!(w.iter().map(|w| w.tree).collect::<Vec<_>>(), [true, false]);
     }
 
     #[test]
@@ -423,12 +471,12 @@ mod tests {
     fn pending_files_are_merged() {
         let mut p = Pending::default();
         assert!(p.is_empty());
-        p.merge(Msg { key: "k".into(), paths: vec![PathBuf::from("a"), PathBuf::from("b")], rescan: false, attempt: 2 });
-        p.merge(Msg { key: "k".into(), paths: vec![PathBuf::from("b"), PathBuf::from("c")], rescan: false, attempt: 0 });
+        p.merge(Msg { key: "k".into(), paths: vec![PathBuf::from("a"), PathBuf::from("b")], rescan: false, attempt: 2, not_all: None });
+        p.merge(Msg { key: "k".into(), paths: vec![PathBuf::from("b"), PathBuf::from("c")], rescan: false, attempt: 0, not_all: None });
         assert_eq!(p.paths.len(), 3);
         assert_eq!(p.attempt, 2);
         assert!(!p.rescan);
-        p.merge(Msg { key: "k".into(), paths: vec![], rescan: true, attempt: 0 });
+        p.merge(Msg { key: "k".into(), paths: vec![], rescan: true, attempt: 0, not_all: None });
         assert!(p.rescan && !p.is_empty());
     }
 }

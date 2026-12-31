@@ -60,7 +60,7 @@ fn the_starter_is_the_downloads_to_pictures_example_and_is_not_saved() {
     assert!(!r.auto && !r.subfolders && r.enabled);
     assert!(matches!(&r.conditions[..], [Condition::Kind { kinds }] if kinds == &[FileKind::Image]));
     let Action::MoveToTemplate { template } = &r.action else { panic!("{:?}", r.action) };
-    assert!(template.ends_with(r"{year}\{month}"), "{template}");
+    assert!(Path::new(template).ends_with(Path::new("{year}").join("{month}")), "{template}");
     let b = blank_rule(PathBuf::from(r"D:\x"));
     assert_eq!(b.folder, PathBuf::from(r"D:\x"));
     assert!(b.conditions.is_empty() && !b.auto);
@@ -106,7 +106,7 @@ fn the_plan_of_a_real_folder_uses_the_apps_kinds_and_labels() {
     let mut r = blank_rule(dir.clone());
     r.name = "tür".into();
     r.conditions = vec![Condition::Kind { kinds: vec![FileKind::Image, FileKind::Document] }];
-    r.action = Action::MoveToTemplate { template: format!(r"{}\{{kind}}", dir.display()) };
+    r.action = Action::MoveToTemplate { template: dir.join("{kind}").to_string_lossy().into_owned() };
     let plan = make_plan(&[r], &Source::Scan { root: dir.clone(), subfolders: false }, &Default::default(), &ProtectedPaths::default(), &|| false);
     let mut dests: Vec<String> = plan
         .steps
@@ -120,7 +120,7 @@ fn the_plan_of_a_real_folder_uses_the_apps_kinds_and_labels() {
     // (the folder names are in whatever language another test has switched to; what matters is
     // that the two kinds go to two different folders and keep their names)
     assert_eq!(dests.len(), 2, "{dests:?}");
-    let split: Vec<(&str, &str)> = dests.iter().filter_map(|d| d.split_once('\\')).collect();
+    let split: Vec<(&str, &str)> = dests.iter().filter_map(|d| d.split_once(std::path::MAIN_SEPARATOR)).collect();
     assert_eq!(split.len(), 2, "{dests:?}");
     assert_ne!(split[0].0, split[1].0, "{dests:?}");
     let mut files: Vec<&str> = split.iter().map(|s| s.1).collect();
@@ -229,8 +229,11 @@ fn a_junction_to_a_protected_place_is_refused_like_the_place_itself() {
     std::fs::write(real.join("a.jpg"), "x").unwrap();
     let link = base.join("kisayol");
     let _cleanup = Cleanup(base.clone(), link.clone());
+    #[cfg(windows)]
     let ok = std::process::Command::new("cmd").args(["/C", "mklink", "/J"]).arg(&link).arg(&real).stdout(std::process::Stdio::null()).status().is_ok_and(|s| s.success());
-    assert!(ok, "mklink /J failed");
+    #[cfg(unix)]
+    let ok = std::os::unix::fs::symlink(&real, &link).is_ok();
+    assert!(ok, "the link could not be made");
     let mut protected = ProtectedPaths::default();
     protected.app_dirs.push(real.clone());
     // the text of the path does not give it away ...
@@ -249,7 +252,7 @@ fn a_junction_to_a_protected_place_is_refused_like_the_place_itself() {
 #[test]
 fn skipped_files_are_named_by_reason() {
     use rf_win::organize::{Skip, Why};
-    let skip = |n: &str, why| Skip { path: PathBuf::from(format!(r"C:\x\{n}")), why };
+    let skip = |n: &str, why| Skip { path: Path::new("x").join(n), why };
     let lines = super::skipped_lines(&[skip("a.zip", Why::InUse), skip("b.zip", Why::InUse), skip("c.txt", Why::Hidden), skip("d.zip", Why::InUse), skip("e.zip", Why::InUse), skip("f.zip", Why::InUse)]);
     assert_eq!(lines.len(), 2, "one line per reason: {lines:?}");
     assert!(lines[0].contains("a.zip, b.zip, d.zip +2"), "{lines:?}");

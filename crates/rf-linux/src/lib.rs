@@ -49,6 +49,10 @@ pub mod remote;
 pub mod tr;
 pub mod mpegts;
 pub mod openwith;
+// The folder organizer's engine is the Windows build's; what it asks the system is this crate's own.
+#[path = "../../rf-win/src/organize.rs"]
+pub mod organize;
+mod organize_linux;
 pub mod pe;
 pub mod platform;
 pub mod propcols;

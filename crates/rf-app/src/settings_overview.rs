@@ -226,8 +226,6 @@ pub(crate) fn page(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         .enumerate()
         // (the Dock, the desktop and HyperMouse are Windows' only: their chips stood there greyed, or switched nothing)
         .filter(|(_, (id, ..))| crate::settings_reset::sub_of_field(id).is_none_or(crate::settings_nav::on_this_system))
-        // (the organizer's switch is in its own file, so it has no page to ask by: its page says whether it is there)
-        .filter(|(_, (id, ..))| !id.starts_with("org:") || crate::settings_nav::on_this_system(crate::settings_nav::Sub::Organizer))
         .map(|(i, &(id, name, ic))| feature_chip(p, s, i, id, name, ic, cx));
     out.push(h_flex().flex_wrap().gap_2().children(features).into_any_element());
     // Recently changed, with Undo; then how many settings differ from their defaults

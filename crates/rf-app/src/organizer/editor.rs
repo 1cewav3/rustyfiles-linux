@@ -104,6 +104,8 @@ impl ActKind {
 
     fn placeholder(self) -> &'static str {
         match self {
+            ActKind::MoveTo if cfg!(target_os = "linux") => t!("Hedef klasör, örneğin /home/ali/Resimler"),
+            ActKind::MoveToTemplate if cfg!(target_os = "linux") => t!("Klasör şablonu, örneğin /home/ali/Resimler/{year}/{month}"),
             ActKind::MoveTo => t!("Hedef klasör, örneğin D:\\Resimler"),
             ActKind::MoveToTemplate => t!("Klasör şablonu, örneğin D:\\Resimler\\{year}\\{month}"),
             ActKind::Rename => t!("Yeni ad şablonu, örneğin {year}-{month}-{day} {name}.{ext}"),

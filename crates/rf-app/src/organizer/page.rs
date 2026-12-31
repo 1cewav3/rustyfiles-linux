@@ -177,7 +177,11 @@ pub fn page(p: &Palette, cx: &mut App) -> Vec<AnyElement> {
                         .pl(px(50.))
                         .text_xs()
                         .text_color(p.text_secondary)
-                        .child(t!("Örnek: İndirilenler klasöründeki resimler Resimler\\{year}\\{month} klasörüne gitsin.")),
+                        .child(if cfg!(target_os = "linux") {
+                            t!("Örnek: İndirilenler klasöründeki resimler Resimler/{year}/{month} klasörüne gitsin.")
+                        } else {
+                            t!("Örnek: İndirilenler klasöründeki resimler Resimler\\{year}\\{month} klasörüne gitsin.")
+                        }),
                 )
                 .into_any_element(),
         );
