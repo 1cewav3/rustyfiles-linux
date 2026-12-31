@@ -345,6 +345,10 @@ fn sink() -> Box<dyn AudioSink> {
     if std::env::var_os("RUSTYFILES_MUTE").is_some() {
         return Box::new(rf_player::NullSink::new(48000, 2));
     }
+    // (Linux: through the sound system's own player program, see `rf_player::pipe_sink`)
+    #[cfg(target_os = "linux")]
+    return rf_player::pipe_sink();
+    #[cfg(not(target_os = "linux"))]
     rf_player::wasapi_sink().unwrap_or_else(|e| {
         log::warn!("look audio: {e:#}");
         Box::new(rf_player::NullSink::new(48000, 2))

@@ -4,6 +4,8 @@ mod audio_out;
 mod clock;
 mod convert;
 mod peaks;
+#[cfg(target_os = "linux")]
+mod pipe_out;
 mod player;
 #[cfg(windows)]
 mod png;
@@ -36,6 +38,8 @@ mod source;
 mod stream;
 
 pub use audio_out::{AudioSink, NullSink, wasapi_sink};
+#[cfg(target_os = "linux")]
+pub use pipe_out::pipe_sink;
 pub use clock::Clock;
 pub use convert::to_bgra;
 pub use peaks::{Wave, wave};
