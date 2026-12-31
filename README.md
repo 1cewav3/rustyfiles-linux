@@ -34,8 +34,10 @@ what was tried and what was not.
 **In, but never run for real**
 
 - **Changing files in protected folders as administrator.** The question appears and Skip is safe. Saying yes starts the
-  program once more through `pkexec`, and that part, the one that runs as root, has only been run in tests, as an ordinary
-  user. It needs a polkit password prompt on your desktop.
+  program once more through `pkexec`. The password is asked by your desktop's own window where it has one; where it has
+  none (a bare compositor such as niri or sway, a window manager), rustyfiles asks for it in its own window. The part that
+  then runs as root has only been run in tests, as an ordinary user, and the password box only against a stand-in for
+  `pkexec`.
 - **Dragging files out of the Shelf and out of the preview window**, and the "Open with" button of the preview window: they
   compile and use the file list's own mechanism, but nobody has tried them with a mouse yet.
 

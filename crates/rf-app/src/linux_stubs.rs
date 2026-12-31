@@ -486,6 +486,66 @@ pub mod admin_helper {
             }
         })
         .detach();
+        offer_the_password_box(cx);
+    }
+
+    /// The password itself is asked here where the desktop has no program that asks for it (`rf_linux::elevate`'s terminal): a bare
+    /// compositor, a session without a polkit agent. Where one runs, its own window comes and this is never called.
+    fn offer_the_password_box(cx: &mut App) {
+        use futures::StreamExt as _;
+        use rf_win::elevate::Asked;
+        let (tx, mut rx) = futures::channel::mpsc::unbounded::<(Asked, std::sync::mpsc::Sender<Option<String>>)>();
+        rf_win::elevate::ask_secret_with(Box::new(move |asked, gone| {
+            // (on the thread that follows `pkexec`, which waits: the interface's goes on)
+            let (reply, answer) = std::sync::mpsc::channel();
+            if tx.unbounded_send((asked.clone(), reply)).is_err() {
+                return None;
+            }
+            // no reply (the box was closed, the window went away) or nobody waits for it any more = no
+            loop {
+                match answer.recv_timeout(std::time::Duration::from_millis(200)) {
+                    Ok(said) => return said,
+                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) if !gone() => {}
+                    Err(_) => return None,
+                }
+            }
+        }));
+        cx.spawn(async move |cx| {
+            while let Some((asked, reply)) = rx.next().await {
+                // (no window to ask in: the dropped reply is a no)
+                cx.update(|cx| {
+                    let window = cx.active_window().or_else(|| crate::workspace::browser_windows(cx).first().copied()).or_else(|| cx.windows().first().copied())?;
+                    window.update(cx, |_, window, cx| ask_secret(&asked, reply, window, cx)).ok()
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn ask_secret(asked: &rf_win::elevate::Asked, reply: std::sync::mpsc::Sender<Option<String>>, window: &mut gpui::Window, cx: &mut App) {
+        use crate::prompt::{Button, Kind};
+        let message = secret_words(asked);
+        let (yes, no) = (reply.clone(), reply);
+        let buttons = vec![
+            Button::new(crate::t!("Tamam"), Kind::Primary, move |text, _, _| {
+                let _ = yes.send(Some(text.unwrap_or_default()));
+                Ok(())
+            }),
+            Button::new(crate::t!("İptal"), Kind::Normal, move |_, _, _| {
+                let _ = no.send(None);
+                Ok(())
+            }),
+        ];
+        crate::prompt::show_secret(crate::t!("Yönetici parolası"), Some(message), crate::t!("Parola").to_string(), buttons, window, cx);
+    }
+
+    fn secret_words(asked: &rf_win::elevate::Asked) -> String {
+        match (&asked.who, asked.prompt.as_str()) {
+            (Some(who), "Password") => crate::t!("“{name}” hesabının parolasını girin.").replace("{name}", who),
+            (None, "Password") => crate::t!("Yönetici parolasını girin.").to_string(),
+            // (whatever else the system asks for, a code from a phone say, in the system's own words)
+            (_, other) => other.to_string(),
+        }
     }
 
     fn ask(q: &Question, folder: bool, window: &mut gpui::Window, cx: &mut App) -> futures::channel::oneshot::Receiver<usize> {

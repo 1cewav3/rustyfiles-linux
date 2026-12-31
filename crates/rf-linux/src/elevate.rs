@@ -7,7 +7,7 @@
 //! HOW. The engine (`ops.rs`) does all it can as the user and collects the rest as [`Step`]s. The app's question names them; after a
 //! "yes" this program is started once more through `pkexec`, polkit's prompt for a password, with [`helper::ARG`], gets the steps
 //! through a pipe and does them ([`helper`]). `pkexec` is the only way to root here, and the helper ends with its one job: the next
-//! refusal asks again.
+//! refusal asks again. On a desktop with no program that asks for the password the app asks for it itself ([`terminal`]).
 //!
 //! Everything here blocks (a question, a password, the work): never on the interface's thread, where nothing is offered.
 
@@ -21,6 +21,9 @@ use std::time::Duration;
 
 pub mod helper;
 mod job;
+mod terminal;
+
+pub use terminal::Asked;
 
 pub(crate) use job::{Id, Place, Step};
 use job::{Answer, id_of, read_answer, write_job};
@@ -60,6 +63,17 @@ static ASK: OnceLock<Ask> = OnceLock::new();
 /// The app's question. Without one (a command line, the tests) nothing is offered and a refusal is an error as it always was.
 pub fn ask_with(ask: Ask) {
     let _ = ASK.set(ask);
+}
+
+/// Asks for what `pkexec` wants to know (the password) where no desktop program does; `gone` tells that nobody waits for the
+/// answer any more. `None`: the person said no.
+type AskSecret = Box<dyn Fn(&Asked, &dyn Fn() -> bool) -> Option<String> + Send + Sync>;
+
+static ASK_SECRET: OnceLock<AskSecret> = OnceLock::new();
+
+/// The app's password box. Without one `pkexec` is not given a terminal to ask on, and a desktop without an agent is told so.
+pub fn ask_secret_with(ask: AskSecret) {
+    let _ = ASK_SECRET.set(ask);
 }
 
 /// Why the refused steps could not be done as administrator, in words for the user.
@@ -222,6 +236,9 @@ pub(crate) fn carry_out(q: Question, steps: &[Step], cancel: &AtomicBool, progre
     }
 }
 
+/// The app's password box as [`Start::run_asking`] takes it.
+type Secret<'a> = dyn Fn(&Asked, &dyn Fn() -> bool) -> Option<String> + Sync + 'a;
+
 /// What is started, and through what.
 struct Start {
     pkexec: PathBuf,
@@ -245,11 +262,24 @@ impl Start {
         Ok(Start { pkexec, program: program(exe, var("APPIMAGE"), var("APPDIR")) })
     }
 
-    /// Starts the helper and waits for it. The password's window is the desktop's own (its polkit agent); without one `pkexec` would
-    /// ask in the terminal it was started from, which nobody sees, so that is turned off and it says at once that there is none.
     fn run(&self, steps: &[Step], cancel: &AtomicBool, progress: &mut dyn FnMut(u64, &Path)) -> Outcome {
-        let child = Command::new(&self.pkexec)
-            .arg("--disable-internal-agent")
+        match ASK_SECRET.get() {
+            Some(ask) => self.run_asking(steps, cancel, progress, Some(&|asked, gone| ask(asked, gone))),
+            None => self.run_asking(steps, cancel, progress, None),
+        }
+    }
+
+    /// Starts the helper and waits for it. The password's window is the desktop's own (its polkit agent). Without one `pkexec` asks
+    /// in the terminal it runs on: that is one of ours when the app can ask (`secret`, see [`terminal`]), and else that way of asking
+    /// is turned off, since it would be the terminal this program was started from, which nobody sees.
+    fn run_asking(&self, steps: &[Step], cancel: &AtomicBool, progress: &mut dyn FnMut(u64, &Path), secret: Option<&Secret>) -> Outcome {
+        let terminal = secret.and_then(|_| terminal::Terminal::open().inspect_err(|e| log::warn!("administrator helper: no terminal for the password: {e}")).ok());
+        let mut command = Command::new(&self.pkexec);
+        match &terminal {
+            Some(terminal) => terminal.give_to(&mut command),
+            None => drop(command.arg("--disable-internal-agent")),
+        }
+        let child = command
             .arg(&self.program)
             .arg(helper::ARG)
             // (pkexec will not start at all with a shell it does not find in /etc/shells; its messages are read below, in English)
@@ -270,15 +300,26 @@ impl Start {
             let _ = errors.take(16 << 10).read_to_end(&mut text);
             String::from_utf8_lossy(&text).into_owned()
         });
-        let talk = talk(input, output, steps, cancel, progress, &mut || {
-            // (while the password is asked `pkexec` is still the user's to end; its question goes with it)
-            let _ = child.kill();
+        let ended = AtomicBool::new(false);
+        let user = std::env::var("USER").unwrap_or_default();
+        let (talk, code, declined) = std::thread::scope(|scope| {
+            // (what `pkexec` asks on our terminal is asked in the app; a desktop agent asks in its own window and nothing comes here)
+            let asking = terminal.zip(secret).map(|(terminal, secret)| {
+                let (ended, user) = (&ended, &user);
+                scope.spawn(move || terminal.converse(ended, user, &mut |asked| secret(asked, &|| ended.load(Ordering::Relaxed) || cancel.load(Ordering::Relaxed))))
+            });
+            let talk = talk(input, output, steps, cancel, progress, &mut || {
+                // (while the password is asked `pkexec` is still the user's to end; its question goes with it)
+                let _ = child.kill();
+            });
+            let code = child.wait().ok().and_then(|s| s.code());
+            ended.store(true, Ordering::Relaxed);
+            (talk, code, asking.is_some_and(|a| a.join().unwrap_or(false)))
         });
-        let code = child.wait().ok().and_then(|s| s.code());
         let said = said.join().unwrap_or_default();
         if !talk.started {
             log::info!("administrator helper: not started, pkexec ended with {code:?}: {}", said.trim());
-            return if cancel.load(Ordering::Relaxed) { Outcome::Declined } else { why_not(code, &said) };
+            return if declined || cancel.load(Ordering::Relaxed) { Outcome::Declined } else { why_not(code, &said) };
         }
         if !talk.ended {
             log::warn!("administrator helper: ended early with {code:?}: {}", said.trim());
@@ -572,6 +613,44 @@ pub(crate) mod tests {
         run(&start, &AtomicBool::new(false));
         let args = std::fs::read_to_string(d.join("args")).unwrap();
         assert_eq!(args.lines().collect::<Vec<_>>(), ["3", "--disable-internal-agent", "/opt/its name/rustyfiles", helper::ARG, "[]", "C"]);
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// A `pkexec` on a desktop without an agent: it asks on its terminal, as the real one does, and starts the helper or refuses.
+    const ASKS: &str = r#"[ "$1" = --disable-internal-agent ] && { echo 'Error executing command as another user: No authentication agent found.' >&2; exit 127; }
+printf '==== AUTHENTICATING FOR org.freedesktop.policykit.exec ====\nAuthenticating as: Ada Lovelace,,, (ada)\nPassword: ' > /dev/tty
+IFS= read -r pw < /dev/tty
+[ "$pw" = 'open sesame' ] || { printf 'Error executing command as another user: Not authorized\n' >&2; exit 127; }
+printf '\001\000\000\000\001'; exit 1"#;
+
+    fn run_asking(start: &Start, secret: &Secret) -> Outcome {
+        let steps = [Step::NewFile { at: Place::of(Path::new("/tmp/x")).unwrap() }];
+        for _ in 0..50 {
+            match start.run_asking(&steps, &AtomicBool::new(false), &mut |_, _| {}, Some(secret)) {
+                Outcome::NotPossible(why) if why.0.contains("os error 26") => std::thread::sleep(Duration::from_millis(20)),
+                other => return other,
+            }
+        }
+        panic!("the script stayed busy");
+    }
+
+    #[test]
+    fn without_a_desktop_agent_the_app_asks_for_the_password_itself() {
+        let d = scratch("asks");
+        let start = fake(&d, ASKS);
+        // nobody to ask: as it always was
+        assert!(words(run(&start, &AtomicBool::new(false))).contains("polkit kimlik doğrulama aracısı çalışmıyor"));
+        // the right password starts the helper (this one ends at once, which is how the test knows that it started)
+        let asked = Mutex::new(Vec::new());
+        let right = run_asking(&start, &|a, _| {
+            asked.lock().unwrap().push(a.clone());
+            Some("open sesame".into())
+        });
+        assert_eq!(words(right), ended_early().0);
+        assert_eq!(*asked.lock().unwrap(), [Asked { prompt: "Password".into(), who: Some("ada".into()) }]);
+        // a wrong one is told as that, and no answer is a no
+        assert!(words(run_asking(&start, &|_, _| Some("guess".into()))).contains("parola kabul edilmedi"));
+        assert!(matches!(run_asking(&start, &|_, _| None), Outcome::Declined));
         std::fs::remove_dir_all(&d).unwrap();
     }
 
