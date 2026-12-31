@@ -778,6 +778,131 @@ fn names_rustyfiles(text: &str) -> bool {
     own.or(default).is_some_and(|v| v.split(';').map(str::trim).find(|n| !n.is_empty()) == Some(PORTAL_NAME))
 }
 
+// ---------------------------------------------------------------------------------------------------------------------
+// Turning it on and off (Settings' switch)
+// ---------------------------------------------------------------------------------------------------------------------
+//
+// WHY the program does this itself: it used to be three files to edit by hand (docs/linux-open-save.md), which is a thing nobody
+// does for a file manager they are trying out. Everything written is in the user's own folders, nothing needs a password, and
+// turning it off puts `portals.conf` back as it was.
+
+/// Marks the line that gave the file chooser to another program before ours, so that turning it off puts it back.
+const WAS: &str = "# rustyfiles, before: ";
+
+/// Whether a line of `[preferred]` is the file chooser's.
+fn is_choosers(line: &str) -> bool {
+    line.split_once('=').is_some_and(|(key, _)| key.trim() == INTERFACE)
+}
+
+/// `text` (a `portals.conf`) with the file chooser given to rustyfiles: its line under `[preferred]`, in the place of one that
+/// gave it to another program (kept as a comment, see [`WAS`]). The section is made when there is none.
+fn with_our_line(text: &str) -> String {
+    let (mut out, mut section, mut done) = (Vec::new(), String::new(), false);
+    for line in text.lines() {
+        let plain = line.trim();
+        if plain.starts_with('[') {
+            section = plain.to_string();
+            out.push(line.to_string());
+            if section == "[preferred]" && !done {
+                out.push(PREFERRED_LINE.to_string());
+                done = true;
+            }
+        } else if section == "[preferred]" && is_choosers(plain) {
+            // (ours stands under the heading already; a line of ours that was there is not kept twice)
+            if plain != PREFERRED_LINE {
+                out.push(format!("{WAS}{plain}"));
+            }
+        } else {
+            out.push(line.to_string());
+        }
+    }
+    if !done {
+        if out.last().is_some_and(|l| !l.trim().is_empty()) {
+            out.push(String::new());
+        }
+        out.extend(["[preferred]".to_string(), PREFERRED_LINE.to_string()]);
+    }
+    out.join("\n") + "\n"
+}
+
+/// [`with_our_line`] taken back: our line goes, and the line that was there before it comes back.
+fn without_our_line(text: &str) -> String {
+    let mut out: Vec<String> = Vec::new();
+    for line in text.lines() {
+        match line.trim() {
+            PREFERRED_LINE => {}
+            plain => out.push(plain.strip_prefix(WAS).map_or_else(|| line.to_string(), str::to_string)),
+        }
+    }
+    out.join("\n") + "\n"
+}
+
+/// The first `portals.conf` of the desktop itself (`/etc/xdg`, `/usr/share`): one of the user's is read instead of it, not added to
+/// it, so a new one starts with its lines or the portal's other windows would change too.
+fn desktops_own_conf(config: &[PathBuf], data: &[PathBuf], desktops: &str) -> Option<String> {
+    config.iter().skip(1).chain(data.iter().skip(1)).flat_map(|d| conf_names(desktops).map(move |n| d.join("xdg-desktop-portal").join(n))).find_map(|f| std::fs::read_to_string(f).ok())
+}
+
+fn write_whole(file: &Path, text: &str) -> io::Result<()> {
+    if let Some(dir) = file.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    // (beside the file and then renamed: a `portals.conf` cut short would leave the desktop without its windows)
+    let part = file.with_extension("rustyfiles-part");
+    std::fs::write(&part, text)?;
+    std::fs::rename(&part, file)
+}
+
+/// The Exec line's program, in quotes when its path has a space (the bus splits the line as a shell would).
+fn exec_line(program: &Path) -> String {
+    let p = program.display().to_string();
+    if p.contains(' ') { format!("\"{p}\" {ARG}") } else { format!("{p} {ARG}") }
+}
+
+fn turn_on_in(config: &[PathBuf], data: &[PathBuf], desktops: &str, program: &Path) -> io::Result<()> {
+    let (Some(config_home), Some(data_home)) = (config.first(), data.first()) else {
+        return Err(io::Error::other("no home folder"));
+    };
+    // A package has put the two files where the desktop finds them. Without one (an AppImage, a build of one's own) they go into the
+    // user's own folders, which xdg-desktop-portal reads from 1.22.1 on.
+    let portal = format!("xdg-desktop-portal/portals/{PORTAL_NAME}.portal");
+    if !data.iter().any(|d| d.join(&portal).is_file()) {
+        write_whole(&data_home.join(&portal), include_str!("../../../packaging/linux/rustyfiles.portal"))?;
+        write_whole(&data_home.join(format!("dbus-1/services/{BUS_NAME}.service")), &format!("[D-BUS Service]\nName={BUS_NAME}\nExec={}\n", exec_line(program)))?;
+    }
+    let dir = config_home.join("xdg-desktop-portal");
+    let conf = conf_names(desktops).map(|n| dir.join(n)).find(|f| f.is_file());
+    let text = match &conf {
+        Some(file) => std::fs::read_to_string(file)?,
+        None => desktops_own_conf(config, data, desktops).unwrap_or_default(),
+    };
+    write_whole(&conf.unwrap_or_else(|| dir.join("portals.conf")), &with_our_line(&text))
+}
+
+fn turn_off_in(config: &[PathBuf], desktops: &str) -> io::Result<()> {
+    let Some(dir) = config.first().map(|c| c.join("xdg-desktop-portal")) else { return Ok(()) };
+    for file in conf_names(desktops).map(|n| dir.join(n)).filter(|f| f.is_file()) {
+        let text = std::fs::read_to_string(&file)?;
+        if text.lines().any(|l| l.trim() == PREFERRED_LINE) {
+            write_whole(&file, &without_our_line(&text))?;
+        }
+    }
+    Ok(())
+}
+
+/// Makes rustyfiles the Open and Save window of other programs for this user, or takes that back. The desktop portal reads its
+/// settings when it starts: it holds from the next sign-in on. Reads and writes the disk.
+pub fn turn(on: bool) -> io::Result<()> {
+    let dirs = crate::openwith::Dirs::from_env();
+    let desktops = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
+    if !on {
+        return turn_off_in(&dirs.config, &desktops);
+    }
+    let var = |name| std::env::var_os(name).map(PathBuf::from);
+    let program = crate::elevate::program(std::env::current_exe()?, var("APPIMAGE"), var("APPDIR"));
+    turn_on_in(&dirs.config, &dirs.data, &desktops, &program)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1286,6 +1411,67 @@ mod tests {
         std::fs::remove_file(&general).unwrap();
         assert_eq!(now(""), Setup::NotChosen);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn our_line_goes_under_preferred_and_comes_out_again_leaving_the_file_as_it_was() {
+        // no file, or one without the section
+        assert_eq!(with_our_line(""), format!("[preferred]\n{PREFERRED_LINE}\n"));
+        let other = "[other]\nkey=1\n";
+        assert_eq!(with_our_line(other), format!("[other]\nkey=1\n\n[preferred]\n{PREFERRED_LINE}\n"));
+        // niri's and GNOME's own: the other windows keep their programs
+        let niri = "[preferred]\ndefault=gnome;gtk;\norg.freedesktop.impl.portal.Access=gtk;\n";
+        let on = with_our_line(niri);
+        assert_eq!(on, format!("[preferred]\n{PREFERRED_LINE}\ndefault=gnome;gtk;\norg.freedesktop.impl.portal.Access=gtk;\n"));
+        assert!(names_rustyfiles(&on));
+        assert_eq!(without_our_line(&on), niri);
+        // a file chooser that was named gets its line back
+        let kde = "# mine\n[preferred]\ndefault=kde\norg.freedesktop.impl.portal.FileChooser = gtk\n";
+        let on = with_our_line(kde);
+        assert!(names_rustyfiles(&on) && on.contains("# rustyfiles, before: org.freedesktop.impl.portal.FileChooser = gtk\n"), "{on}");
+        assert_eq!(without_our_line(&on), kde);
+        // twice is once
+        assert_eq!(with_our_line(&on), on);
+        assert_eq!(with_our_line(&format!("[preferred]\n{PREFERRED_LINE}\n")), format!("[preferred]\n{PREFERRED_LINE}\n"));
+    }
+
+    #[test]
+    fn the_switch_writes_what_was_done_by_hand_and_takes_only_its_line_back() {
+        let dir = test_dir("portal-switch");
+        let (home_config, etc, home_data, usr) = (dir.join("home/.config"), dir.join("etc/xdg"), dir.join("home/.local/share"), dir.join("usr/share"));
+        let (config, data) = ([home_config.clone(), etc], [home_data.clone(), usr.clone()]);
+        // a build of one's own on a desktop that has a portals.conf of its own
+        std::fs::create_dir_all(usr.join("xdg-desktop-portal")).unwrap();
+        std::fs::write(usr.join("xdg-desktop-portal/niri-portals.conf"), "[preferred]\ndefault=gnome;gtk;\n").unwrap();
+        assert_eq!(setup_in(&config, &data, "niri"), Setup::NotInstalled);
+        turn_on_in(&config, &data, "niri", Path::new("/home/me/My Apps/rustyfiles.AppImage")).unwrap();
+        assert_eq!(setup_in(&config, &data, "niri"), Setup::Chosen);
+        let service = std::fs::read_to_string(home_data.join(format!("dbus-1/services/{BUS_NAME}.service"))).unwrap();
+        assert_eq!(service, format!("[D-BUS Service]\nName={BUS_NAME}\nExec=\"/home/me/My Apps/rustyfiles.AppImage\" --portal\n"));
+        let conf = home_config.join("xdg-desktop-portal/portals.conf");
+        assert_eq!(std::fs::read_to_string(&conf).unwrap(), format!("[preferred]\n{PREFERRED_LINE}\ndefault=gnome;gtk;\n"), "the desktop's own lines come along");
+        // off: the line goes, the rest stays, and nothing else in the folder was touched
+        turn_off_in(&config, "niri").unwrap();
+        assert_eq!(std::fs::read_to_string(&conf).unwrap(), "[preferred]\ndefault=gnome;gtk;\n");
+        assert_eq!(setup_in(&config, &data, "niri"), Setup::NotChosen);
+        assert_eq!(std::fs::read_dir(conf.parent().unwrap()).unwrap().count(), 1);
+        // the user's own file for this desktop is the one that is read, so it is the one that is changed
+        let own = home_config.join("xdg-desktop-portal/niri-portals.conf");
+        std::fs::write(&own, "[preferred]\ndefault=wlr\norg.freedesktop.impl.portal.FileChooser=gtk\n").unwrap();
+        turn_on_in(&config, &data, "niri", Path::new("/usr/bin/rustyfiles")).unwrap();
+        assert_eq!(setup_in(&config, &data, "niri"), Setup::Chosen);
+        turn_off_in(&config, "niri").unwrap();
+        assert_eq!(std::fs::read_to_string(&own).unwrap(), "[preferred]\ndefault=wlr\norg.freedesktop.impl.portal.FileChooser=gtk\n");
+        // a package's files are left alone: nothing is written beside them
+        let packaged = test_dir("portal-switch-pkg");
+        let (config, data) = ([packaged.join("config")], [packaged.join("data"), packaged.join("usr")]);
+        std::fs::create_dir_all(packaged.join("usr/xdg-desktop-portal/portals")).unwrap();
+        std::fs::write(packaged.join("usr/xdg-desktop-portal/portals/rustyfiles.portal"), "[portal]\n").unwrap();
+        turn_on_in(&config, &data, "", Path::new("/usr/bin/rustyfiles")).unwrap();
+        assert!(!packaged.join("data").exists() && setup_in(&config, &data, "") == Setup::Chosen);
+        for d in [dir, packaged] {
+            std::fs::remove_dir_all(d).unwrap();
+        }
     }
 
     #[test]

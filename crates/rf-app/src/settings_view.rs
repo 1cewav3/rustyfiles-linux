@@ -10219,16 +10219,16 @@ fn advanced(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
     part_at(out.len(), Sub::WindowsDialogs);
     // other apps' Open / Save / folder dialogs show rustyfiles (needs rustyfiles_dialog.dll)
     // (issue 4165: Smart App Control blocks the unsigned dialog DLL inside browsers, so the card says so while it is on)
+    // (Linux: the switch writes what the desktop portal reads, `rf_linux::file_chooser::turn`; the portal reads it when it starts)
     #[cfg(target_os = "linux")]
     let dialogs_desc = {
-        use rf_win::file_chooser::{PREFERRED_LINE, Setup, conf_to_edit};
-        match portal {
-            Setup::Chosen => t!("Programların dosya açma, kaydetme ve klasör seçme pencereleri rustyfiles ile açılır. Bunu masaüstü portalı (xdg-desktop-portal) sağlar: portalı kullanmayan programlar kendi pencerelerini açar.").to_string(),
-            Setup::NotChosen => t!("Programların Aç / Kaydet pencereleri rustyfiles ile açılsın diye {file} dosyasında [preferred] başlığının altına şu satırı ekleyin, sonra oturumu kapatıp yeniden açın: {line}")
-                .replace("{file}", &conf_to_edit().display().to_string())
-                .replace("{line}", PREFERRED_LINE),
-            Setup::NotInstalled => t!("Masaüstü portalı (xdg-desktop-portal) rustyfiles'ı tanımıyor. rustyfiles'ı .deb ya da .rpm paketinden kurun ya da iki dosyasını elle yerleştirin: docs/linux-open-save.md").to_string(),
-        }
+        let what = t!("Programların dosya açma, kaydetme ve klasör seçme pencereleri rustyfiles ile açılır. Bunu masaüstü portalı (xdg-desktop-portal) sağlar: portalı kullanmayan programlar kendi pencerelerini açar.");
+        let when = if portal == rf_win::file_chooser::Setup::Chosen {
+            t!("Yeni açtıysanız, oturumu kapatıp yeniden açınca geçerli olur.")
+        } else {
+            t!("Açtıktan sonra oturumu kapatıp yeniden açın.")
+        };
+        format!("{what} {when}")
     };
     #[cfg(not(target_os = "linux"))]
     let dialogs_desc: String = {
@@ -10255,10 +10255,12 @@ fn advanced(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
     };
     let dialogs_title = t!("Aç / Kaydet pencerelerinde rustyfiles");
     #[cfg(target_os = "linux")]
-    let dialogs_switch = if portal == rf_win::file_chooser::Setup::NotChosen {
-        button("dlg-copy-line", p, t!("Satırı kopyala"), |_, cx| cx.write_to_clipboard(ClipboardItem::new_string(rf_win::file_chooser::PREFERRED_LINE.to_string())))
-    } else {
-        div().into_any_element()
+    let dialogs_switch = {
+        let on = portal == rf_win::file_chooser::Setup::Chosen;
+        switch("dlg", p, on, move |window, cx| {
+            crate::portal::turn(!on, window.window_handle(), cx);
+            window.refresh();
+        })
     };
     #[cfg(not(target_os = "linux"))]
     let dialogs_switch = switch("dlg", p, dialogs_on, move |window, cx| {

@@ -247,8 +247,9 @@ pub fn cat_of(sub: Sub) -> Cat {
 
 /// Whether a sub-page has something on this system. On Linux the Dock and the rustyfiles desktop do not exist yet (they are
 /// Windows' shell), and their pages were empty: they are left out of the list, the search and the links to them. So are the pages
-/// whose every row works through Windows alone: the keys heard in every program, the pointer's effects, the Open and Save windows of
-/// other programs and the administrator helper.
+/// whose every row works through Windows alone: the keys heard in every program, the pointer's effects and the administrator helper.
+/// (The Open and Save windows of other programs are there: Linux has them through the desktop portal, and the page holds their
+/// switch. It was left out with the others once, which hid the only place the switch can be found.)
 /// An add-on's page is there only while the add-on is installed (design 1.10: the store's row says what it adds).
 pub fn on_this_system(sub: Sub) -> bool {
     if crate::addons_page::id_of_page(sub).is_some() {
@@ -258,7 +259,7 @@ pub fn on_this_system(sub: Sub) -> bool {
         && matches!(
             sub,
             Sub::DockGeneral | Sub::DockLook | Sub::DockLeft | Sub::DockMiddle | Sub::DockRight | Sub::DockAltTab | Sub::Desktop
-                | Sub::ShortcutsGlobal | Sub::HyperMouse | Sub::WindowsDialogs | Sub::Admin
+                | Sub::ShortcutsGlobal | Sub::HyperMouse | Sub::Admin
         ))
 }
 
@@ -616,9 +617,11 @@ mod tests {
         // (the Windows pages are a category of their own on every system: setting the default file manager works on Linux too)
         let windows: Vec<Sub> = subs(Cat::Windows).iter().map(|i| i.sub).collect();
         assert!(windows.starts_with(&[Sub::WindowsExplorer, Sub::WindowsStartup]), "{windows:?}");
-        for sub in [Sub::WindowsDialogs, Sub::ShortcutsGlobal, Sub::HyperMouse, Sub::Admin] {
+        for sub in [Sub::ShortcutsGlobal, Sub::HyperMouse, Sub::Admin] {
             assert_eq!(subs(cat_of(sub)).iter().any(|i| i.sub == sub), !cfg!(target_os = "linux"), "{sub:?}");
         }
+        // (the Open and Save windows of other programs are on every system: Linux has them through the desktop portal)
+        assert!(windows.contains(&Sub::WindowsDialogs), "{windows:?}");
     }
 
     /// The names of the rows Linux leaves out are settings, each once (a renamed one would be shown there again, silently).

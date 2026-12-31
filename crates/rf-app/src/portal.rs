@@ -100,6 +100,27 @@ pub fn setup() -> Setup {
     }
 }
 
+/// Settings' switch: makes rustyfiles the Open and Save window of other programs, or takes that back. The files are written on a
+/// background thread; the windows are drawn again when the switch's new state is known, and a failure is told in `window`.
+pub fn turn(on: bool, window: gpui::AnyWindowHandle, cx: &mut gpui::App) {
+    let work = cx.background_executor().spawn(async move {
+        let done = file_chooser::turn(on);
+        refresh_setup();
+        done
+    });
+    cx.spawn(async move |cx| {
+        let done = work.await;
+        cx.update(|cx| {
+            if let Err(e) = done {
+                log::warn!("portal: the switch could not be turned {}: {e}", if on { "on" } else { "off" });
+                let _ = window.update(cx, |_, window, cx| crate::prompt::notice(crate::t!("Aç / Kaydet pencerelerinde rustyfiles"), e.to_string(), window, cx));
+            }
+            cx.refresh_windows();
+        });
+    })
+    .detach();
+}
+
 pub fn refresh_setup() {
     let now = file_chooser::setup();
     SETUP.store(match now {

@@ -19,7 +19,8 @@ what was tried and what was not.
 - **Tray icon**, and a start at sign-in that opens no window.
 - **Merging folders asks** before it replaces files inside. "Verify copies" checks the copies, and a copy that does not fit is asked about first.
 - **Properties**: a drive shows its size and file system, launchers and shortcuts can be edited, and permissions can be changed.
-- **Open and Save window for other programs**, through the desktop portal ([how to turn it on](docs/linux-open-save.md)).
+- **Open and Save window for other programs**, through the desktop portal. A switch in Settings turns it on and off
+  ([what it writes](docs/linux-open-save.md)); the switch was run on a copy of the portal's settings, not clicked.
 - **Linux's own rules for file names**, "Trash" instead of "Recycle Bin", a Network menu that connects to a server, and Settings
   and menus without the entries that only work on Windows.
 - **The file organizer**: rules for a folder with a preview, one undo for a whole run, and rules that run by themselves when

@@ -8,41 +8,43 @@ Nothing changes until you choose rustyfiles yourself.
 
 ## Turn it on
 
-You need `xdg-desktop-portal` 1.17 or newer, which reads `portals.conf`.
-
-1. Install rustyfiles from its .deb or .rpm package. With the AppImage or a build of your own, [add the two files](#without-a-package) first.
-2. Open `~/.config/xdg-desktop-portal/portals.conf`, or make it. Add the line under `[preferred]`, and keep the lines that are there:
-
-   ```ini
-   [preferred]
-   org.freedesktop.impl.portal.FileChooser=rustyfiles
-   ```
-
-   Your desktop can have a file of its own, such as `/usr/share/xdg-desktop-portal/gnome-portals.conf`. Yours is read instead of
-   it, not added to it. Copy its lines into yours first, or the portal's other windows can change too.
-3. Sign out and in again.
-
-Settings > rustyfiles and Windows > Open and Save windows says whether it worked. To go back, take the line out and sign in again.
+Settings > rustyfiles and Windows > Open and Save windows has the switch. Turn it on, then sign out and in again: the portal
+reads its settings when it starts. You need `xdg-desktop-portal` 1.17 or newer, and 1.22.1 or newer if rustyfiles did not come
+from its .deb or .rpm package (an AppImage, a build of your own).
 
 Some programs ask for the portal only when they are told to. Firefox: set `widget.use-xdg-desktop-portal.file-picker` to `1` in
 `about:config`. GTK 3 programs: start them with `GTK_USE_PORTAL=1`.
 
-## Without a package
+## What the switch writes
 
-Put these two files in place.
+Only files in your own folders, and no password is asked.
 
-`~/.local/share/xdg-desktop-portal/portals/rustyfiles.portal` is [this file](../packaging/linux/rustyfiles.portal). That folder is
-read by `xdg-desktop-portal` 1.22.1. If yours is older and doesn't find the file there, put it in
-`/usr/share/xdg-desktop-portal/portals/`, which needs administrator rights.
+- In `~/.config/xdg-desktop-portal/portals.conf` (or your own file for your desktop there, such as `kde-portals.conf`, when you
+  have one), this line under `[preferred]`:
 
-`~/.local/share/dbus-1/services/org.freedesktop.impl.portal.desktop.rustyfiles.service`, with the full path of your rustyfiles or
-its AppImage:
+  ```ini
+  [preferred]
+  org.freedesktop.impl.portal.FileChooser=rustyfiles
+  ```
 
-```ini
-[D-BUS Service]
-Name=org.freedesktop.impl.portal.desktop.rustyfiles
-Exec=/home/me/Apps/rustyfiles.AppImage --portal
-```
+  A line that gave the Open and Save window to another program is kept as a comment, and turning the switch off takes the
+  line out and puts that one back. If you had no file, your desktop's own one (such as
+  `/usr/share/xdg-desktop-portal/gnome-portals.conf`) is copied first: yours is read instead of it, not added to it, and the
+  portal's other windows should stay as they are.
+- When rustyfiles did not come from a package, also `~/.local/share/xdg-desktop-portal/portals/rustyfiles.portal`
+  ([this file](../packaging/linux/rustyfiles.portal)) and
+  `~/.local/share/dbus-1/services/org.freedesktop.impl.portal.desktop.rustyfiles.service`, which tells the session bus where
+  your rustyfiles or its AppImage is:
+
+  ```ini
+  [D-BUS Service]
+  Name=org.freedesktop.impl.portal.desktop.rustyfiles
+  Exec=/home/me/Apps/rustyfiles.AppImage --portal
+  ```
+
+  These two stay when the switch is turned off: without the line in `portals.conf` nothing uses them. If your portal is older
+  than 1.22.1 it does not look in your own folder: put the `.portal` file in `/usr/share/xdg-desktop-portal/portals/` yourself,
+  which needs administrator rights.
 
 ## How it works
 

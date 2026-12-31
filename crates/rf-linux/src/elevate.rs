@@ -338,7 +338,7 @@ fn ended_early() -> NotPossible {
 
 /// The file root can start: this program's. An AppImage's program is in a mount only the user may read, so there it is the AppImage,
 /// which hands its arguments on. (After an update the running program's file has gone, and a new one has its name.)
-fn program(exe: PathBuf, appimage: Option<PathBuf>, appdir: Option<PathBuf>) -> PathBuf {
+pub(crate) fn program(exe: PathBuf, appimage: Option<PathBuf>, appdir: Option<PathBuf>) -> PathBuf {
     if let (Some(image), Some(dir)) = (appimage, appdir)
         && image.is_absolute()
         && exe.starts_with(&dir)
