@@ -17528,7 +17528,13 @@ impl Render for Workspace {
             .children(self.palette.clone())
             .children(self.quick_jump.clone());
         // The menus and drop-down lists drawn inside the window. With a dialog open they lie above it: they can be its own.
-        let lists = [crate::fluent_menu::current(window, cx).map(IntoElement::into_any_element), crate::select_box::overlay(window, cx)];
+        let lists = [
+            crate::fluent_menu::current(window, cx).map(IntoElement::into_any_element),
+            crate::select_box::overlay(window, cx),
+            // (Linux: the card of the file under the pointer is drawn in the window, see `hover_tip`)
+            #[cfg(target_os = "linux")]
+            crate::hover_tip::overlay(window, cx),
+        ];
         if dialogs.is_empty() {
             return workspace.children(lists.into_iter().flatten()).into_any_element();
         }

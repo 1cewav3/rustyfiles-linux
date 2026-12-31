@@ -1,6 +1,10 @@
 //! File-list item hover details card in its own never-activated, click-through popup window.
 //! Shown above Windows preview handler windows (`rf_win::preview_host`). A short leave-grace timer keeps the card across
 //! the gap between two rows or tiles; the next item hides it at once and waits its own dwell (issue 293).
+//!
+//! Linux: a Wayland compositor places a window where it wants (a tiling one beside the program), and a program is not told where
+//! its own window or the pointer is on the screen. So there the card is drawn inside the window the item is in, at the pointer
+//! ([`overlay`]); the waiting and the leaving are the same machine.
 
 use std::cell::Cell;
 use std::path::PathBuf;
@@ -387,9 +391,20 @@ struct HoverTipHost {
     shown: bool,
     generation: u64,
     contents_cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    /// Linux: where in its window the card is drawn (the pointer's place at the first frame, where it then stays) and how wide.
+    #[cfg(target_os = "linux")]
+    drawn: (Option<Point<Pixels>>, f32),
 }
 
 impl Global for HoverTipHost {}
+
+/// What tells one window from another in a card's key and data: its handle on Windows, GPUI's number for it elsewhere.
+pub fn owner_of(window: &Window) -> isize {
+    #[cfg(target_os = "linux")]
+    return window.window_handle().window_id().as_u64() as isize;
+    #[cfg(not(target_os = "linux"))]
+    crate::look::window::hwnd_of(window)
+}
 
 fn host_g(cx: &mut App) -> &mut HoverTipHost {
     if !cx.has_global::<HoverTipHost>() {
@@ -404,16 +419,14 @@ fn host_g(cx: &mut App) -> &mut HoverTipHost {
             shown: false,
             generation: 0,
             contents_cancel: None,
+            #[cfg(target_os = "linux")]
+            drawn: (None, 220.0),
         });
     }
     cx.global_mut::<HoverTipHost>()
 }
 
 pub fn hover(anchor: Option<(ItemTipKey, ItemTipData)>, cx: &mut App) {
-    // (Linux: the card is a window of its own, which a Wayland compositor places where it wants: tiled beside the app, issue 2)
-    if cfg!(target_os = "linux") {
-        return;
-    }
     let input = match anchor {
         Some((key, data)) => {
             host_g(cx).anchor = Some((key.clone(), data));
@@ -529,6 +542,9 @@ fn act(out: TipOutput<ItemTipKey>, cx: &mut App) {
             })
             .detach();
         }
+        #[cfg(target_os = "linux")]
+        TipOutput::Hide => cx.defer(hide_in_window),
+        #[cfg(not(target_os = "linux"))]
         TipOutput::Hide => {
             cx.spawn(async move |cx| {
                 let Some((handle, hwnd)) = cx.update(hide_begin) else { return };
@@ -687,6 +703,90 @@ fn finish_folder_contents(
     d.contents = Some(contents);
     cx.defer(move |cx| show_now(key, true, cx));
 }
+/// The card of `key` is due (or its data changed, `is_swap`) on Linux: it is drawn by its window from now on ([`overlay`]).
+#[cfg(target_os = "linux")]
+fn show_in_window(data: ItemTipData, key: ItemTipKey, is_swap: bool, cx: &mut App) {
+    let rows = match data.path.as_ref() {
+        Some(p) => crate::preview::item_property_rows(p, &data.entry, data.folder_size.clone(), &data.details()),
+        None => Vec::new(),
+    };
+    let width = estimate_card_size(data.entry.shown(), &rows, data.git.is_some()).0;
+    let host = host_g(cx);
+    host.shown = true;
+    host.shown_data = Some(data.clone());
+    host.drawn.1 = width;
+    if !is_swap {
+        host.generation += 1;
+        host.drawn.0 = None;
+        if let (Some(list), Some(path)) = (data.measure.clone(), data.path.clone()) {
+            let _ = list.update(cx, |v, cx| v.hover_card_opened(&path, cx));
+        }
+        start_folder_contents(key, &data, cx);
+    }
+    redraw(data.owner_hwnd, cx);
+}
+
+/// The card left (Linux): what [`hide_begin`] does for the card's own window on Windows.
+#[cfg(target_os = "linux")]
+fn hide_in_window(cx: &mut App) {
+    let Some(h) = cx.try_global::<HoverTipHost>() else { return };
+    if h.machine.shown().is_some() || !h.shown {
+        return;
+    }
+    let h = cx.global_mut::<HoverTipHost>();
+    if let Some(cancel) = h.contents_cancel.take() { cancel.store(true, Ordering::Relaxed); }
+    h.shown = false;
+    h.generation += 1;
+    h.drawn.0 = None;
+    let Some(gone) = h.shown_data.take() else { return };
+    // the card is gone: a walk it started stops (`FolderView::hover_card_closed`)
+    if let (Some(list), Some(path)) = (gone.measure, gone.path) {
+        let _ = list.update(cx, |v, cx| v.hover_card_closed(&path, cx));
+    }
+    redraw(gone.owner_hwnd, cx);
+}
+
+/// Has the window with this number ([`owner_of`]) drawn again.
+#[cfg(target_os = "linux")]
+fn redraw(owner: isize, cx: &mut App) {
+    if let Some(window) = cx.windows().into_iter().find(|w| w.window_id().as_u64() as isize == owner) {
+        let _ = window.update(cx, |_, window, _| window.refresh());
+    }
+}
+
+/// The card, for the window it belongs to, as one of the lists a window draws above everything else (Linux). It takes no clicks
+/// and stays where the pointer was when it came, kept inside the window.
+#[cfg(target_os = "linux")]
+pub fn overlay(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+    let me = owner_of(window);
+    let h = cx.try_global::<HoverTipHost>().filter(|h| h.shown)?;
+    let d = h.shown_data.as_ref().filter(|d| d.owner_hwnd == me)?.clone();
+    let (at, width) = h.drawn;
+    let at = at.unwrap_or_else(|| {
+        let at = window.mouse_position();
+        cx.global_mut::<HoverTipHost>().drawn.0 = Some(at);
+        at
+    });
+    let p = Palette::for_window(window);
+    let card = crate::folder_view::item_tip_card(&d.entry, d.path.as_ref(), d.folder_size.clone(), &d.details(), d.git, &p, window, width);
+    let body = div()
+        .w(px(width))
+        .flex()
+        .flex_col()
+        .items_start()
+        .rounded(theme::RADIUS)
+        .bg(p.popup_fill(Popup::Card, None))
+        .border_1()
+        .border_color(p.border)
+        .shadow_md()
+        .px(px(10.))
+        .py(px(8.))
+        .child(div().w(px(width - 22.)).flex_shrink_0().child(card));
+    // (the same step away from the pointer as on Windows, `place_tip`)
+    let anchor = anchored().position(at + point(px(14.), px(18.))).snap_to_window_with_margin(Edges::all(px(6.))).child(body);
+    Some(deferred(anchor).with_priority(4).into_any_element())
+}
+
 fn show_now(key: ItemTipKey, is_swap: bool, cx: &mut App) {
     let Some(h) = cx.try_global::<HoverTipHost>() else { return };
     if h.machine.shown() != Some(&key) {
@@ -705,6 +805,15 @@ fn show_now(key: ItemTipKey, is_swap: bool, cx: &mut App) {
     else {
         return;
     };
+    #[cfg(target_os = "linux")]
+    return show_in_window(data, key, is_swap, cx);
+    #[cfg(not(target_os = "linux"))]
+    show_in_own_window(data, key, is_swap, cx)
+}
+
+/// The card in its own window at the pointer (Windows).
+#[cfg_attr(target_os = "linux", allow(dead_code))]
+fn show_in_own_window(data: ItemTipData, key: ItemTipKey, is_swap: bool, cx: &mut App) {
     if data.owner_hwnd == 0 || rf_win::dock::foreground_root() != data.owner_hwnd {
         dismiss(cx);
         return;
@@ -782,6 +891,7 @@ fn show_now(key: ItemTipKey, is_swap: bool, cx: &mut App) {
     .detach();
 }
 
+#[cfg_attr(target_os = "linux", allow(dead_code))]
 fn hide_begin(cx: &mut App) -> Option<(WindowHandle<HoverTipView>, isize)> {
     let h = cx.try_global::<HoverTipHost>()?;
     if h.machine.shown().is_some() || !h.shown {
