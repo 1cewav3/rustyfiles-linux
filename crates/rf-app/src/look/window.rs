@@ -67,6 +67,9 @@ pub struct LookWindow {
     /// Gövdeden sürükleme dosyayı dışarı sürükler (kendi sürüklemesi olmayan içerikte).
     pub(crate) drag_by_body: bool,
     drag_from: Option<Point<Pixels>>,
+    /// Linux: the press on the file has become a drag, which GPUI starts at the next move (`folder_view::paths_drag_source`).
+    #[cfg(target_os = "linux")]
+    dragging_out: bool,
     pub(crate) hwnd: isize,
     /// Her yüklemede artar: içerik geçiş animasyonu yeniden başlar.
     load_gen: u64,
@@ -366,6 +369,8 @@ impl LookWindow {
             busy: false,
             drag_by_body: true,
             drag_from: None,
+            #[cfg(target_os = "linux")]
+            dragging_out: false,
             hwnd,
             load_gen: 0,
             fade_gen: 0,
@@ -671,6 +676,7 @@ impl LookWindow {
         });
     }
 
+    #[cfg_attr(target_os = "linux", allow(dead_code))]
     fn drag_out(&self) {
         let items = vec![self.path.clone()];
         #[cfg(windows)]
@@ -890,20 +896,47 @@ impl LookWindow {
             .id("look-content")
             .size_full()
             // dosyayı pencereden sürükleyip bırakma (Explorer'a, masaüstüne…)
-            .on_mouse_down(MouseButton::Left, cx.listener(move |v, ev: &MouseDownEvent, window, _| {
+            .on_mouse_down(MouseButton::Left, cx.listener(move |v, ev: &MouseDownEvent, window, cx| {
                 // a press on text that can be selected (Markdown, an e-mail) selects it: the drag is not the file's
                 let on_text = selection.is_selectable_at(ev.position, window);
                 v.drag_from = (v.drag_by_body && ev.click_count == 1 && !on_text).then_some(ev.position);
+                // (a drag that ended outside the window sent no release here: this press is a new one)
+                #[cfg(target_os = "linux")]
+                if std::mem::take(&mut v.dragging_out) {
+                    cx.notify();
+                }
+                let _ = cx;
             }))
-            .on_mouse_up(MouseButton::Left, cx.listener(|v, _: &MouseUpEvent, _, _| v.drag_from = None))
-            .on_mouse_move(cx.listener(|v, ev: &MouseMoveEvent, _, _| {
+            .on_mouse_up(MouseButton::Left, cx.listener(|v, _: &MouseUpEvent, _, cx| {
+                v.drag_from = None;
+                #[cfg(target_os = "linux")]
+                if std::mem::take(&mut v.dragging_out) {
+                    cx.notify();
+                }
+                let _ = cx;
+            }))
+            .on_mouse_move(cx.listener(|v, ev: &MouseMoveEvent, _, cx| {
                 if let Some(from) = v.drag_from {
                     if ev.pressed_button == Some(MouseButton::Left) && (ev.position - from).magnitude() > 6.0 {
                         v.drag_from = None;
+                        // (Windows starts its own drag loop here; on Linux the content becomes a GPUI drag source of the file)
+                        #[cfg(target_os = "linux")]
+                        {
+                            v.dragging_out = true;
+                            cx.notify();
+                        }
+                        #[cfg(not(target_os = "linux"))]
                         v.drag_out();
                     }
                 }
+                let _ = cx;
             }))
+            .map(|content| {
+                #[cfg(target_os = "linux")]
+                return crate::folder_view::paths_drag_source(content, self.dragging_out.then(|| vec![self.path.clone()]));
+                #[cfg(not(target_os = "linux"))]
+                content
+            })
             .child(inner)
             .into_any_element()
     }

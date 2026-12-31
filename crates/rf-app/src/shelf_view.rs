@@ -255,6 +255,9 @@ impl Render for ShelfView {
                 let remove = path.clone();
                 let selected = self.shelf.is_selected(path);
                 let (left, right) = (path.clone(), path.clone());
+                // (Linux: the drag itself is GPUI's, see `folder_view::paths_drag_source`; `drag_out` still watches what was moved away)
+                #[cfg(target_os = "linux")]
+                let dragged = self.shelf.dragged_with(path);
                 list = list.child(
                     h_flex()
                         .id(("shelf-item", i))
@@ -276,6 +279,12 @@ impl Render for ShelfView {
                                 cx.emit(ShelfEvent::Reveal(reveal.clone()));
                             }
                         }))
+                        .map(|row| {
+                            #[cfg(target_os = "linux")]
+                            return crate::folder_view::paths_drag_source(row, Some(dragged));
+                            #[cfg(not(target_os = "linux"))]
+                            row
+                        })
                         .child(
                             Icon::new(if is_dir_guess { L::Folder } else { L::File })
                                 .size(icon::MD)

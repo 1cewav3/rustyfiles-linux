@@ -19537,6 +19537,25 @@ fn file_drag_source(row: Stateful<Div>, _files: Option<ExternalPaths>, _cx: &Con
     row
 }
 
+/// [`file_drag_source`] for what is no item of a file list: a row of the Shelf, the file in the preview window. `paths` are dragged
+/// the way the list drags its selection, to the folders here and out to other programs; `None` while there is nothing to drag (a
+/// view that only knows after the press, as the preview window does, still has to note the press).
+#[cfg(target_os = "linux")]
+pub(crate) fn paths_drag_source(row: Stateful<Div>, paths: Option<Vec<PathBuf>>) -> Stateful<Div> {
+    let row = row.on_click(|_, _, _| {});
+    let Some(paths) = paths.filter(|p| !p.is_empty()) else { return row };
+    row.on_drag(ExternalPaths(paths.into_iter().collect()), |files: &ExternalPaths, at, _, cx| {
+        let name = files.paths().first().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let label = if files.paths().len() > 1 { format!("{name} +{}", files.paths().len() - 1) } else { name };
+        cx.new(|_| DragLabel { label: label.into(), at })
+    })
+    .external_drag_payload(|files: &ExternalPaths, _, _| {
+        // (one look at the disk for each as the pointer leaves the window: these lists do not know which of their items are folders)
+        let items = files.paths().iter().map(|p| (p.clone(), p.is_dir())).collect();
+        drag_out_files(items, |p| (crate::archive_view::split(p).is_some() && !p.exists()) || rf_win::ftp::is_remote(p))
+    })
+}
+
 /// The dragged files beside the pointer: the first one's name and how many more there are. GPUI draws it where the item stood under
 /// the pointer (`at`), and an item may be as wide as the list, so it is moved to the pointer.
 #[cfg(target_os = "linux")]
