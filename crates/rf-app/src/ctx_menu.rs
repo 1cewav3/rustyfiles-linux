@@ -3525,7 +3525,7 @@ fn open_with_pending(me: &Me, own: Vec<OwnProgram>, ext: Option<String>, apps: V
 }
 
 /// One program's row of "Open with": it opens `items` with that program.
-fn open_with_row(app: &rf_win::openwith::App, ext: String, items: Vec<PathBuf>, cx: &mut App) -> Item {
+pub(crate) fn open_with_row(app: &rf_win::openwith::App, ext: String, items: Vec<PathBuf>, cx: &mut App) -> Item {
     // (opened by the handler's identity, never by its name: two programs can share one, issue 3725)
     let id = app.id.clone();
     let picture = app.icon.as_ref().map(|i| fluent_menu::shell_menu_icon(i, cx)).unwrap_or_else(|| icon(L::AppWindow));

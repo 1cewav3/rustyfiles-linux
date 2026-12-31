@@ -2758,6 +2758,20 @@ impl FolderView {
         .detach();
     }
 
+    /// "Open with…" from a key or the command palette. Linux has no chooser of the system's: the programs are a menu in the
+    /// window (`open_with_menu`).
+    pub fn open_with_in(&self, window: &mut Window, cx: &mut App) {
+        #[cfg(target_os = "linux")]
+        if let Some(p) = self.selection_paths().into_iter().next() {
+            crate::open_with_menu::show(p, crate::open_with_menu::middle_of(window), window, cx);
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = window;
+            self.open_with(cx);
+        }
+    }
+
     /// Windows' own chooser for the selected file. An item inside an archive is extracted
     /// first so the chooser is given a real file (issue 2995).
     pub fn open_with(&self, cx: &mut App) {

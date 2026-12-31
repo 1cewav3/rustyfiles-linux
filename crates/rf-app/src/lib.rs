@@ -128,6 +128,8 @@ mod video_thumb_helper;
 #[cfg(windows)]
 mod installer;
 mod open_rules_page;
+#[cfg(target_os = "linux")]
+mod open_with_menu;
 mod ops;
 mod multi_rename;
 mod organizer;

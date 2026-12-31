@@ -655,6 +655,13 @@ impl LookWindow {
         crate::share::open(hwnd_of(window), vec![self.path.clone()], cx);
     }
 
+    /// (Linux: a menu of programs at the button, see `open_with_menu`)
+    #[cfg(target_os = "linux")]
+    fn open_with_menu(&self, at: Point<Pixels>, window: &mut Window, cx: &mut App) {
+        crate::open_with_menu::show(self.path.clone(), at, window, cx);
+    }
+
+    #[cfg_attr(target_os = "linux", allow(dead_code))]
     fn open_with(&self) {
         let p = self.path.clone();
         rf_win::sta::run(move |_| {
@@ -746,7 +753,15 @@ impl LookWindow {
             // (the menu's "Open with" picture: the arrow out of a square looked the same as Open's, Discord thread 1578286199330836593)
             .child(
                 self.button("look-openwith", L::LayoutGrid, t!("Birlikte aç").into(), false, p)
-                    .on_click(cx.listener(|v, _, _, _| v.open_with())),
+                    .on_click(cx.listener(|v, ev: &ClickEvent, window, cx| {
+                        #[cfg(target_os = "linux")]
+                        v.open_with_menu(ev.position(), window, cx);
+                        #[cfg(not(target_os = "linux"))]
+                        {
+                            let _ = (ev, window, cx);
+                            v.open_with();
+                        }
+                    })),
             )
             .child(self.button("look-open", L::ExternalLink, run_tip, false, p).on_click(cx.listener(|v, _, window, _| {
                 v.open_file();

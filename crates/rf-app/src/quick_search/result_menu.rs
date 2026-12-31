@@ -34,6 +34,11 @@ fn commands(target: &Target, recent: bool) -> Vec<Command> {
                     rows.push(OpenWith);
                 }
             }
+            // (Linux: the programs of the file's type, which are found by the name's ending; see `open_with_menu`)
+            #[cfg(target_os = "linux")]
+            if !dir && path.extension().is_some() {
+                rows.push(OpenWith);
+            }
             if path.parent().is_some() {
                 rows.push(Location);
             }
@@ -126,6 +131,12 @@ impl QuickSearch {
                     }
                 });
             });
+            // (Linux has no chooser of the system's to start: the programs are a second menu in the first one's place)
+            #[cfg(target_os = "linux")]
+            if let (Command::OpenWith, Target::Path { path, .. }) = (action, &item.target) {
+                let path = path.clone();
+                row = Row::action(label, MenuIcon::Lucide(icon), move |window, cx| crate::open_with_menu::show(path.clone(), pos, window, cx));
+            }
             if !hint.is_empty() {
                 row = row.hint(hint);
             }
