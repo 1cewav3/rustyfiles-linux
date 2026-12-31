@@ -22,18 +22,29 @@ what was tried and what was not.
 - **Open and Save window for other programs**, through the desktop portal ([how to turn it on](docs/linux-open-save.md)).
 - **Linux's own rules for file names**, "Trash" instead of "Recycle Bin", a Network menu that connects to a server, and Settings
   and menus without the entries that only work on Windows.
+- **The file organizer**: rules for a folder with a preview, one undo for a whole run, and rules that run by themselves when
+  files arrive.
+- **Sound in previews** of music and video, through PipeWire, PulseAudio or ALSA.
+- **"Open with…"** lists the programs in the command palette and in quick search too, and **resting the pointer on a file
+  shows its details** (started by a test hook: nothing on that laptop could move the pointer for the test).
 
 **In, with automated tests only**: a trash on each drive (not tried with a real USB stick), sounds when a long operation ends
 (not tried with an installed sound theme), and the "always copy" setting for a plain drag.
 
-**Not in yet**
+**In, but never run for real**
 
-- Changing files in protected folders as administrator is on the branch
-  [`linux-port-elevate`](https://github.com/1cewav3/rustyfiles-linux/commits/linux-port-elevate). Its question appears and Skip
-  is safe, but the part that runs as root has never been run.
-- The file organizer is hidden on Linux: its rules cannot run there yet.
-- The Dock, the desktop and the window switcher are Windows only, as in the original. Sound in previews, dragging out of the
-  Shelf and the details shown on hover are still missing.
+- **Changing files in protected folders as administrator.** The question appears and Skip is safe. Saying yes starts the
+  program once more through `pkexec`, and that part, the one that runs as root, has only been run in tests, as an ordinary
+  user. It needs a polkit password prompt on your desktop.
+- **Dragging files out of the Shelf and out of the preview window**, and the "Open with" button of the preview window: they
+  compile and use the file list's own mechanism, but nobody has tried them with a mouse yet.
+
+**Not in**
+
+- A key that opens quick search from anywhere: a Wayland program cannot take a key for itself. Settings gives the command
+  to bind in your compositor instead.
+- The Dock, the desktop, the window switcher and the screenshot tool are Windows only, as in the original, and so are the
+  Share button and the glass look. Quick search's results and files inside archives cannot be dragged out yet.
 
 **Build and install it**
 
